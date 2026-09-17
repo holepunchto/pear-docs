@@ -163,7 +163,7 @@ test('a description\'s dangling same-page anchor is repaired to the real one, or
     deprecated: null, params: [], returns: null, throws: [], members: [],
   };
   const model: BareModel = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: [iface, fn, noSuchType], subpaths: [], generatedAt: null,
   };
@@ -174,7 +174,7 @@ test('a description\'s dangling same-page anchor is repaired to the real one, or
 
 test('See also states what the module builds on, from its own bare-* dependencies', () => {
   const base: Omit<BareModel, 'dependencies'> = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
     npmUrl: '', minBare: null, native: false, usage: null, extraSections: [],
     exports: [], subpaths: [], generatedAt: null,
   };
@@ -193,7 +193,7 @@ test('See also states what the module builds on, from its own bare-* dependencie
 
 test('house-style fixes (no "e.g."/"i.e."/optional plurals) apply to describe text, usage blocks, and seeAlso', () => {
   const base: BareModel = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
     npmUrl: '', minBare: null, native: false, dependencies: [], extraSections: [],
     exports: [], subpaths: [], generatedAt: null,
     usage: 'Accepts a flag (e.g. `--verbose`).',
@@ -209,7 +209,7 @@ test('house-style fixes (no "e.g."/"i.e."/optional plurals) apply to describe te
 test('thin property-only class renders as a shape block, not expanded methods', () => {
   const ex = extract('thin.d.ts');
   const model: BareModel = {
-    name: 'thin', version: '1.0.0', description: null, repoUrl: null,
+    name: 'thin', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: ex, subpaths: [], generatedAt: null,
   };
@@ -222,7 +222,7 @@ test('thin property-only class renders as a shape block, not expanded methods', 
 test('a thin class shape block also renders a layout describe override (was silently dropped)', () => {
   const ex = extract('thin.d.ts');
   const model: BareModel = {
-    name: 'thin', version: '1.0.0', description: null, repoUrl: null,
+    name: 'thin', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: ex, subpaths: [], generatedAt: null,
   };

@@ -40,9 +40,20 @@ export interface Layout {
   describe?: Record<string, string>;
   /**
    * Per-parameter descriptions, keyed by member key/name → { paramName: prose }.
-   * Rendered under Parameters and emitted as `@param` TSDoc. Author-written.
+   * Fallback only: used when the `.d.ts` carries no `@param` text of its own
+   * for that parameter. Rendered under Parameters and emitted as `@param`
+   * TSDoc. Author-written.
    */
   params?: Record<string, Record<string, string>>;
+  /**
+   * Per-parameter description OVERRIDES, same shape as `params`, but these
+   * win even when the `.d.ts` already has `@param` text — the escape hatch
+   * for upstream prose that reads badly rendered raw (an unescaped
+   * object-literal example breaking a table row, a lint rule, etc). Keep
+   * this small: only entries that genuinely need to win over real upstream
+   * documentation belong here, not a blanket copy of `params`.
+   */
+  paramsOverride?: Record<string, Record<string, string>>;
   /**
    * Return-value descriptions, keyed by member key/name. The `.d.ts` always
    * carries the return *type*, but never a `@returns` comment (no upstream

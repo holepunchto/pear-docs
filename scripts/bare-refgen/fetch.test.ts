@@ -2,7 +2,8 @@
 //
 // Locks the coverage floor that gates swapping in a `chore/ts-doc` PR
 // branch's `.d.ts` over the published tarball's own — a stale branch must
-// never win over a fresher published one.
+// never win over a fresher published one. Also locks the tier-summary rule
+// for merged vs. still-open modules (see `overlayDeclaration` in fetch.ts).
 //
 // Run: npm run test:bare-refs
 
@@ -111,4 +112,21 @@ test('hasTsDoc: a release that ships TSDoc keeps its own .d.ts over the fork bra
   assert.equal(hasTsDoc('// a line comment\nexport declare function foo(): void'), false);
   assert.equal(hasTsDoc('/** Does foo. */\nexport declare function foo(): void'), true);
   assert.equal(hasTsDoc('declare class A {\n  /** The size. */\n  size: number\n}\nexport = A'), true);
+});
+
+test('summarizeProseSource: a merged module (upstream tier hit) always wins, even alongside fork/npm results from other files', () => {
+  assert.equal(summarizeProseSource(['upstream']), 'upstream');
+  assert.equal(summarizeProseSource(['npm', 'upstream']), 'upstream');
+  assert.equal(summarizeProseSource(['fork', 'upstream', 'npm']), 'upstream');
+});
+
+test('summarizeProseSource: an open-PR module falls to the fork tier when no file resolved upstream', () => {
+  assert.equal(summarizeProseSource(['fork']), 'fork');
+  assert.equal(summarizeProseSource(['npm', 'fork']), 'fork');
+});
+
+test('summarizeProseSource: a module with no usable overlay anywhere falls to the bare npm tarball', () => {
+  assert.equal(summarizeProseSource(['npm']), 'npm');
+  assert.equal(summarizeProseSource(['npm', 'npm']), 'npm');
+  assert.equal(summarizeProseSource([]), 'npm');
 });

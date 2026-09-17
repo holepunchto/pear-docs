@@ -7,6 +7,13 @@
 //   3. MDX validity  — the page compiles as MDX.
 // Exits non-zero on any failure so CI can gate the regeneration PR.
 //
+// Also reports (non-fatally — an override can be deliberate):
+//   4. shadowed manifest prose — a describe/params/returns/throws entry whose
+//      symbol now carries the same field straight from upstream .d.ts JSDoc
+//      (render.ts prefers the .d.ts by default; see paramTable/describe/
+//      returnsFor/throwsFor). This is the delete-list for retiring the
+//      interim manifests as more `chore/ts-doc` PRs merge.
+//
 // Run: npm run check:bare-refs   (reads generated/bare-refs/*/api-model.json)
 
 import { readFile, readdir } from 'node:fs/promises';
@@ -97,6 +104,37 @@ function paramKeyGaps(layout: Layout, byIdentity: Map<string, BareExport[]>): st
   return gaps;
 }
 
+/**
+ * Manifest `describe`/`returns`/`throws`/`params` entries that are now dead
+ * weight — the symbol they'd fill in for already carries that same field
+ * straight from upstream `.d.ts` JSDoc, so render.ts never reads the
+ * manifest value for it. `paramsOverride` is exempt by design: it's meant
+ * to win over real .d.ts text, not merely fill a gap.
+ */
+function shadowedEntries(layout: Layout, byIdentity: Map<string, BareExport[]>): string[] {
+  const shadowed: string[] = [];
+  const has = (memberRef: string, pick: (e: BareExport) => boolean): boolean =>
+    (byIdentity.get(memberRef) ?? []).some(pick);
+
+  for (const key of Object.keys(layout.describe ?? {})) {
+    if (has(key, (e) => e.description !== null)) shadowed.push(`describe.${key}`);
+  }
+  for (const key of Object.keys(layout.returns ?? {})) {
+    if (has(key, (e) => e.returns?.description != null)) shadowed.push(`returns.${key}`);
+  }
+  for (const key of Object.keys(layout.throws ?? {})) {
+    if (has(key, (e) => e.throws.length > 0)) shadowed.push(`throws.${key}`);
+  }
+  for (const [memberRef, params] of Object.entries(layout.params ?? {})) {
+    const candidates = byIdentity.get(memberRef) ?? [];
+    for (const paramName of Object.keys(params)) {
+      const real = candidates.flatMap((ex) => ex.params).find((p) => p.name === paramName);
+      if (real?.description != null) shadowed.push(`params.${memberRef}.${paramName}`);
+    }
+  }
+  return shadowed;
+}
+
 async function compilesAsMdx(mdx: string): Promise<string | null> {
   try {
     const { compile } = await import('@mdx-js/mdx');
@@ -120,6 +158,7 @@ async function main(): Promise<void> {
     .sort();
 
   const problems: Problem[] = [];
+  const shadowedByModule = new Map<string, string[]>();
   for (const name of dirs) {
     const model = JSON.parse(await readFile(join(OUT_DIR, name, 'api-model.json'), 'utf8')) as BareModel;
     const layout = await loadLayout(name);
@@ -144,9 +183,19 @@ async function main(): Promise<void> {
       for (const ref of paramKeyGaps(layout, byIdentity)) {
         problems.push({ module: name, kind: 'layout', detail: `manifest params key matches no real parameter: ${ref}` });
       }
+      const shadowed = shadowedEntries(layout, byIdentity);
+      if (shadowed.length) shadowedByModule.set(name, shadowed);
     }
     const mdxErr = await compilesAsMdx(mdx);
     if (mdxErr) problems.push({ module: name, kind: 'mdx', detail: mdxErr });
+  }
+
+  if (shadowedByModule.size > 0) {
+    const total = [...shadowedByModule.values()].reduce((n, list) => n + list.length, 0);
+    console.log(`\nℹ ${total} manifest entr${total === 1 ? 'y' : 'ies'} across ${shadowedByModule.size} module(s) are now shadowed by upstream .d.ts JSDoc (delete-list, not a failure):`);
+    for (const [name, entries] of shadowedByModule) {
+      console.log(`  ${name}: ${entries.join(', ')}`);
+    }
   }
 
   if (problems.length === 0) {

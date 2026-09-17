@@ -212,6 +212,7 @@ export async function renderModule(name: string, version?: string, generatedAt: 
       version: pkg.version,
       description: pkg.description,
       repoUrl: pkg.repoUrl,
+      proseSource: pkg.proseSource,
       npmUrl: `https://www.npmjs.com/package/${pkg.name}`,
       minBare: pkg.minBare,
       native: pkg.native,

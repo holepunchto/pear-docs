@@ -75,6 +75,9 @@ export interface BareSubpath {
   exports: BareExport[];
 }
 
+/** How a module's declaration prose was ultimately sourced — see fetch.ts's `overlayDeclaration`. */
+export type ProseSource = 'upstream' | 'fork' | 'npm';
+
 /** The whole module, ready to render. */
 export interface BareModel {
   name: string;
@@ -82,6 +85,8 @@ export interface BareModel {
   description: string | null;
   repoUrl: string | null;
   npmUrl: string;
+  /** Where declaration prose came from: a merged PR's upstream branch, an open PR's fork branch, or bare npm. */
+  proseSource: ProseSource;
   /** `engines.bare` from package.json, e.g. `>=1.16.0`. */
   minBare: string | null;
   /** True when package.json has `"addon": true` (a native addon). */

@@ -74,14 +74,17 @@ export function extractModule(entryDts: string, moduleName?: string): BareExport
 }
 
 /**
- * Top-level API symbols. For a named-export module that's just its exports. For
- * `export = X` it's X itself plus any DISTINCT classes/interfaces X's namespace
- * re-exports (e.g. bare-stream's Readable/Writable) promoted to siblings —
- * `exclude` then keeps those from also rendering as members of X. Static
- * helper functions/vars stay as members of X. Also promotes local classes/
- * interfaces that are never exported at all but are reachable from X's own
- * signatures (e.g. bare-broadcast-channel's `connect(): Port<T>`, where `Port`
- * has no export of its own) — see `reachableLocalSiblings`.
+ * Top-level API symbols. For a named-export module that's just its exports,
+ * plus any locally-reachable siblings (see below). For `export = X` it's X
+ * itself plus any DISTINCT classes/interfaces X's namespace re-exports (e.g.
+ * bare-stream's Readable/Writable) promoted to siblings — `exclude` then
+ * keeps those from also rendering as members of X. Static helper
+ * functions/vars stay as members of X. Both branches also promote local
+ * classes/interfaces that are never exported at all but are reachable from an
+ * already-included symbol's own signatures or heritage clauses — e.g.
+ * bare-broadcast-channel's `connect(): Port<T>`, where `Port` has no export
+ * of its own, or bare-timers' `Timeout extends Task`, where `Task` is a
+ * non-exported base interface — see `reachableLocalSiblings`.
  */
 function moduleApiSymbols(
   checker: ts.TypeChecker,
@@ -90,7 +93,11 @@ function moduleApiSymbols(
 ): { symbols: ts.Symbol[]; exclude: Set<ts.Symbol> } {
   const exportEquals = moduleSymbol.exports?.get(ts.InternalSymbolName.ExportEquals);
   if (!exportEquals) {
-    return { symbols: checker.getExportsOfModule(moduleSymbol), exclude: new Set() };
+    const named = checker.getExportsOfModule(moduleSymbol);
+    const exclude = new Set<ts.Symbol>();
+    const extra = reachableLocalSiblings(checker, sf, named);
+    for (const r of extra) exclude.add(r);
+    return { symbols: [...named, ...extra], exclude };
   }
   const target = resolveAlias(checker, exportEquals);
   const siblings: ts.Symbol[] = [];

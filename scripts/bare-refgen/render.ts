@@ -236,15 +236,22 @@ const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
  * (TS-native, machine-parseable), Default `—` when none. Reads better than
  * bullets for both humans and machines at any parameter count.
  */
-function paramTable(params: BareParam[], ctx: Ctx, pd: Record<string, string>): string[] {
+function paramTable(
+  params: BareParam[],
+  ctx: Ctx,
+  pd: Record<string, string>,
+  pdOverride: Record<string, string>,
+): string[] {
   const rows = params.map((p) => {
     const name = code(p.name + (p.optional && !p.default ? '?' : ''));
     const type = cell(linkType(p.type, ctx));
     const def = p.default ? cell(code(p.default)) : '—';
-    // A manifest entry wins even when the model already has text — the escape
+    // `.d.ts` @param prose wins by default, same as describe/returns/throws —
+    // a manifest `params` entry only fills a gap the .d.ts left silent. An
+    // explicit `paramsOverride` entry still wins unconditionally: the escape
     // hatch for upstream JSDoc prose that reads badly rendered raw, such as
     // an unescaped object-literal example breaking a table row or a lint rule.
-    const text = own(pd, p.name) ?? p.description ?? '';
+    const text = own(pdOverride, p.name) ?? p.description ?? own(pd, p.name) ?? '';
     const desc = text ? cell(mdxProse(text, ctx)) : '—';
     return `| ${name} | ${type} | ${def} | ${desc} |`;
   });
@@ -253,6 +260,10 @@ function paramTable(params: BareParam[], ctx: Ctx, pd: Record<string, string>): 
 
 function paramDescs(ctx: Ctx, e: BareExport): Record<string, string> {
   return own(ctx.layout?.params, e.key, e.name) ?? {};
+}
+
+function paramDescOverrides(ctx: Ctx, e: BareExport): Record<string, string> {
+  return own(ctx.layout?.paramsOverride, e.key, e.name) ?? {};
 }
 
 /** The text shown inside the `####` heading (a signature, or a bare name). */
@@ -304,7 +315,8 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
 
   if (callable && e.params.length > 0) {
     const pd = paramDescs(ctx, e);
-    lines.push('**Parameters**', '', ...paramTable(e.params, ctx, pd), '');
+    const pdOverride = paramDescOverrides(ctx, e);
+    lines.push('**Parameters**', '', ...paramTable(e.params, ctx, pd, pdOverride), '');
   }
   const returnsDesc = callable ? returnsFor(ctx, e) : null;
   if (returnsDesc && e.returns) {
