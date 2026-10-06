@@ -36,6 +36,8 @@ interface Ctx {
   target: 'mdx' | 'readme';
   /** Anchors of the page's extra sections, which API prose may link to. */
   sectionAnchors?: Set<string>;
+  /** Class name → its description, shown under the class's group heading when the class is listed member by member. */
+  classIntros: Map<string, string>;
 }
 
 interface Entry {
@@ -54,7 +56,13 @@ interface Entry {
 
 // ---- small helpers -------------------------------------------------------
 
-const code = (s: string) => `\`${s}\``;
+/** An inline code span. Content with backticks of its own (a template literal type) needs a longer fence, or what follows spills out of the span. */
+const code = (s: string) => {
+  const runs = s.match(/`+/g);
+  if (!runs) return `\`${s}\``;
+  const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1);
+  return `${fence} ${s} ${fence}`;
+};
 
 /**
  * House-style fixes for prose that flows through verbatim from upstream
@@ -218,8 +226,9 @@ export function collapseType(type: string): string {
 function linkType(type: string, ctx: Ctx): string {
   const base = collapseType(type);
   if (ctx.target === 'readme') return code(base);
-  // Only split simple unions of atoms; leave anything with structure intact.
-  if (/[{}()<>]/.test(base) || !base.includes('|')) return linkAtom(base, ctx);
+  // Only split simple unions of atoms; leave anything with structure intact. A
+  // `[` that does not open `[]` starts a tuple, whose `|` must not split it.
+  if (/[{}()<>]|\[(?!\])/.test(base) || !base.includes('|')) return linkAtom(base, ctx);
   return base
     .split('|')
     .map((part) => linkAtom(part, ctx))
@@ -285,6 +294,37 @@ function headingText(e: BareExport, prefix: string): string {
   return keep.length ? `${keep.join('.')}.${text}` : text;
 }
 
+/**
+ * The documented members of an interface or class-shaped type as a table.
+ *
+ * The shape block above lists names and types only: TSDoc on a property (an
+ * option's default, what an event carries) is not part of a declaration's text,
+ * so without this it never reaches the page. Rendered only when at least one
+ * member has a description, from the model or from the layout.
+ */
+function propertyTable(e: BareExport, ctx: Ctx): string[] {
+  if (ctx.target !== 'mdx') return [];
+  const members = e.members.filter((m) => m.kind === 'property' || m.kind === 'method');
+  // By full key only: a bare name such as `open` would also pick up the text written for a method of that name.
+  const textOf = (m: BareExport) => m.description ?? own(ctx.layout?.describe, m.key) ?? null;
+  if (!members.some((m) => textOf(m))) return [];
+  const shape = e.signatures[0] ?? '';
+  // Declaration order, as in the shape block above; the model lists members alphabetically.
+  const at = (name: string) => {
+    const i = shape.search(new RegExp(`(^|\\n)\\s*(readonly\\s+)?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\??\\s*[:(]`));
+    return i === -1 ? Infinity : i;
+  };
+  const rows = [...members].sort((a, b) => at(a.name) - at(b.name)).map((m) => {
+    const optional = new RegExp(`(^|\\n)\\s*(readonly\\s+)?${m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\?\\s*:`).test(shape);
+    const sig = m.signatures[0] ?? m.name;
+    const type =
+      m.kind === 'property' ? linkType(sig.replace(/^[^:]*:\s*/, ''), ctx) : code(collapseType(sig));
+    const text = textOf(m);
+    return `| ${code(m.name + (optional ? '?' : ''))} | ${cell(type)} | ${text ? cell(mdxProse(text, ctx)) : '—'} |`;
+  });
+  return ['**Properties**', '', '| Property | Type | Description |', '| --- | --- | --- |', ...rows, ''];
+}
+
 // ---- rendering one exported symbol --------------------------------------
 
 function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, prefix = ''): string {
@@ -309,6 +349,8 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
 
   const desc = describe(ctx, e);
   if (desc) lines.push(mdxProse(desc, ctx), '');
+
+  if (e.kind === 'interface') lines.push(...propertyTable(e, ctx));
 
   if (callable && e.signatures.length > 1 && !longOrMultiline) {
     lines.push('Overloads:', '', '```ts', ...e.signatures, '```', '');
@@ -360,6 +402,8 @@ function renderClassShape(e: BareExport, ctx: Ctx): string {
   ];
   const desc = describe(ctx, e);
   if (desc) lines.push('', mdxProse(desc, ctx));
+  const table = propertyTable(e, ctx);
+  if (table.length > 0) lines.push('', ...table);
   return lines.join('\n');
 }
 
@@ -391,6 +435,10 @@ function buildEntries(exportsList: BareExport[], ctx: Ctx, defaultScope = ''): E
     switch (e.kind) {
       case 'class':
         if (shouldExpandClass(e)) {
+          // Skipped when the constructor entry below already says the same thing.
+          const intro = describe(ctx, e);
+          const ctor = e.members.find((m) => m.kind === 'constructor');
+          if (intro && !(ctor && describe(ctx, ctor)?.trim() === intro.trim())) ctx.classIntros.set(e.name, intro);
           for (const m of e.members) add(m, e.name, null, scopeIn(e.name));
         } else {
           entries.push({ key: e.key, name: e.name, group: 'Classes', scope: defaultScope, sync: null, ex: e, heading: e.name, mdx: renderClassShape(e, ctx) });
@@ -544,10 +592,12 @@ function groupByKind(entries: Entry[]): RenderedGroup[] {
   return ordered.map((title) => ({ title, entries: byGroup.get(title)! }));
 }
 
-function renderGroups(groups: RenderedGroup[]): string[] {
+function renderGroups(groups: RenderedGroup[], ctx: Ctx): string[] {
   const out: string[] = [];
   for (const g of groups) {
     out.push(`### ${g.title}`, '');
+    const intro = ctx.target === 'mdx' ? ctx.classIntros.get(g.title) : undefined;
+    if (intro) out.push(mdxProse(intro, ctx), '');
     for (const e of g.entries) out.push(e.mdx, '');
   }
   return out;
@@ -631,12 +681,12 @@ function apiSection(ctx: Ctx): { lines: string[]; orphans: string[] } {
   if (mainEntries.length === 0) {
     lines.push('_This module ships no documented public exports in its type declarations._', '');
   }
-  lines.push(...renderGroups(groups));
+  lines.push(...renderGroups(groups, ctx));
 
   // Additional published entry points (bare-fs/promises, bare-stream/web, …).
   for (const { sub, entries } of subSections) {
     lines.push(`## \`${sub.name}\``, '');
-    lines.push(...renderGroups(groupByKind(entries)));
+    lines.push(...renderGroups(groupByKind(entries), ctx));
   }
   return { lines, orphans };
 }
@@ -724,6 +774,6 @@ export function renderPage(model: BareModel, layout: Layout | null): { mdx: stri
  * upstream README. No frontmatter, MDX components, or on-page cross-links.
  */
 export function renderReadmeApi(model: BareModel, layout: Layout | null): string {
-  const ctx: Ctx = { model, layout, typeAnchors: new Map(), target: 'readme' };
+  const ctx: Ctx = { model, layout, typeAnchors: new Map(), target: 'readme', classIntros: new Map() };
   return tidy(apiSection(ctx).lines.join('\n'));
 }
