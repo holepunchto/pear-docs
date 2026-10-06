@@ -1,39 +1,246 @@
 ---
 title: "bare-sdl"
-description: "Reference overview for bare-sdl: SDL bindings for Bare—windows, GPU-accelerated rendering, textures, input events, and audio devices."
+description: "Reference for bare-sdl: SDL bindings for Bare—windows, GPU-accelerated rendering, textures, input events, audio devices and streams, and cameras."
 docType: reference
 product: bare
 schemaType: APIReference
+upstreamVersion: "1.0.0-5"
 ---
 
-[`bare-sdl`](https://github.com/holepunchto/bare-sdl) provides [SDL](https://www.libsdl.org/) bindings for [Bare](/bare/reference/bare/runtime)—native windowing, GPU-accelerated 2D rendering, input, and audio. It's a native addon and requires Bare `>=1.14.0`. This page is an overview of the main classes; see the [repository README](https://github.com/holepunchto/bare-sdl) for constructors, enums, and the full surface.
+[`bare-sdl`](https://github.com/holepunchto/bare-sdl) provides [SDL](https://www.libsdl.org/) bindings for [Bare](/bare/reference/bare/runtime)—native windowing, GPU-accelerated 2D rendering, input, audio, and cameras. It's a native addon and requires Bare `>=1.14.0`. This page documents version 1.0.0-5, which ships no type declarations; the repository README covers only the windowing, rendering, and event classes.
 
 ```sh
 npm i bare-sdl
 ```
 
-## API overview
+Loading the addon initializes SDL's video, audio, and camera subsystems and turns off SDL's signal handlers, so Bare keeps handling signals.
 
-### Windowing and rendering
+## Usage
 
-- **`Window`**— a native window. `window.destroy()` tears it down.
-- **`Renderer`**— a GPU-accelerated 2D renderer for a window: `renderer.clear()`, `renderer.texture(texture)`, `renderer.present()`, `renderer.destroy()`.
-- **`Texture`**— a renderable image: `texture.update(buffer, pitch)`, `texture.destroy()`.
-- **`Rect`** / **`Rect.F`**— an integer or float rectangle (`x`, `y`, `w`, `h`, plus `set(x, y, w, h)` to update in place), used for the optional sub-regions passed to `renderer.texture()` and `texture.update()`.
+```js
+const sdl = require('bare-sdl')
 
-### Input
+const window = new sdl.Window('My Window', 800, 600)
+const renderer = new sdl.Renderer(window)
+const texture = new sdl.Texture(renderer, 800, 600)
 
-- **`Event`**— an input event with a `type` and, for keyboard events, `event.key` (including `event.key.scancode`).
-- **`Poller`**— pumps the event queue: `poller.poll(event)` fills an `Event` with the next pending event.
+const poller = new sdl.Poller()
+const event = new sdl.Event()
 
-### Audio
+let running = true
 
-- **`AudioDevice`**— a playback or recording device. Instance members include `name`, `format`, `isPlaybackDevice`, `isPhysicalDevice`, `isPaused`, and `gain`, plus `bindStream(stream)`, `unbindStream(stream)`, `pause()`, `resume()`, and `close()`. Static helpers enumerate devices and formats: `AudioDevice.playbackDevices()`, `AudioDevice.recordingDevices()`, `AudioDevice.defaultPlaybackDevice([spec])`, `AudioDevice.defaultRecordingDevice([spec])`, `AudioDevice.playbackDeviceFormats()`, and `AudioDevice.recordingDeviceFormats()`.
-- **`AudioStream`**— an audio stream you bind to an `AudioDevice` with `bindStream(stream)`. Instance members include `available` and `device`, plus `put(buffer)` and `get(buffer)` to write and read audio data, and `flush()`, `clear()`, and `destroy()`.
+while (running) {
+  while (poller.poll(event)) {
+    if (event.type === sdl.constants.SDL_EVENT_QUIT) running = false
+  }
 
-### Video
+  // texture.update(pixels, 800 * 3)
+  renderer.clear()
+  renderer.texture(texture)
+  renderer.present()
+}
 
-- **`Camera`**— a video capture device; see the [repository README](https://github.com/holepunchto/bare-sdl) for its surface.
+texture.destroy()
+renderer.destroy()
+window.destroy()
+```
+
+## API
+
+### Window
+
+#### `const window = new sdl.Window(title, width, height[, flags])`
+
+Create a window. `title` is a string, `width` and `height` are in pixels, and `flags` is a bitwise OR of the `SDL_WINDOW_*` [constants](#constants) (default `0`).
+
+#### `window.destroy()`
+
+Destroy the window and its resources.
+
+### Renderer
+
+#### `const renderer = new sdl.Renderer(window)`
+
+Create a GPU-accelerated 2D renderer that draws to `window`.
+
+#### `const ok = renderer.clear()`
+
+Clear the target with the current draw color. Returns a `boolean` for success.
+
+#### `const ok = renderer.texture(texture)`
+
+Draw `texture` to the target. Returns a `boolean` for success.
+
+#### `const ok = renderer.present()`
+
+Update the screen with what was rendered. Returns a `boolean` for success.
+
+#### `renderer.destroy()`
+
+Destroy the renderer and its resources.
+
+### Texture
+
+#### `const texture = new sdl.Texture(renderer, width, height[, pixelFormat[, textureAccess]])`
+
+Create a texture of `width` by `height` pixels on `renderer`. `pixelFormat` is one of the `SDL_PIXELFORMAT_*` [constants](#constants) (default `SDL_PIXELFORMAT_RGB24`) and `textureAccess` one of `SDL_TEXTUREACCESS_STATIC`, `SDL_TEXTUREACCESS_STREAMING`, or `SDL_TEXTUREACCESS_TARGET` (default `SDL_TEXTUREACCESS_STREAMING`).
+
+#### `const ok = texture.update(buffer, pitch)`
+
+Replace the whole texture with the pixels in `buffer`, a `Buffer` laid out in the texture's pixel format with `pitch` bytes per row. Updating a sub-region is not supported. Returns a `boolean` for success.
+
+#### `texture.destroy()`
+
+Destroy the texture and its resources.
+
+### Events
+
+#### `const event = new sdl.Event()`
+
+Create an event to be filled by [`poller.poll()`](#const-polled--pollerpollevent).
+
+#### `event.type`
+
+The event type, a `number` that is one of the `SDL_EVENT_*` [constants](#constants).
+
+#### `event.key`
+
+The keyboard data of the event, an `Event.Keyboard`.
+
+#### `const keyboard = new sdl.Event.Keyboard([event])`
+
+Wrap the keyboard data of `event`. A new `Event` is created if `event` is omitted.
+
+#### `keyboard.scancode`
+
+The scancode of the key, a `number` that is one of the `SDL_SCANCODE_*` [constants](#constants).
+
+#### `const poller = new sdl.Poller()`
+
+Create a poller for the SDL event queue.
+
+#### `const polled = poller.poll(event)`
+
+Take the next pending event off the queue and store it in `event`. Returns a `boolean` for whether an event was polled.
+
+### AudioDevice
+
+#### `const device = new sdl.AudioDevice(deviceId[, spec])`
+
+Open an audio device. `deviceId` is an `id` from `AudioDevice.playbackDevices()` or `AudioDevice.recordingDevices()`, or `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK` or `SDL_AUDIO_DEVICE_DEFAULT_RECORDING`. `spec` is an object `{ format, channels, freq }` requesting an audio format, where `format` is one of the `SDL_AUDIO_*` [constants](#constants); without it the device opens in its own format.
+
+The instance has `id`, `spec` (the requested spec, or the device's format spec when none was given), and:
+
+| Member | Description |
+| --- | --- |
+| `device.name` | The name of the device. |
+| `device.format` | The device's `AudioDeviceFormat`. |
+| `device.isPlaybackDevice` | Whether this is a playback device rather than a recording device. |
+| `device.isPhysicalDevice` | Whether this is a physical device rather than a logical one. |
+| `device.isPaused` | Whether the device is paused. |
+| `device.gain` | The gain of the device. Assignable. |
+| `device.pause()` | Pause the device. Returns `false` if the device is closed. |
+| `device.resume()` | Resume the device. Returns `false` if the device is closed. |
+| `device.bindStream(stream)` | Bind an `AudioStream` to the device and resume the device. Throws if the device is closed or the stream was destroyed. |
+| `device.unbindStream(stream)` | Unbind an `AudioStream` from the device. |
+| `device.close()` | Close the device. `destroy()` and `device[Symbol.dispose]()` do the same. |
+
+#### `AudioDevice.playbackDevices()` · `AudioDevice.recordingDevices()`
+
+List the available devices as an array of `{ id, name, index }`.
+
+#### `AudioDevice.playbackDeviceFormats()` · `AudioDevice.recordingDeviceFormats()`
+
+List the formats of the available devices as an array of `AudioDeviceFormat`.
+
+#### `AudioDevice.getPlaybackDevice([{ name }])` · `AudioDevice.getRecordingDevice([{ name }])`
+
+Open the device called `name`, or `null` if there is none. Without a `name` this opens the default device. In 1.0.0-5 the lookup hands the whole `{ id, name, index }` entry to the constructor, which expects a numeric `id`, so to open a named device use `new AudioDevice(id)` with the `id` from `playbackDevices()` or `recordingDevices()`.
+
+#### `AudioDevice.defaultPlaybackDevice([spec])` · `AudioDevice.defaultRecordingDevice([spec])`
+
+Open the default playback or recording device, optionally requesting `spec`.
+
+#### `AudioDevice.getAudioDeviceName(id)`
+
+The name of the device with the given `id`.
+
+#### `AudioDevice.AudioDeviceFormat` and `AudioDevice.AudioSpec`
+
+An `AudioDeviceFormat` has `valid`, `sampleFrames`, and `spec`; an `AudioSpec` has `format`, `channels`, and `freq`. Both have a `toJSON()`.
+
+### AudioStream
+
+#### `const stream = new sdl.AudioStream(source, target[, options])`
+
+Create a stream that converts audio from the `source` spec to the `target` spec, each an object `{ format, channels, freq }`. `options.get(needed, total)` and `options.put(needed, total)` are optional callbacks; they are not called once the stream is destroyed.
+
+| Member | Description |
+| --- | --- |
+| `stream.put(buffer[, offset[, length]])` | Add audio data to the stream. Returns a `boolean`, `false` if the stream was destroyed. |
+| `stream.get(buffer[, offset[, length]])` | Read converted audio data into `buffer`. Returns the number of bytes read, `0` if the stream was destroyed. |
+| `stream.available` | The number of bytes ready to be read. |
+| `stream.device` | The id of the device the stream is bound to. |
+| `stream.flush()` | Mark the end of the data so that everything put so far can be read. |
+| `stream.clear()` | Drop any queued data. |
+| `stream.resume()` | Resume the device the stream is bound to. |
+| `stream.destroy()` | Destroy the stream. |
+
+### Camera
+
+#### `const camera = new sdl.Camera(deviceId[, spec])`
+
+Open a camera. `deviceId` is an `id` from `Camera.getCameras()`, or the `{ id }` object itself; `spec` is a `CameraSpec`-like object from `Camera.getSupportedFormats()` requesting a format.
+
+| Member | Description |
+| --- | --- |
+| `camera.id` | The id of the opened camera. |
+| `camera.name` | The name of the camera. |
+| `camera.properties` | The id of the camera's SDL properties, a `number`. |
+| `camera.permissionState` | `1` once the user approved access, `-1` once they denied it, and `0` while the question is pending. |
+| `camera.isApproved` · `camera.isDenied` · `camera.isPending` | Booleans for the three permission states. |
+| `camera.spec` | The `CameraSpec` in use. |
+| `camera.acquireFrame()` | Acquire the latest `CameraFrame`. |
+| `camera.destroy()` | Close the camera. `camera[Symbol.dispose]()` does the same. |
+
+#### `Camera.getCameras()`
+
+List the available cameras as an array of `{ id, name, index }`.
+
+#### `Camera.getCameraName(deviceId)` · `Camera.getCameraPosition(deviceId)`
+
+The name of a camera, and where it sits: one of `SDL_CAMERA_POSITION_UNKNOWN`, `SDL_CAMERA_POSITION_FRONT_FACING`, or `SDL_CAMERA_POSITION_BACK_FACING`.
+
+#### `Camera.getSupportedFormats(deviceId)`
+
+The formats a camera supports, as an array of plain objects `{ format, colorspace, width, height, framerateNumerator, framerateDenominator, fps }`.
+
+#### `Camera.defaultCamera([spec])`
+
+Open the first camera, in the first format it supports unless `spec` is given.
+
+#### `Camera.CameraSpec` and `Camera.CameraFrame`
+
+A `CameraSpec` has `format`, `colorspace`, `width`, `height`, `framerateNumerator`, `framerateDenominator`, and `fps` (the numerator over the denominator, `0` if either is missing), plus `toJSON()`.
+
+A `CameraFrame` has `valid`, `timestamp`, `width`, `height`, `pitch`, `format`, and `pixels`, plus `toJSON()`. Call `frame.release()` (or `frame[Symbol.dispose]()`) to hand it back to the camera when done.
+
+### constants
+
+#### `sdl.constants`
+
+An object of SDL constants, named as in SDL:
+
+| Prefix | Used for |
+| --- | --- |
+| `SDL_WINDOW_*` | Window flags: `FULLSCREEN`, `BORDERLESS`, `RESIZABLE`, `HIDDEN`, `MAXIMIZED`, `MINIMIZED`, `OPENGL`, `VULKAN`, `METAL`, `HIGH_PIXEL_DENSITY`, `ALWAYS_ON_TOP`, `TRANSPARENT`, `NOT_FOCUSABLE`, and the rest of SDL's window flags. |
+| `SDL_PIXELFORMAT_*` | Pixel formats, such as `RGB24`, `RGBA8888`, `BGRA8888`, `NV12`, `MJPG`. |
+| `SDL_TEXTUREACCESS_*` | `STATIC`, `STREAMING`, `TARGET`. |
+| `SDL_EVENT_*` | Event types: `QUIT`, `KEY_DOWN`, `KEY_UP`, `MOUSE_MOTION`, `MOUSE_BUTTON_DOWN`, `MOUSE_BUTTON_UP`, `MOUSE_WHEEL`, `TEXT_INPUT`, the `WINDOW_*` events, the `DISPLAY_*` events, and the `CAMERA_DEVICE_*` events. |
+| `SDL_SCANCODE_*` | Keyboard scancodes, matching `keyboard.scancode`. |
+| `SDL_AUDIO_*` | Audio sample formats, such as `S16`, `F32`, `U8`, in native, little-, and big-endian variants. |
+| `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK`, `SDL_AUDIO_DEVICE_DEFAULT_RECORDING` | Device ids for the default devices. |
+| `SDL_CAMERA_POSITION_*` | `UNKNOWN`, `FRONT_FACING`, `BACK_FACING`. |
 
 ## See also
 
