@@ -23,7 +23,7 @@ const layout: Layout = {
   params: {
     TLSSocket: {
       socket: 'The duplex stream to wrap; it handles transport while the TLS socket handles encryption and decryption.',
-      opts: 'Options; `rejectUnauthorized`, `eagerOpen`, and `allowHalfOpen` default to `true`, and `readBufferSize` to `65536`.',
+      opts: 'Options; `rejectUnauthorized`, `eagerOpen`, and `allowHalfOpen` default to `true`, `readBufferSize` to `65536`, and `ca` to the bundled Mozilla root certificates.',
     },
     createServer: {
       opts: 'Options applied to each incoming socket; the same as `TLSSocket` except `eagerOpen`, plus any options supported by `bare-net`. From v4.0.0 it can be left out, so that `createServer(onsecureconnection)` takes the defaults.',
@@ -48,6 +48,15 @@ const layout: Layout = {
       '`TypeError` — `host` contains a NUL character. Added in v4.1.2.',
     ],
   },
+  introNotes: [
+    "Built on [BoringSSL](https://boringssl.googlesource.com/boringssl/). Bundles Mozilla's root certificates, so certificate verification works out of the box without passing a `ca` option.",
+  ],
+  extraSections: [
+    {
+      heading: 'Aliases',
+      body: "### `connect`\n\n```ts\nconnect(opts: TLSSocketOptions & { port: number; host?: string }, onconnect?: () => void): TLSSocket\nconnect(port: number, host?: string, onconnect?: () => void): TLSSocket\n```\n\nAlias of [`createConnection()`](#createconnection), for Node.js compatibility.",
+    },
+  ],
 };
 
 export default layout;

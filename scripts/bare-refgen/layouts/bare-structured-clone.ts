@@ -14,10 +14,9 @@
 // `symbolKind` prefers 'function' over 'namespace' in KIND_PRECEDENCE) — see
 // docs/plans/bare-refs/handover-2026-08-05.md §14. Their param/returns prose
 // below is grounded in the upstream README's "Low-level serialization"
-// section. `preencode`/`encode`/`decode` (the wire codec) from that same old
-// README section do NOT exist anywhere in the current published `.d.ts` —
-// a genuine upstream gap, not an extractor bug, left undocumented rather
-// than fabricated. The `Serializable`/`Transferable` classes' own
+// section. `preencode`/`encode`/`decode` (the wire codec) are real runtime
+// exports (index.js) that the published `.d.ts` doesn't declare, so they are
+// documented in bare-structured-clone.sections.json instead. The `Serializable`/`Transferable` classes' own
 // `[symbols.serialize]`/`[symbols.deserialize]`/`[symbols.detach]`/
 // `[symbols.attach]` methods are a separate, still-open extractor gap
 // (computed/well-known-symbol members never populate `sym.members`, only
@@ -83,6 +82,9 @@ const layout: Layout = {
       '`INVALID_INTERFACE` — a serializable or transferable value has an interface that is not present in the `interfaces` list.',
     ],
   },
+  introNotes: [
+    "Implements the HTML spec's [structured clone](https://html.spec.whatwg.org/multipage/structured-data.html#structured-clone) serialization, deserialization, and transfer steps, and exposes a [`compact-encoding`](https://github.com/holepunchto/compact-encoding) codec for encoding serialized values to a buffer.",
+  ],
 };
 
 export default layout;

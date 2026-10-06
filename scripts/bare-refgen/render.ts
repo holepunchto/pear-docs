@@ -295,7 +295,10 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
   const heading = headingText(e, prefix);
   if (isType || longOrMultiline) {
     lines.push(`#### ${code(heading)}`, '');
-    lines.push('```ts', sig, '```', '');
+    // A long signature is shown in a fence instead of the heading; every
+    // overload goes in it, or all but the first would silently vanish.
+    const shown = callable && e.signatures.length > 1 ? e.signatures : [sig];
+    lines.push('```ts', ...shown, '```', '');
   } else {
     lines.push(`#### ${code(heading)}`, '');
   }
@@ -595,6 +598,7 @@ function intro(model: BareModel, layout: Layout | null): string {
   if (node) {
     out.push('', `Mirrors the Node.js [${code(nodeModuleName(model.name, node))}](${node}) module.`);
   }
+  for (const note of layout?.introNotes ?? []) out.push('', note.trim());
   out.push('', '```sh', `npm i ${model.name}`, '```');
   return out.join('\n');
 }
