@@ -74,7 +74,6 @@ _Cause: public method in source with no README entry — add upstream docs, or c
 - `store.manifestVersion`
 - `store.shouldSuspend`
 - `store.active`
-- `store.alwaysLatestBlock`
 - `store.watchers`
 - `store.watchIndex`
 - `new GroupNotifyHandle(store, topic)`
