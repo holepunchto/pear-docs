@@ -34,6 +34,8 @@ interface Ctx {
   typeAnchors: Map<string, string>;
   /** 'mdx' for the docs page; 'readme' for a plain-markdown upstream README. */
   target: 'mdx' | 'readme';
+  /** Anchors of the page's extra sections, which API prose may link to. */
+  sectionAnchors?: Set<string>;
 }
 
 interface Entry {
@@ -127,7 +129,7 @@ function mdxProse(text: string, ctx: Ctx): string {
 function fixAnchorLinks(text: string, ctx: Ctx): string {
   const knownAnchors = new Set(ctx.typeAnchors.values());
   return text.replace(/\[(`[^`]+`|[^\]]+)\]\(#([^)]+)\)/g, (match, label: string, anchor: string) => {
-    if (knownAnchors.has(anchor)) return match;
+    if (knownAnchors.has(anchor) || ctx.sectionAnchors?.has(anchor)) return match;
     const bare = label.replace(/^`|`$/g, '');
     const known = ctx.typeAnchors.get(bare);
     // anything else stays for renderPage, which drops it only if no heading on the page has that anchor

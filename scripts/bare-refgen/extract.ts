@@ -295,6 +295,22 @@ function interfaceShapeText(checker: ts.TypeChecker, decl: ts.InterfaceDeclarati
   if (!sym || !type) return stripKeywords(decl.getText());
 
   const lines: string[] = [];
+  // Call, construct and index signatures are not properties, so
+  // `getPropertiesOfType` never sees them: `interface Cache { [href: string]: Module }`
+  // would render empty, and a callback type like `{ (url: URL): Buffer | null }` would
+  // lose its only member.
+  const signatureLine = (d: ts.Node | undefined) =>
+    d ? `  ${stripKeywords(d.getText()).replace(/[;,]$/, '')}` : null;
+  for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
+    for (const signature of checker.getSignaturesOfType(type, kind)) {
+      const line = signatureLine(signature.declaration);
+      if (line) lines.push(line);
+    }
+  }
+  for (const info of checker.getIndexInfosOfType(type)) {
+    const line = signatureLine(info.declaration);
+    if (line) lines.push(line);
+  }
   for (const prop of checker.getPropertiesOfType(type)) {
     const name = prop.getName();
     if (name.startsWith('__')) continue; // well-known symbols (Symbol.iterator, …)
