@@ -21,6 +21,8 @@ const STRING_ENCODING = "Encoding used to convert a string `data` to a `Buffer`;
 const CHUNK_ENCODING = "Encoding of `data`, or `'buffer'` if it is not a string.";
 
 const layout: Layout = {
+  parityNote:
+    'the classic `Readable`/`Writable`/`Duplex`/`Transform` classes are backed by [`streamx`](https://github.com/mafintosh/streamx), while `bare-stream/web` provides a `node:stream/web`-compatible implementation of the WHATWG Streams Standard.',
   // NOTE: two old-page facts are NOT restored below — genuine upstream gaps,
   // not layout fixes. `bare-stream/promises`: the package's own
   // package.json#exports maps `./promises` to `promises.js` with no `types`
