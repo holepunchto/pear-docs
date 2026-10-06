@@ -316,6 +316,16 @@ function interfaceShapeText(checker: ts.TypeChecker, decl: ts.InterfaceDeclarati
     if (name.startsWith('__')) continue; // well-known symbols (Symbol.iterator, …)
     if (inheritedFromBase(prop)) continue;
     const d = prop.declarations?.[0];
+    // Keyed by a symbol: skip the well-known ones (`[Symbol.iterator]`), but keep one
+    // keyed by a symbol the module exports (`[ipcHandle]`), which is a member of the
+    // interface's contract. Left out, a protocol interface renders as `{}`.
+    const exportedSymbolKey =
+      !!d && !!(d as ts.PropertySignature).name && ts.isComputedPropertyName((d as ts.PropertySignature).name) &&
+      ts.isIdentifier(((d as ts.PropertySignature).name as ts.ComputedPropertyName).expression);
+    if (name.startsWith('__') && !exportedSymbolKey) continue;
+    // What an EventEmitter or stream base class brings is documented on its own page, and
+    // which members it brings depends on the version of that package the install resolved.
+    if (prop.declarations?.length && prop.declarations.every(isBaseClassMember)) continue;
     if (d && (ts.isPropertySignature(d) || ts.isPropertyDeclaration(d) || ts.isMethodSignature(d))) {
       lines.push(`  ${stripKeywords(d.getText()).replace(/[;,]$/, '')}`);
     } else {

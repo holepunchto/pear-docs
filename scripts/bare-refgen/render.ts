@@ -78,6 +78,38 @@ function houseStyle(text: string): string {
     .replace(/\b(\w+)\(s\)/g, '$1s');
 }
 
+/** A line that starts a block of its own, so the line before it ends a paragraph. */
+const BLOCK_START = /^\s*(?:[-*+]\s|\d+[.)]\s|>|\||#{1,6}\s|```|<)/;
+
+/**
+ * Join the soft-wrapped lines of each paragraph. Upstream TSDoc is wrapped at a
+ * fixed width for source readability, and that width moves from release to
+ * release; it says nothing about the paragraphs. Blank lines, list items, table
+ * rows, fences, hard breaks and everything inside a fence stay as written.
+ */
+function reflow(text: string): string {
+  const out: string[] = [];
+  let fenced = false;
+  for (const line of text.split('\n')) {
+    const prev = out.length - 1;
+    const isFence = /^\s*```/.test(line);
+    const joins =
+      !fenced &&
+      !isFence &&
+      prev >= 0 &&
+      out[prev].trim() !== '' &&
+      !out[prev].endsWith('  ') &&
+      !out[prev].endsWith('\\') &&
+      !/^\s*```/.test(out[prev]) &&
+      line.trim() !== '' &&
+      !BLOCK_START.test(line);
+    if (joins) out[prev] = `${out[prev].trimEnd()} ${line.trim()}`;
+    else out.push(line);
+    if (isFence) fenced = !fenced;
+  }
+  return out.join('\n');
+}
+
 /**
  * Join soft-wrapped lines, one line per paragraph or list item, so a page
  * doesn't change when upstream rewraps its TSDoc. Fences, lists, tables,
@@ -648,7 +680,8 @@ function intro(model: BareModel, layout: Layout | null): string {
   const out = [line];
   const node = nodeParityUrl(model.name);
   if (node) {
-    out.push('', `Mirrors the Node.js [${code(nodeModuleName(model.name, node))}](${node}) module.`);
+    const note = layout?.parityNote?.trim();
+    out.push('', `Mirrors the Node.js [${code(nodeModuleName(model.name, node))}](${node}) module${note ? `: ${note}` : '.'}`);
   }
   for (const note of layout?.introNotes ?? []) out.push('', note.trim());
   out.push('', '```sh', `npm i ${model.name}`, '```');
@@ -660,8 +693,8 @@ function nodeModuleName(name: string, url: string): string {
 }
 
 /** The `## API` heading, grouped body, and subpath sections — shared by both targets. */
-function apiSection(ctx: Ctx): { lines: string[]; orphans: string[] } {
-  const { model, layout } = ctx;
+function collectEntries(ctx: Ctx) {
+  const { model } = ctx;
   const mainEntries = buildEntries(model.exports, ctx);
   const subSections = model.subpaths
     .map((sub) => ({ sub, entries: buildEntries(sub.exports, ctx, subpathScope(sub.name)) }))

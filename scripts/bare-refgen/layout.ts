@@ -104,6 +104,15 @@ export interface Layout {
    */
   extraMembers?: Array<{ after: string; body: string }>;
   /**
+   * Exact-text fixes to the blocks that come from the upstream README: the
+   * Usage block (`in: 'usage'`) and the extra sections the research dossier
+   * carries (`in` is the section's heading). For what the README gets wrong or
+   * leaves out. `from` must occur in that block exactly once, or the render
+   * fails: a fix upstream has since made is noticed and dropped, not left
+   * silently doing nothing.
+   */
+  patch?: Array<{ in: string; from: string; to: string }>;
+  /**
    * Extra "See also" bullets (ready-to-render Markdown, e.g.
    * "[`bare-stream`](/reference/bare/modules/bare-stream) — the returned streams.").
    * Prepended to the default catalog/runtime links.
