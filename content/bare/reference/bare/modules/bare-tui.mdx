@@ -1,0 +1,1277 @@
+---
+title: "bare-tui"
+description: "Reference for bare-tui: a terminal UI framework for Bare, based on The Elm Architecture and shaped after Bubble Tea."
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.3.0"
+---
+
+<mark style={{ backgroundColor: '#8484ff', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>experimental</mark>
+
+[`bare-tui`](https://github.com/holepunchto/bare-tui) is a terminal UI framework for [Bare](/bare/reference/bare/runtime), based on [The Elm Architecture](https://guide.elm-lang.org/architecture/): a program is a model with `init()`, `update(msg)` and `view()`, and `bare-tui` runs it. It turns keys, mouse reports and resizes into messages, runs commands off the update path, and repaints only the rows that changed. It is shaped after Charm's [Bubble Tea](https://github.com/charmbracelet/bubbletea), and ships its own components (the [Bubbles](https://github.com/charmbracelet/bubbles) equivalent) and a styling and layout helper (the [Lip Gloss](https://github.com/charmbracelet/lipgloss) equivalent). It is pure JavaScript, built on [`bare-tty`](/bare/reference/bare/modules/bare-tty) and [`bare-ansi-escapes`](/bare/reference/bare/modules/bare-ansi-escapes), and runs anywhere Bare runs, with no Node.js dependencies.
+
+<Callout type="warn">
+Upstream calls this an experimental library: a 1.0.0 release will signal stability.
+</Callout>
+
+```sh
+npm i bare-tui
+```
+
+## Usage
+
+A counter. The model holds the state; `update()` turns a message into a new state and, optionally, a command; `view()` renders the state to a string:
+
+```js
+const { Program, quit, key } = require('bare-tui')
+
+class Counter {
+  constructor() {
+    this.count = 0
+  }
+
+  init() {
+    return null
+  }
+
+  update(msg) {
+    if (msg.type !== 'key') return [this, null]
+    if (key.matches(msg, 'q', 'ctrl+c')) return [this, quit] // quit the program
+    if (key.matches(msg, 'up', 'k')) this.count++
+    if (key.matches(msg, 'down', 'j')) this.count--
+    return [this, null]
+  }
+
+  view() {
+    return `count: ${this.count}\n\n↑/↓ change · q quit`
+  }
+}
+
+new Program(new Counter()).run()
+```
+
+Run it with `bare counter.js`. The `Program` puts the terminal into raw mode, enters the alternate screen, decodes input into messages, and restores the terminal on exit, even if your code throws. Mutating `this` and returning `[this, cmd]` is the idiomatic style.
+
+## API
+
+### Program
+
+#### `const program = new Program(model[, options])`
+
+Create a program that drives `model`. Nothing happens until `run()`.
+
+```js
+options = {
+  // Use the alternate screen, which leaves the scrollback as it was on exit. Defaults to true.
+  altScreen: true,
+  // Frames per second. Updates that land in the same frame produce one render; 0 or less renders on every update. Defaults to 60.
+  fps: 60,
+  // Report the mouse: true for presses and releases, 'drag' (or 'motion') to add motion while a button is held, 'all' to add motion with no button. Off by default.
+  mouse: false,
+  // Report when the terminal window gains or loses focus. Off by default.
+  focus: false,
+  // The streams to read from and draw to, in place of the terminal on stdin and stdout.
+  input,
+  output,
+  // Treat input and output as terminals even though they report no isTTY, for headless runs.
+  isTTY,
+  // The size to start with when output does not report one. Defaults to 80 by 24.
+  width: 80,
+  height: 24
+}
+```
+
+Throws `tea: no output stream (not a TTY); pass opts.output` when there is no output stream to draw to: standard output is not a terminal and `output` was not given.
+
+#### `const model = await program.run()`
+
+Run the program. It enters the screen, runs `model.init()`, draws the first frame, and then handles one message at a time until it receives a `quit` message. It resolves with the last model once the terminal is back as it was. If `init()` or `update()` throws, the terminal is restored first and then the promise rejects with the error.
+
+The first message `update()` receives is a `resize` with the size of the terminal. `SIGINT`, `SIGTERM` and `SIGHUP` quit the program, which matters because in raw mode Ctrl+C is a key and not a signal. The program closes the input stream if it opened it, and leaves one it was given alone.
+
+#### `program.send(msg)`
+
+Queue a message from anywhere, for example from a worker or a native library. A falsy `msg` is ignored.
+
+#### `program.quit()`
+
+Queue a `quit` message. The `quit` command does the same from `update()`.
+
+#### `program.repaint()`
+
+Force a full repaint on the next frame. See [Repainting](#repainting).
+
+### The model
+
+A model is any object with these methods. `update()` and `view()` are required.
+
+#### `model.init()`
+
+Called once at startup. Returns the first [command](#commands) to run, or `null`.
+
+#### `model.update(msg)`
+
+Called with each [message](#messages). Returns `[model, cmd]`, a bare model (no command), or `null` or `undefined` (nothing changes). The returned model replaces the current one, so `update()` may mutate and return `this` or return a new model.
+
+#### `model.view()`
+
+Renders the whole frame as a string. `bare-tui` fits it to the screen, trims lines to the visible width, and rewrites only the rows that changed. If `view()` throws, the frame is `view error: <message>` instead of a crash.
+
+### Commands
+
+A command is a function `() => Msg | Promise<Msg> | null`. The runtime runs it off the update path and sends whatever it returns, or resolves to, back into `update()`; `null` sends nothing. This is how a model does anything asynchronous (timers, file and network I/O, a worker) without blocking the interface. A command that throws or rejects sends `{ type: 'error', error }`.
+
+```js
+const { quit, repaint, batch, sequence, tick, every, suspend } = require('bare-tui')
+```
+
+| Command | Description |
+| --- | --- |
+| `quit` | A command that quits the program. Return it as `[model, quit]`. |
+| `repaint` | A command that forces a full repaint. |
+| `tick(ms[, fn])` | Resolves after `ms`, measured from when the command runs, to `fn(date)` or, without `fn`, to `null`. Return it again from `update()` to repeat. Use it for relative delays and debounces. |
+| `every(ms[, fn])` | Like `tick()`, but fires on the next wall-clock multiple of `ms`, so `every(1000, fn)` fires on each whole second and repeated timers do not drift. |
+| `batch(...cmds)` | Runs the commands concurrently. Falsy ones are dropped and nested arrays flattened; the messages arrive in the order the commands finish. |
+| `sequence(...cmds)` | Runs the commands one after another, waiting for each to finish before it starts the next. |
+| `suspend(fn)` | Hands the terminal to `fn()`, then takes it back. See below. |
+
+`suspend()` is for an external program that needs the terminal, such as an editor (`$EDITOR`), a pager or a sub-shell. The runtime drops raw mode, leaves the alternate screen and releases stdin while `fn()` runs, then re-attaches, repaints, and delivers the message `fn` resolves to. If the size changed meanwhile, a `resize` message comes first:
+
+```js
+return [
+  model,
+  suspend(async () => {
+    await spawnEditor(file) // owns the real terminal while it runs
+    return { type: 'edited', file }
+  })
+]
+```
+
+An async command just returns a promise:
+
+```js
+const load = () =>
+  fetch(url)
+    .then((res) => res.json())
+    .then((data) => ({ type: 'loaded', data }))
+```
+
+### Messages
+
+A message is a tagged plain object, and a model can define its own. The runtime sends these:
+
+| Message | When |
+| --- | --- |
+| `{ type: 'key', … }` | A key was pressed. A `KeyMsg`, described below. |
+| `{ type: 'resize', width, height }` | At startup, and whenever the terminal is resized. A size of 0 means unknown and is not forwarded. |
+| `{ type: 'mouse', action, button, x, y, ctrl, alt, shift }` | The mouse did something, with the `mouse` option on. |
+| `{ type: 'focus', focused }` | The window gained (`true`) or lost (`false`) focus, with the `focus` option on. |
+| `{ type: 'repaint' }` | A repaint was asked for. |
+| `{ type: 'error', error }` | A command threw or rejected. |
+
+`{ type: 'quit' }` ends the program before `update()` sees it. Components send messages of their own, such as `spinner.tick`; see [Components](#components).
+
+#### `KeyMsg`
+
+Keys arrive as `KeyMsg` instances, with `type` `'key'` and these fields from the key decoder of [`bare-ansi-escapes`](/bare/reference/bare/modules/bare-ansi-escapes): `name`, `sequence` (the bytes that were read), and `ctrl`, `meta` and `shift`.
+
+`String(msg)` is the chord in Bubble Tea's form: `up`, `enter` (the decoder's `return`), `space`, `ctrl+c`, `alt+x`, `shift+tab`, `ctrl+up`, `f1`, `pageup`. A modifier is listed in front of the name, and `shift` only for a named key.
+
+`msg.is(...chords)` is `true` if the chord is any of `chords`. A chord is compared whole, so `'up'` does not match `ctrl+up`. `esc` and `escape`, and `enter` and `return`, are aliases.
+
+A capital letter arrives as the lowercase letter with `shift` set, and `String(msg)` is the lowercase letter, so `key.matches(msg, 'A')` is `false`. Read `msg.sequence` for the character that was typed.
+
+A lone Escape key press reaches `update()` 500 ms late, because the decoder waits to see whether it starts an escape sequence, and arrives as `alt+escape`. `key.matches(msg, 'esc')` does not match it, which means the `esc` bindings of the components below do not respond to the key itself in `bare-tui` 0.3.0 with `bare-ansi-escapes` 2.2.3. `key.matches(msg, 'alt+esc')` does match.
+
+### `key`
+
+#### `key.matches(msg, ...chords)`
+
+`true` if `msg` is a key message matching any of the chords or [bindings](#keybindingoptions). It is safe to call with any message, or with `null`: it returns `false` for anything that is not a key.
+
+```js
+if (key.matches(msg, 'enter')) { /* … */ }
+if (key.matches(msg, 'ctrl+c', 'q')) { /* … */ }
+if (key.matches(msg, keys.up, 'ctrl+p')) { /* a binding and a chord */ }
+```
+
+#### `key.binding([options])`
+
+Define a reusable, self-documenting action. `options` is `{ keys, help }`: `keys` is a chord or an array of chords, and `help` is `{ key, desc }`, which the [help](#help) component renders. Returns `{ keys, help }`, with `keys` always an array and `help` `null` when not given.
+
+```js
+const keys = {
+  up: key.binding({ keys: ['up', 'k'], help: { key: '↑/k', desc: 'up' } })
+}
+```
+
+### `style`
+
+`style()` is a small, chainable, immutable styling and layout helper, in the way of Lip Gloss. Every setter returns a new style, and `render(text)` applies the whole declaration to the text: width and alignment, then padding, then text styling (so a background fills the padding), then the border, then the margin. All measurement is aware of ANSI escapes and wide glyphs, so styled text composes correctly.
+
+```js
+const { style } = require('bare-tui')
+
+style()
+  .bold(true)
+  .foreground('cyan') // a name, 0–255, or #hex
+  .padding(1, 2)
+  .border(style.borders.rounded)
+  .borderForeground('blue')
+  .render('Hello')
+
+// Layout: place blocks side by side or stacked.
+style.joinHorizontal(style.position.top, left, '  ', right)
+style.joinVertical(style.position.left, header, body, footer)
+```
+
+#### `style().<setter>(…).render(text)`
+
+| Setter | Description |
+| --- | --- |
+| `bold([on])`, `faint([on])`, `italic([on])`, `underline([on])`, `strikethrough([on])`, `reverse([on])` | Text attributes. `on` defaults to `true`. |
+| `foreground(color)`, `background(color)` | A color: a name (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `default`, `gray`, or `bright` plus a color, such as `brightred`), an ANSI-256 index (number or numeric string), or `#rgb` or `#rrggbb`. Anything else is ignored. |
+| `width(n)`, `height(n)` | Pin the block to `n` cells or rows. Short lines pad out, so a bordered box tracks the screen edge instead of shrinking to its content, and longer lines and extra rows are cut off. |
+| `align(position)`, `alignVertical(position)` | Where text sits in a wider or taller block: a [position](#styleposition). |
+| `padding(...)`, `margin(...)` | Space inside and outside the border, with CSS shorthand: one value for all four sides, two for vertical and horizontal, three for top, horizontal and bottom, or four for top, right, bottom and left. The margin is transparent. |
+| `border(chars[, ...sides])` | Draw a border with the characters of one of [`style.borders`](#styleborders), or your own object with `topLeft`, `top`, `topRight`, `left`, `right`, `bottomLeft`, `bottom` and `bottomRight`. `sides` are one to four booleans, in the order of the padding shorthand, to draw only some sides. |
+| `borderForeground(color)` | The color of the border. |
+| `render(text)` | Apply the declaration to `text`, which may have several lines, and return a string. |
+
+#### `style.borders`
+
+`normal`, `rounded`, `thick` and `double`: objects of the eight characters of a border.
+
+#### `style.position`
+
+`{ top: 0, left: 0, center: 0.5, right: 1, bottom: 1 }`. The position of an alignment, and the first argument of the join helpers.
+
+#### `style.joinHorizontal(position, ...blocks)`
+
+Place blocks side by side. Blocks of different heights are lined up by `position`: `style.position.top`, `center` or `bottom`.
+
+#### `style.joinVertical(position, ...blocks)`
+
+Stack blocks. Blocks of different widths are lined up by `position`: `style.position.left`, `center` or `right`. It reserves one row for every argument, an empty string included, so filter the empty ones out before joining if a row should cost nothing when there is nothing to show.
+
+#### `style.width(text)`, `style.height(text)`
+
+The width in cells of the widest line, and the number of lines. Measure with these rather than counting by hand: ANSI escapes take no cells and a wide glyph, such as a CJK character, takes two.
+
+#### `style.truncate(text, width)`
+
+Cut `text` to `width` cells, keeping its escape sequences intact and closing them. It adds no ellipsis.
+
+#### `style.stripAnsi(text)`
+
+`text` without its ANSI escapes: the visible text.
+
+`style.Style` is the class behind `style()`.
+
+### `ansi`
+
+The escape sequences of [`bare-ansi-escapes`](/bare/reference/bare/modules/bare-ansi-escapes), plus the few it does not have, so that the renderer never builds one by hand: `cursorTo(row, col)` (zero-indexed), `home`, `enterAltScreen`, `leaveAltScreen`, `enableMouse`, `disableMouse`, `enableFocus`, `disableFocus`, `modifierReverse` and `modifierNotReverse`.
+
+## Repainting
+
+The renderer rewrites only the rows whose text actually changed, which is what makes a redraw on every keystroke feel instant. The flip side is that it has no way to know when something else has drawn over the screen: a native library logging to the same file descriptor, a multiplexer redrawing a pane, a terminal that dropped the alternate screen. Those rows are never repainted on their own. A header with a clock heals itself on the next frame, while a static body stays broken.
+
+When you know the screen may have been disturbed, ask for a full repaint:
+
+```js
+return [model, repaint] // from update()
+program.repaint() // from outside the loop
+```
+
+The runtime already repaints on its own whenever the window is resized, after a `suspend`, and, if you enabled `focus: true`, whenever the window regains focus.
+
+You should not need it for your own output: the renderer knows the screen size and fits every frame to it, dropping rows past the last one and trimming lines to the visible width. That matters because a frame one row too tall scrolls the terminal, and every absolute cursor move after that addresses the wrong row, permanently. If content is disappearing off the bottom or right, your layout is bigger than the terminal; measure it with `style.height` and `style.width` rather than counting lines by hand.
+
+## Mouse and focus
+
+Enable the mouse with the `mouse` option. Presses, releases, motion and the wheel arrive as `mouse` messages with zero-indexed cell coordinates:
+
+```js
+new Program(model, { mouse: true }) // true | 'drag' | 'all'
+
+// update(msg): msg.type === 'mouse'
+// { type: 'mouse', action, button, x, y, ctrl, alt, shift }
+//   action: 'press' | 'release' | 'motion' | 'wheel'
+//   button: 'left' | 'middle' | 'right' | 'none' | 'wheelup' | 'wheeldown'
+```
+
+`true` reports presses and releases, `'drag'` adds motion while a button is held, and `'all'` adds motion with no button held. With the option off, a mouse report is read as keys.
+
+Ask for focus reporting the same way, and the terminal tells you when its window gains or loses focus, which is handy for pausing an animation or muting a bell while the user is elsewhere:
+
+```js
+new Program(model, { focus: true })
+// update(msg): msg.type === 'focus' -> msg.focused is true on focus in, false on focus out
+```
+
+Focus messages are transitions, not state: nothing is sent until the focus actually changes, so assume you start focused. They may also never arrive at all. Terminal.app, `screen` and the Linux console do not implement the mode, and under tmux the pane needs `set -g focus-events on`. Don't gate anything your app needs on receiving one. With `focus: true` the runtime also repaints the whole screen on every focus in, on the theory that anything could have happened to the window while you were away.
+
+## Components
+
+Ready-made, composable pieces: each is a model you embed in your own, and each is made with its own `create()` factory. The components are listed here, and then described one by one below.
+
+| Component | Description |
+| --- | --- |
+| [spinner](#spinner) | Animated loading indicator |
+| [textinput](#textinput) | Single-line text field |
+| [autocomplete](#autocomplete) | Text field with a suggestion menu |
+| [textarea](#textarea) | Multi-line text editor |
+| [list](#list) | Selectable, filterable list |
+| [select](#select) | Compact dropdown over a fixed list |
+| [radio](#radio) | Single choice from a fixed set |
+| [checkbox](#checkbox) | Boolean toggle |
+| [focus](#focus) | Focus ring across child components |
+| [table](#table) | Columns with selectable, scrolling rows |
+| [viewport](#viewport) | Scrollable window over long content |
+| [paginator](#paginator) | Page state and indicator |
+| [progress](#progress) | Progress bar |
+| [help](#help) | Keybinding hints from `key.binding`s |
+| [stopwatch](#stopwatch) | Counts elapsed time up |
+| [timer](#timer) | Counts a duration down |
+| [filepicker](#filepicker) | Browse the filesystem and pick a file |
+
+To embed one, hold it as a field, route messages to it, and thread its command back up:
+
+```js
+update(msg) {
+  if (msg.type === 'spinner.tick') {
+    const [s, cmd] = this.spinner.update(msg)
+    this.spinner = s
+    return [this, cmd]
+  }
+  // …
+}
+```
+
+### spinner
+
+An animated loading indicator. Command-driven: it animates by re-issuing a tick
+command each frame.
+
+**Usage**
+
+```js
+const { spinner } = require('bare-tui')
+
+class App {
+  constructor() {
+    this.spinner = spinner.create({ fps: 12 })
+  }
+  init() {
+    return this.spinner.init() // start animating
+  }
+  update(msg) {
+    if (msg.type === 'spinner.tick') {
+      const [s, cmd] = this.spinner.update(msg)
+      this.spinner = s
+      return [this, cmd]
+    }
+    return [this, null]
+  }
+  view() {
+    return `${this.spinner.view()} loading…`
+  }
+}
+```
+
+**Options**
+
+| Option   | Default        | Description                     |
+| -------- | -------------- | ------------------------------- |
+| `frames` | `spinner.dots` | Array of frame strings to cycle |
+| `fps`    | `10`           | Frames per second               |
+
+Frame presets: `spinner.dots`, `spinner.line`, `spinner.points`.
+
+**API**
+
+- `init()` → a command that starts the animation. Call from your `init`.
+- `update(msg)` → advances on its own `spinner.tick`, returns the next tick
+  command.
+- `view()` → the current frame string.
+
+**Messages**
+
+Emits and consumes `{ type: 'spinner.tick', id, tag }`. The `id` + `tag` ensure a
+second spinner's ticks (or a duplicate) can't double-drive this one — route every
+`spinner.tick` to `update` and it sorts itself out.
+
+### textinput
+
+A single-line editable text field. Input-driven: no commands, just state folded
+from key messages. Only consumes keys while focused, so a parent can host several
+and route to whichever has focus.
+
+**Usage**
+
+```js
+const { textinput } = require('bare-tui')
+
+class Form {
+  constructor() {
+    this.name = textinput.create({ placeholder: 'name', prompt: '> ' }).focus()
+  }
+  update(msg) {
+    const [f, cmd] = this.name.update(msg)
+    this.name = f
+    return [this, cmd]
+  }
+  view() {
+    return this.name.view()
+  }
+}
+```
+
+**Options**
+
+| Option        | Default    | Description                                 |
+| ------------- | ---------- | ------------------------------------------- |
+| `value`       | `''`       | Initial text                                |
+| `placeholder` | `''`       | Dim text shown when empty                   |
+| `prompt`      | `''`       | Prefix drawn before the value (e.g. `'> '`) |
+| `charLimit`   | `0`        | Max length (`0` = unlimited)                |
+| `echoMode`    | `'normal'` | `'password'` masks the value                |
+| `maskChar`    | `'•'`      | Mask character in password mode             |
+| `focused`     | `false`    | Start focused                               |
+
+**API**
+
+- `focus()` / `blur()` — toggle whether keys are consumed.
+- `setValue(v)` / `reset()` — set or clear the text.
+- `.value` — the current string.
+
+**Keys**
+
+`←`/`→` move, `home`/`end` (and `ctrl+a`/`ctrl+e`) jump, `backspace`/`delete`
+edit, printable characters insert at the cursor. The field draws its own
+reverse-video cursor (the Program hides the real one).
+
+### autocomplete
+
+A single-line input with a filtered suggestion menu — a slash-command palette.
+Input-driven (no commands), built as a composition over
+[textinput](#textinput): keys fold into an embedded field, and a dropdown
+offers the suggestions that match what's been typed. The menu opens only once
+the line begins with a **trigger** character (default `/`), so ordinary prose in
+the same field never pops a menu.
+
+**Usage**
+
+```js
+const { autocomplete, key } = require('bare-tui')
+
+class Prompt {
+  constructor() {
+    this.input = autocomplete
+      .create({
+        prompt: '> ',
+        placeholder: 'message, or / for commands',
+        suggestions: [
+          { name: 'help', desc: 'show help' },
+          { name: 'clear', desc: 'clear the screen' },
+          { name: 'quit', desc: 'exit' }
+        ]
+      })
+      .focus()
+  }
+  update(msg) {
+    // Enter submits — the highlighted command when the menu is open (so it
+    // both completes and runs), otherwise the typed line. Tab just completes.
+    if (key.matches(msg, 'enter')) {
+      const s = this.input.open && this.input.selectedSuggestion()
+      this.submit(s ? '/' + s.name : this.input.value)
+      this.input.reset()
+      return [this, null]
+    }
+    const [f, cmd] = this.input.update(msg)
+    this.input = f
+    return [this, cmd]
+  }
+  view() {
+    // Render the menu wherever it fits — above a bottom-anchored prompt here.
+    return [this.input.menuView(), this.input.view()].filter(Boolean).join('\n')
+  }
+}
+```
+
+**Options**
+
+| Option        | Default | Description                                            |
+| ------------- | ------- | ------------------------------------------------------ |
+| `value`       | `''`    | Initial text                                           |
+| `placeholder` | `''`    | Dim text shown when empty                              |
+| `prompt`      | `''`    | Prefix drawn before the value (e.g. `'> '`)            |
+| `suggestions` | `[]`    | `{ name, desc }` objects (or bare strings)             |
+| `trigger`     | `'/'`   | The menu opens only when the line starts with this     |
+| `maxVisible`  | `6`     | Rows shown before the menu scrolls and notes "…N more" |
+| `focused`     | `false` | Start focused                                          |
+
+**API**
+
+- `focus()` / `blur()` — toggle whether keys are consumed.
+- `setValue(v)` / `reset()` — set or clear the text.
+- `setSuggestions(list)` — replace the suggestion set.
+- `accept()` — complete the line to the highlighted suggestion.
+- `.value` — the current string.
+- `.open` — whether the dropdown is currently showing.
+- `selectedSuggestion()` — the highlighted `{ name, desc }`, or `null`.
+- `matches()` — the suggestions matching the current text.
+- `view()` — the input line. `menuView()` — the dropdown (or `''` when closed).
+
+**Keys**
+
+While the menu is open: `↑`/`↓` (or `ctrl+p`/`ctrl+n`) move the highlight, `tab`
+accepts it (completing the line), `esc` dismisses it until the text changes.
+Every other key edits the field — see [textinput](#textinput). The component
+never consumes `enter`, leaving "submit" entirely to the parent (see above).
+
+### textarea
+
+A multi-line text editor. Soft-wraps to its width, scrolls a fixed-height
+window, and moves the cursor by _visual_ row (so up/down feel right inside
+wrapped text). Input-driven and focus-gated, like [textinput](#textinput).
+
+**Usage**
+
+```js
+const { textarea } = require('bare-tui')
+
+const ta = textarea.create({ width: 60, height: 10, placeholder: 'Type…' }).focus()
+
+// in update: const [t, cmd] = ta.update(msg); this.ta = t
+// in view:   this.ta.view()
+```
+
+**Options**
+
+| Option        | Default | Description                                     |
+| ------------- | ------- | ----------------------------------------------- |
+| `value`       | `''`    | Initial contents                                |
+| `width`       | `40`    | Wrap width / render width                       |
+| `height`      | `6`     | Visible rows                                    |
+| `placeholder` | `''`    | Dim text shown when empty                       |
+| `charLimit`   | `0`     | Max characters incl. newlines (`0` = unlimited) |
+| `focused`     | `false` | Start focused                                   |
+
+**API**
+
+- `focus()` / `blur()`.
+- `setValue(v)` / `reset()`.
+- `setSize(width, height)` — e.g. on a resize message.
+- `.value` — the text (lines joined by `\n`). `.length` — character count.
+
+**Keys**
+
+`←`/`→` move by character (wrapping across lines), `↑`/`↓` by visual row,
+`home`/`end` to the visual row's edges, `enter` splits the line, `backspace`/
+`delete` edit and merge lines, printable characters insert. Renders a
+rectangular `width × height` block, so it drops straight into a `style` box.
+
+### list
+
+A selectable, filterable list. Owns selection and a scroll window that follows
+the cursor; filtering is delegated to an embedded [textinput](#textinput).
+
+**Usage**
+
+```js
+const { list } = require('bare-tui')
+
+const l = list.create({
+  items: ['apple', 'banana', 'cherry'],
+  height: 8,
+  title: ' fruit'
+})
+
+// in update: const [m, cmd] = l.update(msg); this.list = m
+// pick:      l.selectedItem()
+```
+
+Items can be strings or objects: `title` is shown, `filterValue` (falling back
+to `title`) is matched.
+
+**Options**
+
+| Option       | Default | Description                                 |
+| ------------ | ------- | ------------------------------------------- |
+| `items`      | `[]`    | Strings or `{ title, filterValue }` objects |
+| `height`     | `10`    | Visible rows                                |
+| `width`      | `0`     | Pad rows to this width (`0` = ragged)       |
+| `title`      | `''`    | Optional heading line                       |
+| `filterable` | `true`  | Allow `/` filtering                         |
+
+**API**
+
+- `selectedItem()` — the underlying item under the cursor (or `null`).
+- `setItems(items)`.
+- `.filtering` — whether the filter input is active. `.visibleCount`,
+  `.selected`, `.filter`.
+
+**Keys**
+
+`↑`/`↓` (`k`/`j`) move, `pgup`/`pgdn` page, `/` enters filter mode (type to
+narrow, `enter` keeps it, `esc` clears it). Bindings are exported as `list.keys`
+for the [help](#help) component.
+
+### select
+
+A compact dropdown over a fixed list of options. Where
+[autocomplete](#autocomplete) is for _open_ typing with a filtered menu,
+select is for a _closed_ set you pick from: it shows one line (the current
+choice) until you open it, then a menu to choose from.
+
+**Usage**
+
+Like autocomplete, rendering is split in two so the dropdown never reflows the
+layout — `view()` is the one-line control, `menuView()` is the overlay:
+
+```js
+const { select } = require('bare-tui')
+
+const fruit = select
+  .create({
+    options: ['apple', 'banana', 'cherry'],
+    placeholder: 'pick one'
+  })
+  .focus()
+
+// in view: draw the control, then overlay the menu where it fits
+const line = fruit.view() // always one line, stable width
+const menu = fruit.menuView() // '' when closed; rows when open
+fruit.value() // 'apple', or null while nothing is chosen
+```
+
+**Options**
+
+| Option        | Default     | Description                       |
+| ------------- | ----------- | --------------------------------- |
+| `options`     | `[]`        | Strings or `{ label, value }`     |
+| `selected`    | `-1`        | Initial index (`-1` = none)       |
+| `placeholder` | `'select…'` | Shown when nothing is chosen      |
+| `maxVisible`  | `6`         | Rows before the menu scrolls      |
+| `openGlyph`   | `'▾'`       | Trailing indicator on the control |
+
+**API**
+
+- `value()` — the committed value, or `null`. `selectedOption()` → `{label,value}`.
+- `setValue(v)` / `setOptions(opts)`.
+- `view()` — the closed control line. `menuView()` — the dropdown, or `''`.
+- `.open` — whether the menu is showing. `blur()` also closes it.
+
+**Keys**
+
+The contract mirrors the other field controls. While **closed** it consumes only
+`space` (to open) and never `enter`, so a parent form keeps `enter` for "submit".
+While **open** it owns the menu — `↑`/`↓` move, `enter`/`space` commit, `esc`
+cancels — which is fine because a form won't submit with a menu open. Bindings
+are exported as `select.keys` for the [help](#help) component.
+
+### radio
+
+Single choice from a fixed set of options. A tiny vertical list where the cursor
+_is_ the value — the arrows move the selection directly, so there is no separate
+highlight-then-commit step.
+
+**Usage**
+
+```js
+const { radio } = require('bare-tui')
+
+const size = radio
+  .create({
+    options: ['small', 'medium', 'large'],
+    selected: 1
+  })
+  .focus()
+
+// in update: const [r] = size.update(msg); this.size = r
+// in view:   size.view()
+size.value() // 'medium'
+```
+
+Options may be strings or `{ label, value }` objects; `value()` returns the
+underlying value (the label when none is given).
+
+**Options**
+
+| Option               | Default       | Description                  |
+| -------------------- | ------------- | ---------------------------- |
+| `options`            | `[]`          | Strings or `{ label, value}` |
+| `selected`           | `0`           | Initial index                |
+| `focused`            | `false`       | Start focused                |
+| `onGlyph`/`offGlyph` | `(•)` / `( )` | Bullet characters            |
+
+**API**
+
+- `value()` — the chosen value, or `null` when there are no options.
+- `selectedOption()` — the chosen `{ label, value }`.
+- `setValue(v)` — select by value (no-op if absent). `setOptions(opts)`.
+
+**Keys**
+
+`↑`/`↓` (`k`/`j`) move the selection. **`enter` is not consumed**, so a parent
+keeps it for "submit". The chosen option always shows a filled bullet (even when
+blurred); a leading `›` marks the focused row. Bindings are exported as
+`radio.keys` for the [help](#help) component.
+
+### checkbox
+
+A single boolean toggle. A focus-gated leaf input: it only reacts when focused,
+so a parent can broadcast keys to several controls and only the focused one
+moves.
+
+**Usage**
+
+```js
+const { checkbox } = require('bare-tui')
+
+const agree = checkbox.create({ label: 'I agree', checked: false }).focus()
+
+// in update: const [c] = agree.update(msg); this.agree = c
+// in view:   agree.view()   // "› [x] I agree"
+agree.checked // boolean
+```
+
+**Options**
+
+| Option                            | Default       | Description              |
+| --------------------------------- | ------------- | ------------------------ |
+| `label`                           | `''`          | Text shown after the box |
+| `checked`                         | `false`       | Initial state            |
+| `focused`                         | `false`       | Start focused            |
+| `checkedGlyph` / `uncheckedGlyph` | `[x]` / `[ ]` | Box characters           |
+
+**API**
+
+- `toggle()` / `setChecked(v)` — change state imperatively.
+- `focus()` / `blur()` — gate input. `.checked` / `.focused` are readable.
+
+**Keys**
+
+`space` toggles. **`enter` is deliberately not consumed**, so a parent form can
+keep `enter` for "submit" while a checkbox has focus. Bindings are exported as
+`checkbox.keys` for the [help](#help) component.
+
+A leading `›` marks focus (a blank when blurred), the same idiom
+[radio](#radio) and [select](#select) use, so the pointer never shifts the
+line width.
+
+### focus
+
+An ordered focus ring across a set of child components. This is connective
+tissue, not a widget — it has **no `view()`**. It owns the one job every
+multi-field screen reimplements: moving focus between children with
+`tab`/`shift+tab`, blurring the old and focusing the new.
+
+It relies only on the component contract the built-ins already follow
+(`focus()` / `blur()` and `update(msg) → [model, cmd]`).
+
+**Usage**
+
+```js
+const { focus, textinput, radio, checkbox } = require('bare-tui')
+
+this.ring = focus.create({
+  items: [
+    textinput.create({ prompt: '> ' }),
+    radio.create({ options: ['a', 'b'] }),
+    checkbox.create({ label: 'ok' })
+  ]
+})
+
+update(msg) {
+  // Handle global / submit keys FIRST so a focused child can't swallow them.
+  if (key.matches(msg, 'ctrl+c')) return [this, quit]
+  if (key.matches(msg, 'enter')) return [this, this._submit()]
+  // Then let the ring move focus and route the rest to the focused child,
+  // threading its Cmd back up.
+  const [ring, cmd] = this.ring.update(msg)
+  this.ring = ring
+  return [this, cmd]
+}
+
+view() {
+  return this.ring.items.map((it) => it.view()).join('\n')
+}
+```
+
+**Options**
+
+| Option  | Default             | Description                            |
+| ------- | ------------------- | -------------------------------------- |
+| `items` | `[]`                | Ordered focusable children             |
+| `index` | `0`                 | Which child starts focused             |
+| `keys`  | `tab` / `shift+tab` | Navigation bindings (`{ next, prev }`) |
+
+On construction the ring syncs the children so exactly the indexed one is
+focused.
+
+**API**
+
+- `focused()` — the active child, or `null`. `.index` / `.items` are readable.
+- `next()` / `prev()` / `focus(i)` — move focus imperatively (wraps).
+- `setItems(items)` — replace the children and re-sync focus.
+- `update(msg)` — handles navigation, then delegates everything else to the
+  focused child and threads its Cmd up.
+
+**Keys**
+
+Navigation defaults to `tab`/`shift+tab` **only** — deliberately not the arrows,
+because the focusable children ([radio](#radio), [select](#select),
+[list](#list), [textarea](#textarea)) use the arrows internally. Pass `keys`
+to override if your children don't. Always handle global and submit keys in the
+parent _before_ calling `ring.update`, so a focused child can't swallow the
+escape hatch.
+
+### table
+
+Fixed-width columns with selectable, scrolling rows. Cells are truncated/padded
+to their column width (ANSI-aware), the selection is a reverse-video bar, and the
+body scrolls in a fixed-height window.
+
+**Usage**
+
+```js
+const { table } = require('bare-tui')
+
+const t = table.create({
+  columns: [
+    { title: 'Package', width: 18 },
+    { title: 'Lang', width: 5 }
+  ],
+  rows: [
+    ['corestore', 'js'],
+    ['hypercore', 'js']
+  ],
+  height: 8
+})
+
+// in update: const [m] = t.update(msg); this.table = m
+// selected:  t.selectedRow()
+```
+
+**Options**
+
+| Option    | Default | Description                           |
+| --------- | ------- | ------------------------------------- |
+| `columns` | `[]`    | `{ title, width }` per column         |
+| `rows`    | `[]`    | Arrays of cell values, one per column |
+| `height`  | `10`    | Visible body rows                     |
+| `rule`    | `'─'`   | Character for the header underline    |
+
+**API**
+
+- `selectedRow()` — the row array under the cursor (or `null`).
+- `setRows(rows)` / `setColumns(columns)`.
+- `gotoTop()` / `gotoBottom()`.
+- `.cursor` / `.offset` / `.totalWidth`.
+
+Renders a stable `2 + height`-row block (header, rule, body), so it sits cleanly
+inside a `style` box.
+
+**Keys**
+
+`↑`/`↓` (`k`/`j`) move, `pgup`/`pgdn` page, `home`/`end` jump. Bindings are
+exported as `table.keys` for the [help](#help) component.
+
+### viewport
+
+A scrollable window over content taller than the available space. Renders a
+fixed `height`-row window and always emits exactly that many lines (padding short
+content), so surrounding layout stays stable.
+
+**Usage**
+
+```js
+const { viewport } = require('bare-tui')
+
+const vp = viewport.create({ width: 40, height: 10 })
+vp.setContent(longText)
+
+// in update: const [v] = vp.update(msg); this.vp = v
+// in view:   this.vp.view()
+```
+
+**Options**
+
+| Option   | Default | Description                                        |
+| -------- | ------- | -------------------------------------------------- |
+| `width`  | `0`     | Truncate lines to this width (`0` = no truncation) |
+| `height` | `0`     | Visible rows                                       |
+
+**API**
+
+- `setContent(string)` — set the scrollable text.
+- `scrollUp(n)` / `scrollDown(n)` / `gotoTop()` / `gotoBottom()` /
+  `setYOffset(n)`.
+- `.atTop` / `.atBottom` / `.scrollPercent` / `.maxOffset` / `.yOffset`.
+
+**Keys**
+
+`↑`/`↓` (`k`/`j`) by line, `pgup`/`pgdn` (`b`/`f`) by page, `ctrl+u`/`ctrl+d`
+half-page, `home`/`end` to the ends. Bindings are exported as `viewport.keys`
+for the [help](#help) component.
+
+### paginator
+
+Page state plus an indicator, for paging through a long collection. Holds the
+current page and page size, handles the paging keys, and offers `sliceBounds()`
+so you can carve the visible page out of your items.
+
+**Usage**
+
+```js
+const { paginator } = require('bare-tui')
+
+const p = paginator.create({ perPage: 10, total: items.length, type: 'dots' })
+
+// in update: const [m] = p.update(msg); this.pager = m
+// in view:
+const [start, end] = p.sliceBounds()
+render(items.slice(start, end))
+p.view() // "●○○○○"  (dots)  or  "1/5"  (arabic)
+```
+
+**Options**
+
+| Option                      | Default       | Description                            |
+| --------------------------- | ------------- | -------------------------------------- |
+| `perPage`                   | `10`          | Items per page                         |
+| `total`                     | `0`           | Total item count                       |
+| `page`                      | `0`           | Initial page (zero-indexed)            |
+| `type`                      | `'arabic'`    | `'arabic'` (`1/5`) or `'dots'` (`●○○`) |
+| `activeDot` / `inactiveDot` | `'●'` / `'○'` | Dot characters                         |
+
+**API**
+
+- `sliceBounds(length?)` → `[start, end)` for the current page.
+- `itemsOnPage(length?)` — count on the current page.
+- `nextPage()` / `prevPage()` / `setPage(n)` / `setTotal(n)`.
+- `.page` / `.totalPages` / `onFirstPage()` / `onLastPage()`.
+
+**Keys**
+
+`←`/`→` (`h`/`l`, `pgup`/`pgdn`) change pages. Bindings are exported as
+`paginator.keys` for the [help](#help) component.
+
+### progress
+
+A percentage bar. Static like [help](#help): it holds the look and
+`view(percent)` renders a bar at the given fraction. Drive the percent from your
+model (a tick, a download callback, the OTA updater).
+
+**Usage**
+
+```js
+const { progress } = require('bare-tui')
+
+const bar = progress.create({ width: 40, gradient: ['#5A56E0', '#EE6FF8'] })
+
+// in view:
+bar.view(0.42) // "████████████░░░░…  42%"
+```
+
+**Options**
+
+| Option           | Default | Description                                     |
+| ---------------- | ------- | ----------------------------------------------- |
+| `width`          | `40`    | Total width including the percentage label      |
+| `full`           | `'█'`   | Filled cell character                           |
+| `empty`          | `'░'`   | Empty cell character                            |
+| `showPercentage` | `true`  | Append a ` NNN%` label (reserves 5 cells)       |
+| `color`          | `null`  | Solid fill color (name, 0–255, or `#hex`)       |
+| `gradient`       | `null`  | `[fromHex, toHex]` interpolated across the fill |
+
+**API**
+
+- `view(percent)` → bar string. `percent` is `0..1` and is clamped.
+- `setWidth(n)` — e.g. on a resize message.
+
+The label slot is a fixed width, so the bar doesn't jump as the number changes.
+
+### help
+
+Renders keybinding hints from `key.binding({ keys, help })` objects. It's a
+_view helper_, not a loop model: `view(keymap)` is called from your own `view`.
+Bindings without a `help` entry are skipped, so internal keys stay hidden.
+
+**Usage**
+
+```js
+const { help, list } = require('bare-tui')
+
+const h = help.create()
+
+// short (one line) — pass any component's exported keymap:
+h.view(list.keys)
+
+// full (aligned columns) — toggle with '?', say:
+h.showAll = true
+h.view([[keys.up, keys.down], [keys.quit]])
+```
+
+A keymap can be:
+
+- an **array** of bindings (short) or array-of-arrays (full columns),
+- an **object** of bindings (its values are used), or
+- an object exposing **`shortHelp()`** / **`fullHelp()`**.
+
+**Options**
+
+| Option      | Default | Description                                        |
+| ----------- | ------- | -------------------------------------------------- |
+| `showAll`   | `false` | Full multi-column help vs the one-line short form  |
+| `width`     | `0`     | Truncate the short line to this width (`0` = none) |
+| `separator` | `' • '` | Between items in short mode                        |
+| `styles`    | —       | `{ key, desc, sep }` functions to restyle parts    |
+
+**API**
+
+- `view(keymap)` → the rendered hint string.
+- `setWidth(n)`.
+
+Every component that owns keys exports a `keys` keymap (`list.keys`,
+`table.keys`, `viewport.keys`, `paginator.keys`) ready to pass straight in.
+
+### stopwatch
+
+Counts elapsed time upward. Command-driven like the [spinner](#spinner):
+`start()` returns a tick command, and each accepted tick advances `elapsed` and
+re-issues the next.
+
+**Usage**
+
+```js
+const { stopwatch } = require('bare-tui')
+
+class App {
+  constructor() {
+    this.sw = stopwatch.create()
+  }
+  init() {
+    return this.sw.start()
+  }
+  update(msg) {
+    if (msg.type === 'stopwatch.tick') {
+      const [sw, cmd] = this.sw.update(msg)
+      this.sw = sw
+      return [this, cmd]
+    }
+    return [this, null]
+  }
+  view() {
+    return this.sw.view() // "01:23"
+  }
+}
+```
+
+**Options**
+
+| Option     | Default | Description                  |
+| ---------- | ------- | ---------------------------- |
+| `interval` | `1000`  | Milliseconds per tick        |
+| `elapsed`  | `0`     | Initial elapsed milliseconds |
+
+**API**
+
+- `start()` / `stop()` / `toggle()` — return a command (or `null`); thread it up.
+- `reset()` — zero `elapsed`; a running stopwatch keeps ticking.
+- `.elapsed` (ms) / `.running`.
+- `view()` → `MM:SS` (or `H:MM:SS`).
+
+**Messages**
+
+Emits and consumes `{ type: 'stopwatch.tick', id, tag }`; id + tag guard against
+strays, so pause/resume can't double-drive it.
+
+### timer
+
+Counts a duration down to zero. Command-driven like the
+[stopwatch](#stopwatch); when it reaches zero it stops and emits a one-shot
+timeout message.
+
+**Usage**
+
+```js
+const { timer } = require('bare-tui')
+
+class App {
+  constructor() {
+    this.timer = timer.create({ timeout: 10000 }) // 10s
+  }
+  init() {
+    return this.timer.start()
+  }
+  update(msg) {
+    if (msg.type === 'timer.timeout') {
+      /* done */ return [this, null]
+    }
+    if (msg.type === 'timer.tick') {
+      const [t, cmd] = this.timer.update(msg)
+      this.timer = t
+      return [this, cmd]
+    }
+    return [this, null]
+  }
+  view() {
+    return this.timer.view() // "00:09"
+  }
+}
+```
+
+**Options**
+
+| Option     | Default | Description                      |
+| ---------- | ------- | -------------------------------- |
+| `timeout`  | `0`     | Initial duration in milliseconds |
+| `interval` | `1000`  | Milliseconds per tick            |
+
+**API**
+
+- `start()` / `stop()` / `toggle()` — return a command (or `null`). Won't start
+  from zero.
+- `reset()` — restore the initial duration.
+- `.timeout` (ms remaining) / `.running` / `.timedOut`.
+- `view()` → `MM:SS`.
+
+**Messages**
+
+Consumes `{ type: 'timer.tick', id, tag }`; on reaching zero its `update` returns
+a command that emits `{ type: 'timer.timeout', id }` — handle that to react to
+the timeout.
+
+### filepicker
+
+Browse a filesystem and pick a file. Directory reads happen through commands
+(async), and the filesystem dependency is **injected** — so the framework core
+never depends on `bare-fs`, and your file UIs are trivially testable.
+
+**Usage**
+
+```js
+const { filepicker } = require('bare-tui')
+
+class App {
+  constructor() {
+    this.fp = filepicker.create({ height: 14 }) // lazily requires bare-fs
+  }
+  init() {
+    return this.fp.init()
+  }
+  update(msg) {
+    if (msg.type === 'filepicker.select') {
+      /* msg.path chosen */ return [this, null]
+    }
+    const [fp, cmd] = this.fp.update(msg)
+    this.fp = fp
+    return [this, cmd]
+  }
+  view() {
+    return this.fp.view()
+  }
+}
+```
+
+**Dependency injection**
+
+The component never `require`s `bare-fs`/`bare-path` at module load. You either
+pass them in, or `create()` lazily requires them — so importing the framework
+pulls in nothing, and only constructing a real filepicker loads the filesystem.
+The only surface used is `fs.readdir(dir, { withFileTypes: true }, cb)` and
+`path.join` / `path.dirname`.
+
+**Options**
+
+| Option       | Default                     | Description               |
+| ------------ | --------------------------- | ------------------------- |
+| `fs`         | lazy `require('bare-fs')`   | Filesystem implementation |
+| `path`       | lazy `require('bare-path')` | Path implementation       |
+| `cwd`        | `path.resolve('.')`         | Starting directory        |
+| `height`     | `12`                        | Visible rows              |
+| `showHidden` | `false`                     | Show dotfiles             |
+
+**API**
+
+- `init()` → a command that reads the starting directory.
+- `selectedPath()` — the chosen file path (once selected).
+
+**Messages**
+
+- `{ type: 'filepicker.entries', dir, entries }` — a directory was read.
+- `{ type: 'filepicker.error', dir, error }` — a read failed.
+- `{ type: 'filepicker.select', path }` — a file was chosen.
+
+**Keys**
+
+`↑`/`↓` (`k`/`j`) move, `enter`/`→` (`l`) open a directory or pick a file,
+`backspace`/`←` (`h`) go up.
+
+**Testing**
+
+`filepicker.mock(tree)` returns an in-memory `{ fs, path, root }` from a plain
+object — keys are entry names, an object value is a directory, anything else a
+file:
+
+```js
+const m = filepicker.mock({ docs: { 'a.md': null }, 'readme.txt': null })
+const fp = filepicker.create({ fs: m.fs, path: m.path, cwd: m.root })
+```
+
+No real disk access — ideal for tests.
+
+## Testing
+
+`bare-tui` is built to be tested headlessly, with no real terminal and no real I/O:
+
+- Drive a `Program` with injected streams. Pass `{ input, output, isTTY: true }`, a [`bare-stream`](/bare/reference/bare/modules/bare-stream) `PassThrough` and a capturing `Writable`, write key bytes to `input`, `await program.run()`, and assert on the captured output. Use `{ fps: 0 }` to render synchronously per update for deterministic frames. Give `output` a `columns` and `rows`, or a `width` and `height` option, to fix the size.
+- Mock dependencies. Components that touch the outside world take their dependencies by injection. For example `filepicker.mock(tree)` returns an in-memory `{ fs, path }`, so a file browser can be tested with no disk access.
+- Unit-test components by calling `update(msg)` and asserting on state or on `view()`. `style.stripAnsi(view)` gives the visible text.
+
+```js
+const { Program } = require('bare-tui')
+const { PassThrough, Writable } = require('bare-stream')
+
+const input = new PassThrough()
+const frames = []
+const output = new Writable({
+  write(data, encoding, cb) {
+    frames.push(data.toString())
+    cb(null)
+  }
+})
+
+output.columns = 40
+output.rows = 10
+
+const done = new Program(new Counter(), { input, output, isTTY: true, fps: 0 }).run()
+
+input.write('k') // up
+input.write('q') // quit
+
+const model = await done // model.count === 1
+```
+
+## Building your own component
+
+Components are just models, so you can build your own and they compose like the built-in ones. Keep to the conventions of the built-ins: a `create()` factory, `update` returning `[model, cmd]` and `view` returning a string, ignoring messages that are not for it, gating input on a `focused` flag, defining keymaps with `key.binding`, staying style-agnostic, and doing animation and I/O through commands, with an injectable dependency that a test can mock. The shipped components are short and meant to be read; copy the closest one.
+
+## Examples
+
+Runnable examples, one per concept, are in the [`examples`](https://github.com/holepunchto/bare-tui/tree/v0.3.0/examples) directory of the repository: `counter`, `form`, `controls`, `list`, `table`, `dashboard`, `pager`, `progress`, `paginator`, `mouse`, `textarea`, `timer`, `filepicker` and `claude-code`.
+
+```sh
+bare examples/dashboard.js
+```
+
+## See also
+
+- Builds on [`bare-tty`](/bare/reference/bare/modules/bare-tty) and [`bare-ansi-escapes`](/bare/reference/bare/modules/bare-ansi-escapes).
+- [`bare-tui-updater`](/bare/reference/bare/modules/bare-tui-updater) — an update-available banner for `bare-tui` apps.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
