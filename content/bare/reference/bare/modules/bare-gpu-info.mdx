@@ -1,0 +1,212 @@
+---
+title: "bare-gpu-info"
+description: "GPU information for Bare"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.1"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-gpu-info`](https://github.com/holepunchto/bare-gpu-info) — [`libgpuinfo`](https://github.com/holepunchto/libgpuinfo) bindings for Bare. Enumerates the GPUs available on the system and reports static device information, detected graphics drivers, and runtime utilization. It is a native addon and requires Bare `>=1.14.0`.
+
+```sh
+npm i bare-gpu-info
+```
+
+## Usage
+
+```js
+const GPUInfo = require('bare-gpu-info')
+
+const info = new GPUInfo()
+
+console.log(info.drivers()) // { vulkan: true, metal: true, ... }
+
+for (const gpu of info) {
+  console.log(gpu.name, gpu.vendor, gpu.type)
+}
+
+const usage = info.sample(0)
+
+console.log(usage.compute) // Fraction in [0, 1], or `undefined` if unavailable
+
+info.destroy()
+```
+
+## API
+
+### GPUInfo
+
+Enumerates the GPUs available on the system and reports static device information, detected graphics drivers, and runtime utilization. It is iterable, yielding the static information of each enumerated GPU in turn, and implements `Symbol.dispose`, so it can be scoped to a `using` declaration and destroyed automatically.
+
+#### `new GPUInfo()`
+
+Initialize a query context. The context enumerates the available devices and detects the supported drivers up front, and additionally retains the state needed to compute utilization as a delta between successive samples. Call `info.destroy()` when done to release the context. The context is also released automatically when garbage collected.
+
+#### `destroy(): void`
+
+Destroy the query context. Safe to call more than once. Any subsequent use of the context throws.
+
+#### `drivers(): Drivers`
+
+Get the graphics APIs for which a local driver was detected on the system, returned as an object of booleans.
+
+#### `gpu(index: number): GPU`
+
+Get static information about the GPU at `index`, where `index` is in the range `[0, info.length)`. The values are static for the lifetime of the process and describe the hardware rather than its current load. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the GPU, in the range `[0, info.length)`. |
+
+#### `GPUInfo.constants: typeof constants`
+
+The `gpuType` constants, the values of `gpu.type`: `UNKNOWN`, `INTEGRATED`, `DEDICATED`, `VIRTUAL` and `EXTERNAL`.
+
+#### `gpus(): GPU[]`
+
+Get static information about all enumerated GPUs, returned as an array. Equivalent to calling `info.gpu(index)` for every `index`.
+
+#### `length: number`
+
+The number of GPUs enumerated in the system.
+
+#### `sample(index: number): Usage`
+
+Sample the runtime utilization of the GPU at `index`, where `index` is in the range `[0, info.length)`. Metrics that could not be determined on the current platform are reported as `undefined`. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the GPU, in the range `[0, info.length)`. |
+
+### Types
+
+#### `Drivers`
+
+```ts
+interface Drivers {
+  vulkan: boolean
+  opencl: boolean
+  opengl: boolean
+  webgpu: boolean
+  metal: boolean
+  direct3d11: boolean
+  direct3d12: boolean
+  cuda: boolean
+  levelZero: boolean
+  rocm: boolean
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `vulkan` | `boolean` | Vulkan. |
+| `opencl` | `boolean` | OpenCL. |
+| `opengl` | `boolean` | OpenGL, including OpenGL ES via EGL. |
+| `webgpu` | `boolean` | WebGPU, via a native Dawn or wgpu implementation. |
+| `metal` | `boolean` | Apple Metal, only available on macOS. |
+| `direct3d11` | `boolean` | Direct3D 11, only available on Windows. |
+| `direct3d12` | `boolean` | Direct3D 12, only available on Windows. |
+| `cuda` | `boolean` | NVIDIA CUDA. |
+| `levelZero` | `boolean` | Intel oneAPI Level Zero. |
+| `rocm` | `boolean` | AMD ROCm/HIP. |
+
+#### `GPUType`
+
+```ts
+type GPUType = (typeof constants.gpuType)[keyof typeof constants.gpuType]
+```
+
+#### `GPU`
+
+```ts
+interface GPU {
+  name: string | null
+  vendor: string | null
+  driverName: string | null
+  driverVersion: string | null
+  type: GPUType
+  drivers: Drivers
+  vendorId: number | undefined
+  deviceId: number | undefined
+  subsystemId: number | undefined
+  revision: number
+  unifiedMemory: boolean
+  memory: number | undefined
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `string` \| `null` | Human-readable model name, `null` if unknown. |
+| `vendor` | `string` \| `null` | Human-readable vendor name, `null` if unknown. |
+| `driverName` | `string` \| `null` | Kernel driver bound to the device, for example `'amdgpu'` (Linux only), `null` if unknown. |
+| `driverVersion` | `string` \| `null` | Driver software version, `null` if unknown. |
+| `type` | [`GPUType`](#gputype) | The device category, as a value of `constants.gpuType`. |
+| `drivers` | [`Drivers`](#drivers) | The graphics APIs the device can be driven by, as in `info.drivers()`. |
+| `vendorId` | `number` \| `undefined` | PCI vendor identifier, for example `0x10de` for NVIDIA, `undefined` if unknown. |
+| `deviceId` | `number` \| `undefined` | PCI device identifier, `undefined` if unknown. |
+| `subsystemId` | `number` \| `undefined` | PCI subsystem identifier, `undefined` if unknown. |
+| `revision` | `number` | PCI revision. |
+| `unifiedMemory` | `boolean` | Whether the device shares a unified memory space with the CPU. |
+| `memory` | `number` \| `undefined` | Total video memory in bytes, `undefined` if unknown. |
+
+#### `Usage`
+
+```ts
+interface Usage {
+  compute: number | undefined
+  encode: number | undefined
+  decode: number | undefined
+  memoryUsed: number | undefined
+  memoryTotal: number | undefined
+  power: number | undefined
+  temperature: number | undefined
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `compute` | `number` \| `undefined` | Fraction of compute capacity in use, in [0, 1]. |
+| `encode` | `number` \| `undefined` | Fraction of video encode capacity in use, in [0, 1]. |
+| `decode` | `number` \| `undefined` | Fraction of video decode capacity in use, in [0, 1]. |
+| `memoryUsed` | `number` \| `undefined` | Memory currently in use, in bytes, `undefined` if unknown. |
+| `memoryTotal` | `number` \| `undefined` | Total memory available to the device, in bytes, `undefined` if unknown. |
+| `power` | `number` \| `undefined` | Instantaneous power draw, in watts. |
+| `temperature` | `number` \| `undefined` | Device temperature, in degrees Celsius. |
+
+## `bare-gpu-info/constants`
+
+### Constants and variables
+
+#### `constants`
+
+```ts
+constants: {
+  gpuType: {
+    UNKNOWN: 0
+    INTEGRATED: 1
+    DEDICATED: 2
+    VIRTUAL: 3
+    EXTERNAL: 4
+  }
+}
+```
+
+## See also
+
+- [`bare-cpu-info`](/bare/reference/bare/modules/bare-cpu-info) — the same for the CPU.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

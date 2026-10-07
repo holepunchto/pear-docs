@@ -1,0 +1,246 @@
+---
+title: "bare-cpu-info"
+description: "CPU information and utilization for Bare"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.1"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-cpu-info`](https://github.com/holepunchto/bare-cpu-info) — [`libcpuinfo`](https://github.com/holepunchto/libcpuinfo) bindings for Bare. Reports static properties of the installed CPU, such as core counts, installed memory, and supported instruction set extensions, as well as its runtime utilization. It is a native addon and requires Bare `>=1.14.0`.
+
+```sh
+npm i bare-cpu-info
+```
+
+## Usage
+
+```js
+const CPUInfo = require('bare-cpu-info')
+
+const info = new CPUInfo()
+
+const cpu = info.query()
+
+console.log(cpu.name, cpu.arch, cpu.logicalCores)
+
+// Sample once to prime the utilization state, then again to measure the delta.
+info.sample()
+
+const usage = info.sample()
+
+console.log(usage.compute)
+
+info.destroy()
+```
+
+## API
+
+### CPUInfo
+
+Reports static properties of the installed CPU, such as core counts, installed memory, and supported instruction set extensions, as well as its runtime utilization. It implements `Symbol.dispose`, so it can be scoped to a `using` declaration and destroyed automatically.
+
+#### `new CPUInfo()`
+
+Create a query context. The context detects the static properties of the CPU up front and retains the state needed to compute utilization as a delta between successive samples. The context holds a native resource. It is released automatically when the object is garbage collected, but prefer calling `info.destroy()` when done.
+
+#### `coreCache(index: number, level: CacheLevel): number | undefined`
+
+Get the size, in bytes, of the given cache `level` for the logical core at `index`, in the range `[0, info.coreCount())`. `level` is a value of `constants.cache`. The two level 1 caches are distinguished as the data and instruction caches; the level 2 and level 3 caches are unified. Returns `undefined` when the cache is absent or could not be determined. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the logical core, in the range `[0, info.coreCount())`. |
+| `level` | `CacheLevel` | — | The cache level, a value of `constants.cache`. |
+
+#### `coreCount(): number`
+
+Get the number of logical cores that can be sampled individually with `info.coreUsage()`. This is usually equal to `logicalCores`, but may be smaller; on Windows only the first processor group is sampled, so a system with more than 64 logical processors reports at most 64 here.
+
+#### `coreFrequency(index: number): number | undefined`
+
+Get the nominal maximum frequency, in hertz, of the logical core at `index`, in the range `[0, info.coreCount())`. On a hybrid CPU the performance and efficiency cores typically differ. Returns `undefined` when the per-core frequency is not reported, such as on Apple silicon. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the logical core, in the range `[0, info.coreCount())`. |
+
+#### `coreType(index: number): CoreType`
+
+Get the role the logical core at `index` plays on a hybrid CPU, in the range `[0, info.coreCount())`, as a value of `constants.coreType`. Returns `constants.coreType.UNKNOWN` for a homogeneous CPU or a platform that does not expose the distinction. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the logical core, in the range `[0, info.coreCount())`. |
+
+#### `coreUsage(index: number): Usage`
+
+Read the runtime utilization of the logical core at `index`, in the range `[0, info.coreCount())`. Returns a `usage` object of the same shape as `info.sample()`. Unlike `info.sample()`, this does not sample the CPU itself; it reports the per-core figures captured by the most recent `info.sample()` call. Call `info.sample()` first to refresh the snapshot. The memory fields carry the system-wide values, which are not partitioned per core. Throws a `RangeError` if `index` is out of range.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `index` | `number` | — | The index of the logical core, in the range `[0, info.coreCount())`. |
+
+#### `CPUInfo.constants: typeof constants`
+
+The constants: `arch` (`UNKNOWN`, `X86`, `X86_64`, `ARM`, `ARM64`), `coreType` (`UNKNOWN`, `PERFORMANCE`, `EFFICIENCY`) and `cache` (`L1D`, `L1I`, `L2`, `L3`).
+
+#### `destroy(): void`
+
+Destroy the context and release its native resource. Idempotent; calling it more than once has no effect. Do not call any other method after destroying the context.
+
+#### `features(): Features`
+
+Get the optional instruction set extensions, or "features", supported by the CPU. Returns an object with a boolean property per feature, keyed as in libcpuinfo. Each key is prefixed with the architecture it belongs to and is only ever set on that architecture, so a portable caller that only cares whether a capability is present should test both the `arm_` and `x86_` variants.
+
+#### `query(): CPU`
+
+Get static information about the CPU installed in the system. The values are constant for the lifetime of the process. On a homogeneous CPU, or when the split cannot be determined, both `performanceCores` and `efficiencyCores` are `0`; in that case treat all `physicalCores` as equivalent.
+
+#### `sample(): Usage`
+
+Sample the runtime utilization of the CPU. This is the only call that advances the sampling state; it also refreshes the per-core snapshot read by `info.coreUsage()`. The `compute` figure is the average load since the previous call to `info.sample()`, or since the context was created for the first call. The first sample reports a real reading; a zero-length interval reads as `0`. It is `undefined` only when compute utilization cannot be measured on the current platform.
+
+### Types
+
+#### `CPU`
+
+```ts
+interface CPU {
+  name: string | null
+  vendor: string | null
+  arch: Arch
+  features: Features
+  physicalCores: number
+  logicalCores: number
+  performanceCores: number
+  efficiencyCores: number
+  frequency: number | undefined
+  cacheLine: number | undefined
+  memory: number | undefined
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `string` \| `null` | Human-readable model name, or `null` if unknown. |
+| `vendor` | `string` \| `null` | Human-readable vendor name, or `null` if unknown. |
+| `arch` | `Arch` | The architecture, as a value of `constants.arch`. |
+| `features` | [`Features`](#features) | The features object, as returned by `info.features()`. |
+| `physicalCores` | `number` | The number of physical cores. |
+| `logicalCores` | `number` | The number of logical cores, that is, hardware threads. |
+| `performanceCores` | `number` | The number of physical performance ('P') cores, or 0. |
+| `efficiencyCores` | `number` | The number of physical efficiency ('E') cores, or 0. |
+| `frequency` | `number` \| `undefined` | The nominal frequency in hertz, or `undefined` if unknown. |
+| `cacheLine` | `number` \| `undefined` | The size of a cache line in bytes, or `undefined` if unknown. |
+| `memory` | `number` \| `undefined` | The total installed physical memory in bytes, or `undefined` if unknown. |
+
+#### `Features`
+
+```ts
+interface Features {
+  arm_neon: boolean
+  arm_aes: boolean
+  arm_pmull: boolean
+  arm_sha1: boolean
+  arm_sha2: boolean
+  arm_sha512: boolean
+  arm_sha3: boolean
+  arm_crc32: boolean
+  arm_atomics: boolean
+  arm_dotprod: boolean
+  arm_fp16: boolean
+  arm_sve: boolean
+  arm_sve2: boolean
+  x86_sse2: boolean
+  x86_sse3: boolean
+  x86_ssse3: boolean
+  x86_sse4_1: boolean
+  x86_sse4_2: boolean
+  x86_avx: boolean
+  x86_avx2: boolean
+  x86_fma: boolean
+  x86_bmi: boolean
+  x86_bmi2: boolean
+  x86_avx512f: boolean
+  x86_avx512cd: boolean
+  x86_avx512vl: boolean
+  x86_avx512bitalg: boolean
+  x86_avx512vpopcntdq: boolean
+  x86_aes: boolean
+  x86_pclmulqdq: boolean
+  x86_sha: boolean
+  x86_popcnt: boolean
+  x86_rdrand: boolean
+  x86_rdseed: boolean
+  x86_adx: boolean
+  x86_f16c: boolean
+  x86_vaes: boolean
+  x86_vpclmulqdq: boolean
+}
+```
+
+#### `Usage`
+
+```ts
+interface Usage {
+  compute: number | undefined
+  memoryUsed: number | undefined
+  memoryTotal: number | undefined
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `compute` | `number` \| `undefined` | Fraction of compute capacity in use, in [0, 1], averaged across all logical cores since the previous sample, or `undefined` if compute utilization could not be determined. |
+| `memoryUsed` | `number` \| `undefined` | Physical memory currently in use, in bytes, or `undefined` if unknown. |
+| `memoryTotal` | `number` \| `undefined` | Total installed physical memory, in bytes, or `undefined` if unknown. |
+
+## `bare-cpu-info/constants`
+
+### Constants and variables
+
+#### `constants`
+
+```ts
+constants: {
+  arch: {
+    UNKNOWN: 0
+    X86: 1
+    X86_64: 2
+    ARM: 3
+    ARM64: 4
+  }
+  coreType: {
+    UNKNOWN: 0
+    PERFORMANCE: 1
+    EFFICIENCY: 2
+  }
+  cache: {
+    L1D: 0
+    L1I: 1
+    L2: 2
+    L3: 3
+  }
+}
+```
+
+## See also
+
+- [`bare-gpu-info`](/bare/reference/bare/modules/bare-gpu-info) — the same for the GPUs.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
