@@ -1,0 +1,405 @@
+---
+title: "bare-device"
+description: "Find devices and run apps on them"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.7"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-device`](https://github.com/holepunchto/bare-device) — Find devices and run things on them. A device is this machine, an iOS simulator, or an Android device or emulator, and each one says which host to build for with [`bare-build`](https://github.com/holepunchto/bare-build). A standalone executable can be run on any of them, and an app can be installed and launched on any of them.
+
+```sh
+npm i bare-device
+```
+
+## Usage
+
+```js
+const { find } = require('bare-device')
+
+const device = await find({ platform: 'ios', name: 'iPhone 17' })
+
+// Build the app for `device.host`, then:
+
+await device.install('out/App.app')
+
+const app = await device.launch('out/App.app')
+
+app.stdout.on('data', (data) => console.log(data.toString()))
+
+await app.close()
+```
+
+A standalone executable is run with `spawn()`:
+
+```js
+const device = await find({ platform: 'android' })
+
+// Build a standalone executable for `device.host`, then:
+
+const process = await device.spawn('out/bare', [], { stdio: 'inherit' })
+
+const { code } = await process.exited
+
+await process.close()
+```
+
+Without a `name`, `find()` picks a device that is already running. On iOS, the newest iPhone simulator is picked if none is running, such as on a CI runner, and is booted when it is first used.
+
+On Linux, an app launched without a display, such as on a CI runner, is given a virtual one using `Xvfb`, which must then be installed.
+
+On Android, Bare writes `console` output to logcat rather than to standard output.
+
+## API
+
+### AndroidDevice
+
+An Android device or emulator. Launching an APK requires the optional `bare-apk` dependency, and an app's output is read from its log, so it includes what Android itself logs for the app.
+
+#### `AndroidDevice.list(): Promise<AndroidDevice[]>`
+
+#### `AndroidDevice.host: string`
+
+What to build for, such as `darwin-arm64`, `ios-arm64-simulator` or `android-arm64`.
+
+#### `AndroidDevice.id: string`
+
+#### `AndroidDevice.install(app: string): Promise<void>`
+
+Install the app at `app`, booting the device first if it has to be.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+
+#### `kind: 'emulator' | 'device'`
+
+#### `AndroidDevice.launch`
+
+```ts
+launch(app: string, opts?: { args?: string[]; activate?: boolean } & SpawnOptions): Promise<DeviceProcess>
+```
+
+Launch the app at `app`, passing it `args`. Resolves once the app is running. With `activate`, the app is asked to come to the front, which the platform may decline.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+| `opts?` | `{ args?: string[]; activate?: boolean } & SpawnOptions` | — | — |
+
+#### `AndroidDevice.name: string`
+
+#### `AndroidDevice.platform: string`
+
+The platform of the device, such as `darwin`, `ios` or `android`.
+
+#### `AndroidDevice.reverse(port: number): Promise<void>`
+
+Make `port` on this machine reachable as `port` on the device. Nothing is needed for a device that shares the network of this machine.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | `number` | — | — |
+
+#### `AndroidDevice.running: boolean`
+
+Whether the device is up, so that it can be used without being started first.
+
+#### `shell(command: string, args?: string[]): Promise<string>`
+
+Run `command` in a shell on the device, and resolve with what it printed.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `command` | `string` | — | — |
+| `args?` | `string[]` | — | — |
+
+#### `AndroidDevice.spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>`
+
+Run a standalone executable built for `host`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `executable` | `string` | — | — |
+| `args?` | `string[]` | — | — |
+| `opts?` | [`SpawnOptions`](#spawnoptions) | — | — |
+
+### LocalDevice
+
+This machine. An app is the bundle `bare-build` makes: the `.app` on macOS, the `.AppDir` on Linux, and the content directory on Windows. On macOS, an app is launched through Launch Services, as the Finder launches it, so it does not inherit the environment of this process and how it exits is not reported. Standard input is not connected.
+
+#### `new LocalDevice()`
+
+#### `LocalDevice.host: string`
+
+What to build for, such as `darwin-arm64`, `ios-arm64-simulator` or `android-arm64`.
+
+#### `LocalDevice.id: string`
+
+#### `LocalDevice.install(app: string): Promise<void>`
+
+Install the app at `app`, booting the device first if it has to be.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+
+#### `kind: 'local'`
+
+#### `LocalDevice.launch`
+
+```ts
+launch(app: string, opts?: { args?: string[]; activate?: boolean } & SpawnOptions): Promise<DeviceProcess>
+```
+
+Launch the app at `app`, passing it `args`. Resolves once the app is running. With `activate`, the app is asked to come to the front, which the platform may decline.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+| `opts?` | `{ args?: string[]; activate?: boolean } & SpawnOptions` | — | — |
+
+#### `LocalDevice.name: string`
+
+#### `LocalDevice.platform: string`
+
+The platform of the device, such as `darwin`, `ios` or `android`.
+
+#### `LocalDevice.reverse(port: number): Promise<void>`
+
+Make `port` on this machine reachable as `port` on the device. Nothing is needed for a device that shares the network of this machine.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | `number` | — | — |
+
+#### `LocalDevice.running: boolean`
+
+Whether the device is up, so that it can be used without being started first.
+
+#### `LocalDevice.spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>`
+
+Run a standalone executable built for `host`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `executable` | `string` | — | — |
+| `args?` | `string[]` | — | — |
+| `opts?` | [`SpawnOptions`](#spawnoptions) | — | — |
+
+### SimulatorDevice
+
+An iOS simulator.
+
+#### `boot(): Promise<void>`
+
+#### `booted: boolean`
+
+#### `SimulatorDevice.host: string`
+
+What to build for, such as `darwin-arm64`, `ios-arm64-simulator` or `android-arm64`.
+
+#### `SimulatorDevice.id: string`
+
+#### `SimulatorDevice.install(app: string): Promise<void>`
+
+Install the app at `app`, booting the device first if it has to be.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+
+#### `kind: 'simulator'`
+
+#### `SimulatorDevice.launch`
+
+```ts
+launch(app: string, opts?: { args?: string[]; activate?: boolean } & SpawnOptions): Promise<DeviceProcess>
+```
+
+Launch the app at `app`, passing it `args`. Resolves once the app is running. With `activate`, the app is asked to come to the front, which the platform may decline.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | — | — |
+| `opts?` | `{ args?: string[]; activate?: boolean } & SpawnOptions` | — | — |
+
+#### `SimulatorDevice.name: string`
+
+#### `SimulatorDevice.platform: string`
+
+The platform of the device, such as `darwin`, `ios` or `android`.
+
+#### `SimulatorDevice.reverse(port: number): Promise<void>`
+
+Make `port` on this machine reachable as `port` on the device. Nothing is needed for a device that shares the network of this machine.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | `number` | — | — |
+
+#### `SimulatorDevice.running: boolean`
+
+Whether the device is up, so that it can be used without being started first.
+
+#### `SimulatorDevice.list(): Promise<SimulatorDevice[]>`
+
+#### `SimulatorDevice.spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>`
+
+Run a standalone executable built for `host`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `executable` | `string` | — | — |
+| `args?` | `string[]` | — | — |
+| `opts?` | [`SpawnOptions`](#spawnoptions) | — | — |
+
+### Functions
+
+#### `devices(): Promise<Device[]>`
+
+Every device that can be used from this machine, this machine first.
+
+#### `find(opts?: { platform?: string; name?: string | null }): Promise<Device>`
+
+Find a device for `platform`, which defaults to this machine's. A `name` picks a device by name, preferring an exact match. Without one, the first device that is already running is picked. For `ios`, the newest iPhone simulator is picked if none is running, and is booted when first used.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `opts?` | `{ platform?: string; name?: string \| null }` | — | — |
+
+### Types
+
+#### `AppDevice`
+
+```ts
+interface AppDevice {
+  install(app: string): Promise<void>
+  launch(
+    app: string,
+    opts?: { args?: string[]; activate?: boolean } & SpawnOptions
+  ): Promise<DeviceProcess>
+  readonly id: string
+  readonly name: string
+  readonly platform: string
+  readonly kind: 'local' | 'simulator' | 'emulator' | 'device'
+  readonly host: string
+  readonly running: boolean
+  spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>
+  reverse(port: number): Promise<void>
+}
+```
+
+A device that apps can be installed on and launched.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `install` | `install(app: string): Promise<void>` | Install the app at `app`, booting the device first if it has to be. |
+| `launch` | `launch(app: string, opts?: { args?: string[]; activate?: boolean } & SpawnOptions): Promise<DeviceProcess>` | Launch the app at `app`, passing it `args`. Resolves once the app is running. With `activate`, the app is asked to come to the front, which the platform may decline. |
+| `platform` | `string` | The platform of the device, such as `darwin`, `ios` or `android`. |
+| `host` | `string` | What to build for, such as `darwin-arm64`, `ios-arm64-simulator` or `android-arm64`. |
+| `running` | `boolean` | Whether the device is up, so that it can be used without being started first. |
+| `spawn` | `spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>` | Run a standalone executable built for `host`. |
+| `reverse` | `reverse(port: number): Promise<void>` | Make `port` on this machine reachable as `port` on the device. Nothing is needed for a device that shares the network of this machine. |
+
+#### `Device`
+
+```ts
+interface Device {
+  readonly id: string
+  readonly name: string
+  readonly platform: string
+  readonly kind: 'local' | 'simulator' | 'emulator' | 'device'
+  readonly host: string
+  readonly running: boolean
+  spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>
+  reverse(port: number): Promise<void>
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `platform` | `string` | The platform of the device, such as `darwin`, `ios` or `android`. |
+| `host` | `string` | What to build for, such as `darwin-arm64`, `ios-arm64-simulator` or `android-arm64`. |
+| `running` | `boolean` | Whether the device is up, so that it can be used without being started first. |
+| `spawn` | `spawn(executable: string, args?: string[], opts?: SpawnOptions): Promise<DeviceProcess>` | Run a standalone executable built for `host`. |
+| `reverse` | `reverse(port: number): Promise<void>` | Make `port` on this machine reachable as `port` on the device. Nothing is needed for a device that shares the network of this machine. |
+
+#### `DeviceProcess`
+
+```ts
+interface DeviceProcess {
+  readonly stdout: Readable | null
+  readonly stderr: Readable | null
+  readonly exited: Promise<{ code: number | null; signal: string | null }>
+  close(): Promise<void>
+}
+```
+
+A running process on a device, seen from this machine.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `stdout` | `Readable` \| `null` | What the process writes to its standard output, or `null` if it is not piped. |
+| `stderr` | `Readable` \| `null` | What the process writes to its standard error, or `null` if it is not piped. |
+| `exited` | `Promise<{ code: number \| null; signal: string \| null }>` | Resolves when the process this machine runs for it exits. |
+| `close` | `close(): Promise<void>` | Stop the process, and resolve once it has stopped and been cleaned up after. |
+
+#### `SpawnOptions`
+
+```ts
+interface SpawnOptions {
+  stdio?: IO | [stdin?: IO, stdout?: IO, stderr?: IO]
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `stdio?` | `IO \| [stdin?: IO, stdout?: IO, stderr?: IO]` | How the standard streams are connected. Defaults to `['ignore', 'pipe', 'pipe']`. |
+
+## See also
+
+- Builds on `bare-env`, `bare-fs`, `bare-os`, `bare-path`, `bare-stream`, and `bare-subprocess`.
+- [`bare-refresh-loop`](/bare/reference/bare/modules/bare-refresh-loop) — launches the app it builds on a device found with this module.
+- [`bare-native-test`](/bare/reference/bare/modules/bare-native-test) — builds tests into an app and runs it on a device found with this module.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

@@ -1,0 +1,127 @@
+---
+title: "bare-native-test"
+description: "Run tests inside native apps built with Bare"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.0"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-native-test`](https://github.com/holepunchto/bare-native-test) — Run tests inside native apps built with Bare. Layout and drawing only happen while the platform event loop is running, so the tests are built into an app and run there. The module runs under both Bare and Node.js, and a [CLI](#cli) is also included.
+
+```sh
+npm i bare-native-test
+```
+
+## Usage
+
+Declare test cases with `bare-tap`:
+
+`test/window.js`
+
+```js
+const { test } = require('bare-tap')
+const { Window } = require('bare-app-kit')
+
+test('lays out the window', async (t) => {
+  const window = new Window({ width: 300, height: 200 })
+  t.teardown(() => window.close())
+
+  window.makeKeyAndOrderFront()
+
+  t.equal(window.contentView.frame.width, 300)
+})
+```
+
+Require the test modules from an entry point:
+
+`test.js`
+
+```js
+require('./test/window')
+```
+
+Then run the entry point:
+
+```js
+const run = require('bare-native-test')
+
+const exitCode = await run('test.js', { runtime: 'bare-app-kit/runtime' })
+```
+
+The entry point is built into an app with [`bare-build`](https://github.com/holepunchto/bare-build) for a device found with [`bare-device`](https://github.com/holepunchto/bare-device), and the output of the app is streamed as TAP. The run is judged by that output alone: it passes when the plan is complete and no test failed, however the app exits.
+
+## API
+
+### Functions
+
+#### `run`
+
+```ts
+run(entry: string, opts?: {
+    /** The directory that `entry` and `out` are relative to. Defaults to the working directory. */
+    cwd?: string
+    /** The platform to run on, such as `darwin` or `ios`. Defaults to the current platform. */
+    platform?: string
+    /**
+     * The name of the device to run on. Defaults to this machine, or to a device of `platform` that
+     * is already running.
+     */
+    device?: string | null
+    /** The runtime to build the app with. Defaults to `bare-native/runtime`. */
+    runtime?: string
+    /** Where to write the entry point and the app. Defaults to `build/test`. */
+    out?: string
+    /** The name of the app. Defaults to `Tests`. */
+    name?: string
+    /** The identifier of the app. Defaults to `to.holepunch.bare.native.test`. */
+    identifier?: string
+    /**
+     * Give up on a run that stops making progress for this many milliseconds. Each case has a
+     * timeout of its own, so this is only a backstop. Defaults to 5 minutes.
+     */
+    timeout?: number
+  }): Promise<number>
+```
+
+Build the tests at `entry` into an app for a device, launch it there, and stream its TAP output. Resolves with `0` if the TAP output reports a complete run with no failures, and `1` otherwise. How the app itself exits is not taken into account.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `entry` | `string` | — | — |
+| `opts?` | `` { /** The directory that `entry` and `out` are relative to. Defaults to the working directory. */; cwd?: string; /** The platform to run on, such as `darwin` or `ios`. Defaults to the current platform. */; platform?: string; /**; * The name of the device to run on. Defaults to this machine, or to a device of `platform` that; * is already running.; */; device?: string \| null; /** The runtime to build the app with. Defaults to `bare-native/runtime`. */; runtime?: string; /** Where to write the entry point and the app. Defaults to `build/test`. */; out?: string; /** The name of the app. Defaults to `Tests`. */; name?: string; /** The identifier of the app. Defaults to `to.holepunch.bare.native.test`. */; identifier?: string; /**; * Give up on a run that stops making progress for this many milliseconds. Each case has a; * timeout of its own, so this is only a backstop. Defaults to 5 minutes.; */; timeout?: number } `` | — | — |
+
+## CLI
+
+#### `bare-native-test [flags] <entry>`
+
+Build the tests at `<entry>` into an app for a device, launch it there, and stream its TAP output. Exits with `0` if the output reports a complete run with no failures, and `1` otherwise.
+
+```console
+--version|-v
+--platform <name>
+--device|-d <name>
+--runtime <specifier>
+--out|-o <dir>
+--timeout <ms>
+--help|-h
+```
+
+| Flag         | Default                           | Description                                               |
+| ------------ | --------------------------------- | --------------------------------------------------------- |
+| `--platform` | The current platform              | The platform to run on, such as `darwin` or `ios`         |
+| `--device`   | This machine, or a running device | The name of the device to run on                          |
+| `--runtime`  | `bare-native/runtime`             | The runtime to build the app with                         |
+| `--out`      | `build/test`                      | Where to write the entry point and the app                |
+| `--timeout`  | 5 minutes                         | Give up on a run that stops making progress for this long |
+
+## See also
+
+- Builds on `bare-build`, `bare-device`, `bare-fs`, and `bare-path`.
+- [`bare-device`](/bare/reference/bare/modules/bare-device) — finds the device the tests run on.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

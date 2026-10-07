@@ -1,0 +1,641 @@
+---
+title: "bare-refresh"
+description: "Refresh a running Bare application without restarting it"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.1"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-refresh`](https://github.com/holepunchto/bare-refresh) — Refresh a running Bare application without restarting it. A host runs the application from a bundle and builds its module graph again whenever the server sends it an update. Changed modules are evaluated again in place where they accept it, and the whole graph is reloaded where they don't. Data put on `refresh.data` survives both.
+
+```sh
+npm i bare-refresh
+```
+
+## Usage
+
+The host runs on the device, usually from the generated entry of a development build:
+
+```js
+const Refresh = require('bare-refresh')
+
+const refresh = new Refresh(bundle)
+
+await refresh.start()
+
+refresh.connect(stream)
+```
+
+The server runs wherever the application is packed:
+
+```js
+const RefreshServer = require('bare-refresh/server')
+
+const server = new RefreshServer(async () => {
+  // Pack the application and return the bundle
+})
+
+server.connect(stream)
+
+// Whenever the sources change
+await server.update()
+```
+
+Inside the application, `require('bare-refresh/hot')` returns the hooks of the host. It does not depend on anything else, so the rest of `bare-refresh` stays out of the application:
+
+```js
+const refresh = require('bare-refresh/hot')
+
+const hot = refresh.hot(module)
+
+hot.accept()
+
+refresh.dispose(() => window.close())
+```
+
+Outside a host, the same calls do nothing, so an application can make them unconditionally.
+
+## API
+
+### Refresh
+
+A host that runs an application from a bundle and refreshes it as the bundle changes. Inside the application, `require('bare-refresh/hot')` returns the hooks of the host.
+
+#### `Refresh`
+
+```ts
+new Refresh(bundle: Bundle | Uint8Array, opts?: { protocol?: unknown; builtins?: Record<string, unknown> | null; entry?: string | URL })
+```
+
+Create a host for `bundle`. `protocol` and `builtins` are passed on to the module loader of every graph, and `entry` is the URL the bundle is mounted at.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bundle` | `Bundle` \| `Uint8Array` | — | — |
+| `opts?` | `{ protocol?: unknown; builtins?: Record<string, unknown> \| null; entry?: string \| URL }` | — | — |
+
+#### `Refresh.connect(stream: Duplex): RPC`
+
+Connect to a server over `stream`. Updates are applied as they arrive, and failures are sent to the server, including those from before the host was connected.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `stream` | `Duplex` | — | — |
+
+#### `Refresh.data: Record<string, any>`
+
+Data that is kept across reloads.
+
+#### `Refresh.generation: number`
+
+How many graphs have been built. Zero until the application has started.
+
+#### `graph: Module | null`
+
+The entry module of the running graph, or `null` if nothing is running.
+
+#### `id: string | null`
+
+The id of the current bundle.
+
+#### `Refresh.constants: typeof constants`
+
+#### `Refresh.delta: typeof delta`
+
+#### `Refresh.Phase`
+
+```ts
+type Phase = (typeof constants.phase)[keyof typeof constants.phase]
+```
+
+#### `reload(): Promise<Module>`
+
+Dispose the running graph, then build a new one. If the new graph throws, nothing is running until a later update builds one that does not.
+
+#### `report(err: unknown, where?: Phase, href?: string | null): Report`
+
+Report a failure that happened outside the graph. `where` defaults to `transport`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `err` | `unknown` | — | — |
+| `where?` | `Phase` | — | — |
+| `href?` | `string` \| `null` | — | — |
+
+#### `running: boolean`
+
+Whether a graph is running.
+
+#### `start(): Promise<Module>`
+
+Build and run a graph from the bundle. Resolves with its entry module. Calling it again while the application is starting or running resolves with the same module.
+
+#### `update(update: Update): Promise<Module>`
+
+Apply an update to the bundle. Changed modules and their importers are evaluated again, up to the modules that accept the change. If no module accepts it, or a file was removed, the graph is reloaded instead. Resolves with the entry module.
+
+A module that does not compile leaves the running graph as it was. A module that throws while being evaluated leaves the graph partly taken apart, and the next update continues from there.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `update` | [`Update`](#update) | — | — |
+
+#### `use(plugin: Plugin): this`
+
+Add a plugin that is kept across reloads.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `plugin` | [`Plugin`](#plugin) | — | — |
+
+### Types
+
+#### `Plugin`
+
+```ts
+interface Plugin {
+  evaluated?(href: string, exports: unknown): void
+  accepts?(href: string): boolean
+  settled?(hrefs: string[]): void
+  failed?(err: unknown, report: Report): void
+}
+```
+
+Hooks that let a framework accept changes for modules that do not accept them themselves. Every hook is optional.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `evaluated` | `evaluated(href: string, exports: unknown): void` | Called with the URL and exports of every module that has just been evaluated. |
+| `accepts` | `accepts(href: string): boolean` | Whether to accept changes to the module at `href` on its behalf. |
+| `settled` | `settled(hrefs: string[]): void` | Called with the URLs of the modules evaluated again once a refresh has finished. |
+| `failed` | `failed(err: unknown, report: Report): void` | Called with every failure. |
+
+#### `RefreshEvents`
+
+```ts
+interface RefreshEvents {
+  [event: string | symbol]: unknown[]
+  [event: string | symbol]: unknown[]
+  error: [err: unknown, report: Report]
+  reload: [generation: number]
+  refresh: [modules: number]
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `error` | `[err: unknown, report: Report]` | A failure. Unlike most emitters, the host does not throw when nothing listens for it. |
+| `reload` | `[generation: number]` | A new graph was built, with its generation. |
+| `refresh` | `[modules: number]` | Changed modules were evaluated again, with how many there were. |
+
+#### `Report`
+
+```ts
+interface Report {
+  readonly phase: Phase
+  readonly href: string | null
+  readonly generation: number
+  readonly intact: boolean
+  readonly name: string
+  readonly message: string
+  readonly stack: string | null
+  readonly code: string | null
+}
+```
+
+A failure, as it is sent to the server. Module URLs are relative to the bundle.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `href` | `string` \| `null` | The module the failure happened in, if known. |
+| `generation` | `number` | The generation of the graph when the failure happened. |
+| `intact` | `boolean` | Whether the graph is still the one that was running. |
+
+#### `Update`
+
+```ts
+interface Update {
+  changed: Uint8Array | Bundle
+  removed: string[]
+}
+```
+
+An update, as sent by the server.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `changed` | `Uint8Array` \| `Bundle` | The changed files, as a serialized bundle. |
+| `removed` | `string[]` | The keys of the files that were removed. |
+
+## `bare-refresh/hot`
+
+### Functions
+
+#### `dispose(fn: () => void): void`
+
+Call `fn` when the graph is disposed before a reload.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `fn` | `() => void` | — | — |
+
+#### `hot(module: { url: string | URL }): Hot`
+
+Return what the module at `module.url` or `import.meta.url` says about being refreshed.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `module` | `{ url: string \| URL }` | — | — |
+
+#### `reload(): Promise<Module | null>`
+
+Build the graph again. Outside a host, resolves with `null`.
+
+#### `report(err: unknown, opts?: { phase?: Phase; href?: string | null }): Report | null`
+
+Report a failure that the application caught itself. `phase` defaults to `runtime`. Outside a host, nothing is reported and `null` is returned.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `err` | `unknown` | — | — |
+| `opts?` | `{ phase?: Phase; href?: string \| null }` | — | — |
+
+#### `use(plugin: Plugin): void`
+
+Add a plugin that is removed when the graph is replaced.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `plugin` | [`Plugin`](#plugin) | — | — |
+
+### Constants and variables
+
+#### `hot.data: Record<string, any>`
+
+The same object for every graph. Outside a host, an empty object.
+
+#### `hot.generation: number`
+
+The generation of the graph. Outside a host, `0`.
+
+### Types
+
+#### `Hot`
+
+```ts
+interface Hot {
+  readonly data: Record<string, any>
+  accept(): void
+  dispose(fn: (data: Record<string, any>) => void): void
+  invalidate(): void
+}
+```
+
+What a module says about being refreshed, as returned by `hot()`.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `data` | `Record<string, any>` | Data that is kept when the module is evaluated again, but not across a reload. |
+| `accept` | `accept(): void` | Accept changes to the module itself. The module is evaluated again, and its importers keep what it exported before. |
+| `dispose` | `dispose(fn: (data: Record<string, any>) => void): void` | Call `fn` with `data` before the module is evaluated again. |
+| `invalidate` | `invalidate(): void` | Take back what was accepted, so that changes propagate past the module again. |
+
+#### `Phase`
+
+```ts
+type Phase = (typeof constants.phase)[keyof typeof constants.phase]
+```
+
+#### `hot.Plugin`
+
+```ts
+interface Plugin {
+  evaluated?(href: string, exports: unknown): void
+  accepts?(href: string): boolean
+  settled?(hrefs: string[]): void
+  failed?(err: unknown, report: Report): void
+}
+```
+
+Hooks that let a framework accept changes for modules that do not accept them themselves. Every hook is optional.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `evaluated` | `evaluated(href: string, exports: unknown): void` | Called with the URL and exports of every module that has just been evaluated. |
+| `accepts` | `accepts(href: string): boolean` | Whether to accept changes to the module at `href` on its behalf. |
+| `settled` | `settled(hrefs: string[]): void` | Called with the URLs of the modules evaluated again once a refresh has finished. |
+| `failed` | `failed(err: unknown, report: Report): void` | Called with every failure. |
+
+#### `hot.Report`
+
+```ts
+interface Report {
+  readonly phase: Phase
+  readonly href: string | null
+  readonly generation: number
+  readonly intact: boolean
+  readonly name: string
+  readonly message: string
+  readonly stack: string | null
+  readonly code: string | null
+}
+```
+
+A failure, as it is sent to the server. Module URLs are relative to the bundle.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `href` | `string` \| `null` | The module the failure happened in, if known. |
+| `generation` | `number` | The generation of the graph when the failure happened. |
+| `intact` | `boolean` | Whether the graph is still the one that was running. |
+
+## `bare-refresh/server`
+
+### RefreshServer
+
+A server that sends each connected host what changed since it was last updated.
+
+#### `new RefreshServer(pack: () => Bundle | Promise<Bundle>, opts?: { timeout?: number })`
+
+Create a server that serves what `pack` returns. `pack` is called when the first host connects and on every update. `timeout` is how many milliseconds to wait for a host to apply an update, and defaults to 10 seconds.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pack` | `() => Bundle \| Promise<Bundle>` | — | — |
+| `opts?` | `{ timeout?: number }` | — | — |
+
+#### `bundle: Bundle | null`
+
+The bundle that was packed last, or `null` if nothing has been packed yet.
+
+#### `clients: number`
+
+How many hosts are connected.
+
+#### `RefreshServer.connect(stream: Duplex): RPC`
+
+Serve a host over `stream`. A host that already has the current bundle is sent nothing, and any other host is sent the whole bundle.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `stream` | `Duplex` | — | — |
+
+#### `RefreshServer.constants: typeof constants`
+
+#### `update(): Promise<Bundle>`
+
+Pack the bundle again and send each host what changed since it was last updated. Resolves with the bundle once every host has applied the update, disconnected, or timed out.
+
+### Types
+
+#### `RefreshServerEvents`
+
+```ts
+interface RefreshServerEvents {
+  [event: string | symbol]: unknown[]
+  [event: string | symbol]: unknown[]
+  error: [err: Error]
+  connection: [id: string | null]
+  update: [id: string | null]
+  report: [report: Report]
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `connection` | `[id: string \| null]` | A host connected, with the id of the bundle it has. |
+| `update` | `[id: string \| null]` | The bundle was packed again and sent, with its id. |
+| `report` | `[report: Report]` | A host reported a failure. |
+
+## `bare-refresh/boot`
+
+### Functions
+
+#### `boot`
+
+```ts
+boot<T>(bundle: Bundle | Uint8Array, opts?: {
+    connect?: ((options: T) => Duplex) | null
+    options?: T
+    protocol?: unknown
+    builtins?: Record<string, unknown> | null
+    attach?: ((refresh: Refresh) => void)[]
+  }): Refresh
+```
+
+Create a host for `bundle`, start it, and connect it to a server over the stream that `connect(options)` returns. Each function in `attach` is called with the host before it starts, so that it sees everything the host reports. This is what the generated entry of a development build calls.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bundle` | `Bundle` \| `Uint8Array` | — | — |
+| `opts?` | `{ connect?: ((options: T) => Duplex) \| null; options?: T; protocol?: unknown; builtins?: Record<string, unknown> \| null; attach?: ((refresh: Refresh) => void)[] }` | — | — |
+
+## `bare-refresh/constants`
+
+### Constants and variables
+
+#### `constants`
+
+```ts
+constants: {
+  /** The version of the protocol. */
+  VERSION: 1
+
+  /** The commands of the protocol. */
+  command: {
+    HELLO: 1
+    UPDATE: 2
+    REPORT: 3
+  }
+
+  /** Where a failure happened. */
+  phase: {
+    /** A changed module did not compile. The graph is unchanged. */
+    COMPILE: 'compile'
+    /** A module threw while being evaluated. The graph has been taken apart around it. */
+    EVALUATE: 'evaluate'
+    /** A dispose callback threw. */
+    DISPOSE: 'dispose'
+    /** An accept callback threw. */
+    ACCEPT: 'accept'
+    /** A plugin threw. */
+    PLUGIN: 'plugin'
+    /** The transport failed. */
+    TRANSPORT: 'transport'
+    /** The application reported a failure it caught itself. */
+    RUNTIME: 'runtime'
+  }
+
+  /** Whether the graph is still the one that was running after a failure in each phase. */
+  intact: Record<string, boolean>
+}
+```
+
+## `bare-refresh/delta`
+
+### Functions
+
+#### `apply(base: Bundle, delta: Delta): Bundle`
+
+Apply `delta` to `base`, returning a new bundle.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `base` | `Bundle` | — | — |
+| `delta` | `Delta` | — | — |
+
+#### `diff(from: Bundle, to: Bundle): Delta`
+
+Compute what changed between `from` and `to`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `from` | `Bundle` | — | — |
+| `to` | `Bundle` | — | — |
+
+### Types
+
+#### `Delta`
+
+```ts
+interface Delta {
+  changed: Bundle
+  removed: string[]
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `changed` | `Bundle` | The files that were added or changed, with their resolutions. |
+| `removed` | `string[]` | The keys of the files that were removed. |
+
+## `bare-refresh/messages`
+
+### Constants and variables
+
+#### `hello: Encoding<{ version: number; id: string | null }>`
+
+Sent by a host when it connects.
+
+#### `report: Encoding<Report>`
+
+Sent by a host when something fails.
+
+#### `update: Encoding<{ changed: Uint8Array; removed: string[] }>`
+
+Sent by the server with the files that changed since the host was last updated.
+
+## `bare-refresh/propagate`
+
+### Functions
+
+#### `propagate`
+
+```ts
+propagate(changed: Iterable<string>, importers: (href: string) => string[], handlers: { get(href: string): Handler | undefined }): Propagation | null
+```
+
+Work out which modules have to be evaluated again when the modules at `changed` change. `importers` returns the URLs of the modules that import a module, and `handlers` returns what a module accepts. Returns `null` if a change reaches a module without importers before anything accepts it.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `changed` | `Iterable<string>` | — | — |
+| `importers` | `(href: string) => string[]` | — | — |
+| `handlers` | `{ get(href: string): Handler \| undefined }` | — | — |
+
+### Types
+
+#### `Handler`
+
+```ts
+interface Handler {
+  self: boolean
+  deps: Map<string, unknown>
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `self` | `boolean` | Whether the module accepts changes to itself. |
+| `deps` | `Map<string, unknown>` | The dependencies whose changes the module accepts, by URL. |
+
+#### `Propagation`
+
+```ts
+interface Propagation {
+  invalidated: Set<string>
+  accepted: { href: string; dep: string }[]
+  roots: string[]
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `invalidated` | `Set<string>` | Every module that has to be evaluated again. |
+| `accepted` | `{ href: string; dep: string }[]` | The importers that accept a changed dependency, which are not evaluated again. |
+| `roots` | `string[]` | The modules that accept changes to themselves, which are evaluated first. |
+
+## See also
+
+- Builds on `bare-bundle`, `bare-events`, `bare-module`, and `bare-rpc`.
+- [`bare-refresh-build`](/bare/reference/bare/modules/bare-refresh-build) — builds an application that boots a host.
+- [`bare-refresh-loop`](/bare/reference/bare/modules/bare-refresh-loop) — builds, launches and refreshes an application as its files change.
+- [`bare-refresh-transport-tcp`](/bare/reference/bare/modules/bare-refresh-transport-tcp) — connects the host to the server over TCP.
+- [`bare-refresh-watch`](/bare/reference/bare/modules/bare-refresh-watch) — reports changes to the files of a build.
+- [Bare modules](/bare/reference/modules/bare-modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
