@@ -78,6 +78,18 @@ function houseStyle(text: string): string {
     .replace(/\b(\w+)\(s\)/g, '$1s');
 }
 
+/**
+ * `<https://…>` is a link in CommonMark but starts a JSX element in MDX, so it
+ * becomes a Markdown link. A repository of the org reads as its name rather
+ * than as its address.
+ */
+function autolinks(text: string): string {
+  return text.replace(/<(https?:\/\/[^\s>]+)>/g, (_m, url: string) => {
+    const repo = url.match(/^https:\/\/github\.com\/holepunchto\/([\w.-]+)\/?$/)?.[1];
+    return repo ? `[${code(repo)}](${url})` : `[${url}](${url})`;
+  });
+}
+
 /** A line that starts a block of its own, so the line before it ends a paragraph. */
 const BLOCK_START = /^\s*(?:[-*+]\s|\d+[.)]\s|>|\||#{1,6}\s|```|<)/;
 
@@ -150,7 +162,7 @@ function mdxProse(text: string, ctx: Ctx): string {
   if (ctx.target === 'readme') return text;
   return fixAnchorLinks(reflow(text), ctx)
     .split(/(`[^`]*`)/)
-    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(seg).replace(/[{}<]/g, (c) => `\\${c}`)))
+    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(autolinks(seg)).replace(/[{}<]/g, (c) => `\\${c}`)))
     .join('');
 }
 
@@ -189,7 +201,7 @@ function fixAnchorLinks(text: string, ctx: Ctx): string {
 function mdxSafeReadmeBlock(text: string): string {
   return text
     .split(/(^```[\s\S]*?^```$)/m)
-    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(seg.replace(/<(https?:\/\/[^\s>]+)>/g, '[$1]($1)'))))
+    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(autolinks(seg))))
     .join('');
 }
 
@@ -331,28 +343,30 @@ function headingText(e: BareExport, prefix: string): string {
  *
  * The shape block above lists names and types only: TSDoc on a property (an
  * option's default, what an event carries) is not part of a declaration's text,
- * so without this it never reaches the page. Rendered only when at least one
- * member has a description, from the model or from the layout.
+ * so without this it never reaches the page. A row for each member that has a
+ * description, from the model or from the layout, and no table when none does.
  */
 function propertyTable(e: BareExport, ctx: Ctx): string[] {
   if (ctx.target !== 'mdx') return [];
   const members = e.members.filter((m) => m.kind === 'property' || m.kind === 'method');
   // By full key only: a bare name such as `open` would also pick up the text written for a method of that name.
   const textOf = (m: BareExport) => m.description ?? own(ctx.layout?.describe, m.key) ?? null;
-  if (!members.some((m) => textOf(m))) return [];
+  // The shape block above lists every member; a row here is for one that has something to say.
+  const documented = members.filter((m) => textOf(m));
+  if (documented.length === 0) return [];
   const shape = e.signatures[0] ?? '';
   // Declaration order, as in the shape block above; the model lists members alphabetically.
   const at = (name: string) => {
     const i = shape.search(new RegExp(`(^|\\n)\\s*(readonly\\s+)?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\??\\s*[:(]`));
     return i === -1 ? Infinity : i;
   };
-  const rows = [...members].sort((a, b) => at(a.name) - at(b.name)).map((m) => {
+  const rows = documented.sort((a, b) => at(a.name) - at(b.name)).map((m) => {
     const optional = new RegExp(`(^|\\n)\\s*(readonly\\s+)?${m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\?\\s*:`).test(shape);
     const sig = m.signatures[0] ?? m.name;
     const type =
       m.kind === 'property' ? linkType(sig.replace(/^[^:]*:\s*/, ''), ctx) : code(collapseType(sig));
     const text = textOf(m);
-    return `| ${code(m.name + (optional ? '?' : ''))} | ${cell(type)} | ${text ? cell(mdxProse(text, ctx)) : '—'} |`;
+    return `| ${code(m.name + (optional ? '?' : ''))} | ${cell(type)} | ${cell(mdxProse(text!, ctx))} |`;
   });
   return ['**Properties**', '', '| Property | Type | Description |', '| --- | --- | --- |', ...rows, ''];
 }

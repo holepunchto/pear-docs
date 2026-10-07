@@ -555,3 +555,13 @@ test('an interface keyed by an exported symbol keeps that member; a well-known s
   assert.match(shape, /size: number/);
   assert.doesNotMatch(shape, /Symbol\.iterator/);
 });
+
+test('an autolink becomes a Markdown link: an org repository by its name, any other URL as itself', () => {
+  const mdx = documentedPage({
+    describe: { Plain: 'Built with <https://github.com/holepunchto/bare-build> and described at <https://example.com/a_b>; `<https://kept.example>` stays in code.' },
+  });
+  const plain = mdx.slice(mdx.indexOf('#### `Plain`'));
+  assert.match(plain, /Built with \[`bare-build`\]\(https:\/\/github\.com\/holepunchto\/bare-build\) and/);
+  assert.match(plain, /described at \[https:\/\/example\.com\/a_b\]\(https:\/\/example\.com\/a_b\);/);
+  assert.match(plain, /`<https:\/\/kept\.example>` stays in code/);
+});
