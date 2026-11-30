@@ -1,6 +1,6 @@
 {
   "name": "bare-module-traverse",
-  "version": "2.7.6",
+  "version": "2.8.0",
   "description": "Low-level module graph traversal for Bare",
   "repoUrl": "https://github.com/holepunchto/bare-module-traverse",
   "npmUrl": "https://www.npmjs.com/package/bare-module-traverse",
@@ -14,7 +14,7 @@
     "bare-module-lexer",
     "bare-module-resolve"
   ],
-  "usage": "For synchronous traversal:\n\n```js\nconst traverse = require('bare-module-traverse')\n\nfunction readModule(url) {\n  // Read `url` if it exists, otherwise `null`\n}\n\nfunction* listPrefix(url) {\n  // Yield URLs that have `url` as a prefix. The list may be empty.\n}\n\nfor (const dependency of traverse(new URL('file:///directory/file.js'), readModule, listPrefix)) {\n  console.log(dependency)\n}\n```\n\nFor asynchronous traversal:\n\n```js\nconst traverse = require('bare-module-traverse')\n\nasync function readModule(url) {\n  // Read `url` if it exists, otherwise `null`\n}\n\nasync function* listPrefix(url) {\n  // Yield URLs that have `url` as a prefix. The list may be empty.\n}\n\nfor await (const dependency of traverse(\n  new URL('file:///directory/file.js'),\n  readModule,\n  listPrefix\n)) {\n  console.log(dependency)\n}\n```",
+  "usage": "For synchronous traversal:\n\n```js\nconst traverse = require('bare-module-traverse')\n\nfunction readModule(url) {\n  // Read `url` if it exists, otherwise `null`\n}\n\nfunction* listPrefix(url, expand) {\n  // Yield URLs that have `url` as a prefix. The list may be empty.\n}\n\nfor (const dependency of traverse(new URL('file:///directory/file.js'), readModule, listPrefix)) {\n  console.log(dependency)\n}\n```\n\nFor asynchronous traversal:\n\n```js\nconst traverse = require('bare-module-traverse')\n\nasync function readModule(url) {\n  // Read `url` if it exists, otherwise `null`\n}\n\nasync function* listPrefix(url, expand) {\n  // Yield URLs that have `url` as a prefix. The list may be empty.\n}\n\nfor await (const dependency of traverse(\n  new URL('file:///directory/file.js'),\n  readModule,\n  listPrefix\n)) {\n  console.log(dependency)\n}\n```\n\n`listPrefix` is called with the prefix and whether every URL with the prefix is needed or only whether one exists, as documented for [`FilePrefix`](#fileprefix). To have the listed URLs used as they are, without passing them to `resolveModule`, return an array or other iterable with `resolved = true` set on it. If `listPrefix` isn't provided, `readModule` is called with the prefix instead, and the prefix itself is listed if it exists.",
   "extraSections": [],
   "exports": [
     {
@@ -23,12 +23,12 @@
       "kind": "function",
       "static": false,
       "signatures": [
-        "traverse(entry: URL, readModule: (url: URL) => Buffer | string | null, listPrefix?: (url: URL) => Iterable<URL>, probeModule?: (url: URL) => boolean | undefined, resolveModule?: (url: URL) => URL): Iterable<Dependency>",
-        "traverse(entry: URL, readModule: (url: URL) => Promise<Buffer | string | null>, listPrefix?: (url: URL, expand: boolean) => AsyncIterable<URL>, probeModule?: (url: URL) => Promise<boolean | undefined>, resolveModule?: (url: URL) => Promise<URL>): AsyncIterable<Dependency>",
-        "traverse(entry: URL, opts: TraverseOptions, readModule: (url: URL) => Buffer | string | null, listPrefix?: (url: URL, expand: true) => Iterable<URL>, probeModule?: (url: URL) => boolean | undefined, resolveModule?: (url: URL) => URL): Iterable<Dependency>",
-        "traverse(entry: URL, opts: TraverseOptions, readModule: (url: URL) => Promise<Buffer | string | null>, listPrefix?: (url: URL, expand: true) => AsyncIterable<URL>, probeModule?: (url: URL) => Promise<boolean | undefined>, resolveModule?: (url: URL) => Promise<URL>): AsyncIterable<Dependency>"
+        "traverse(entry: URL, readModule: ReadModule, listPrefix?: ListPrefix, probeModule?: ProbeModule, resolveModule?: ResolveModule): Iterable<Dependency>",
+        "traverse(entry: URL, readModule: AsyncReadModule, listPrefix?: AsyncListPrefix, probeModule?: AsyncProbeModule, resolveModule?: AsyncResolveModule): AsyncIterable<Dependency>",
+        "traverse(entry: URL, opts: TraverseOptions, readModule: ReadModule, listPrefix?: ListPrefix, probeModule?: ProbeModule, resolveModule?: ResolveModule): Iterable<Dependency>",
+        "traverse(entry: URL, opts: TraverseOptions, readModule: AsyncReadModule, listPrefix?: AsyncListPrefix, probeModule?: AsyncProbeModule, resolveModule?: AsyncResolveModule): AsyncIterable<Dependency>"
       ],
-      "description": "Traverse the module graph rooted at `entry`, which must be a WHATWG `URL` instance. `readModule`\nis called with a `URL` instance for every module to be read and must either return the module\nsource, if it exists, or `null`. `listPrefix` is called with a `URL` instance of every prefix to\nbe listed and must yield `URL` instances that have the specified `URL` as a prefix. If not\nprovided, prefixes won't be traversed. If `readModule` returns a promise or `listPrefix` returns\na promise generator, synchronous iteration is not supported.",
+      "description": "Traverse the module graph rooted at `entry`, which must be a WHATWG `URL` instance. `readModule`\nis called with a `URL` instance for every module to be read and must either return the module\nsource, if it exists, or `null`. `listPrefix` is called with a `URL` instance of every prefix to\nbe listed and must yield `URL` instances that have the specified `URL` as a prefix. If not\nprovided, `readModule` is called with the prefix instead and the prefix itself is listed if it\nexists. If `readModule` returns a promise or `listPrefix` returns a promise generator,\nsynchronous iteration is not supported.",
       "deprecated": null,
       "params": [
         {
@@ -40,28 +40,28 @@
         },
         {
           "name": "readModule",
-          "type": "(url: URL) => Buffer | string | null",
+          "type": "ReadModule",
           "optional": false,
           "default": null,
           "description": "Called with the `URL` of each module to read; returns its source as a\n`Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous\niteration."
         },
         {
           "name": "listPrefix",
-          "type": "(url: URL) => Iterable<URL>",
+          "type": "ListPrefix",
           "optional": true,
           "default": null,
-          "description": "Called with the `URL` of each prefix to list; must yield the `URL`s that have\nit as a prefix. If omitted, prefixes are not traversed."
+          "description": "Called with the `URL` of each prefix to list and whether every match is\nneeded or only whether one exists; must yield the `URL`s that have it as a prefix. Set\n`resolved = true` on the returned iterable to use the `URL`s as they are, without passing them\nto `resolveModule`. If omitted, `readModule` is used to test whether the prefix itself exists."
         },
         {
           "name": "probeModule",
-          "type": "(url: URL) => boolean | undefined",
+          "type": "ProbeModule",
           "optional": true,
           "default": null,
           "description": "Called with the `URL` of each module to probe for existence; returns a\nboolean, or `undefined` to fall back to `readModule`."
         },
         {
           "name": "resolveModule",
-          "type": "(url: URL) => URL",
+          "type": "ResolveModule",
           "optional": true,
           "default": null,
           "description": "Called with each resolution `URL` to transform; returns the `URL` to use\nin its place. Defaults to the identity function."
@@ -81,7 +81,7 @@
           "signatures": [
             "traverse.addons(parentURL: URL, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Traverse the addons that ship alongside the addon at `parentURL`, which are the modules in the\ndirectory of the same name without the `.bare`, `.node`, or `.wasm` extension. Each is added\nto `artifacts.addons`.",
           "deprecated": null,
           "params": [
             {
@@ -89,21 +89,21 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the addon."
             },
             {
               "name": "artifacts",
               "type": "Artifacts",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -115,7 +115,7 @@
           ],
           "returns": {
             "type": "Traversal",
-            "description": null
+            "description": "A generator that returns `true` if any addons were found and `false` otherwise."
           },
           "throws": [],
           "members": []
@@ -128,7 +128,7 @@
           "signatures": [
             "traverse.assertAddonContext(url: URL, scope: string, context: Partial<AddonContext>, addonContexts: Map<string, AddonContext>): void"
           ],
-          "description": null,
+          "description": "Record in `addonContexts` that the package at `scope` loads its addons in `context`.",
           "deprecated": null,
           "params": [
             {
@@ -136,35 +136,40 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the addon being loaded."
             },
             {
               "name": "scope",
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL string of the package that loads the addon."
             },
             {
               "name": "context",
               "type": "Partial<AddonContext>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `host` and the URL of the `wasi` provider, either `null` for the\ndefaults."
             },
             {
               "name": "addonContexts",
               "type": "Map<string, AddonContext>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The contexts recorded so far, keyed by package."
             }
           ],
           "returns": {
             "type": "void",
             "description": null
           },
-          "throws": [],
+          "throws": [
+            {
+              "type": null,
+              "condition": "If a different context was recorded for `scope`, or if `url` doesn't load on\n`context.host`."
+            }
+          ],
           "members": []
         },
         {
@@ -175,7 +180,7 @@
           "signatures": [
             "traverse.assets(patterns: ConditionalSpecifier, parentURL: URL, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Traverse the assets that match `patterns`. Each is added to `artifacts.assets` and yielded as\na deferred dependency subgraph.",
           "deprecated": null,
           "params": [
             {
@@ -183,28 +188,28 @@
               "type": "ConditionalSpecifier",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The patterns to match, as accepted by `patternMatches()`."
             },
             {
               "name": "parentURL",
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` that the patterns are relative to."
             },
             {
               "name": "artifacts",
               "type": "Artifacts",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -216,7 +221,7 @@
           ],
           "returns": {
             "type": "Traversal",
-            "description": null
+            "description": "A generator that returns `true` if any assets matched and `false` otherwise."
           },
           "throws": [],
           "members": []
@@ -242,9 +247,9 @@
           "kind": "function",
           "static": true,
           "signatures": [
-            "traverse.imports(parentURL: URL, source: string | Buffer, imports: ImportsMap, artifacts: Artifacts, lexer: {\n      imports: Import[]\n      exports: Export[]\n    }, visited: Set<string>, opts?: TraverseOptions): Traversal"
+            "traverse.imports(parentURL: URL, source: string | Buffer, imports: ImportsMap, artifacts: Artifacts | null, lexer: {\n      imports: Import[]\n      exports: Export[]\n    }, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Lex `source` and yield an import set with a `link()` generator for each of its imports.",
           "deprecated": null,
           "params": [
             {
@@ -252,42 +257,42 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the module that `source` belongs to."
             },
             {
               "name": "source",
               "type": "string | Buffer",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The source of the module."
             },
             {
               "name": "imports",
               "type": "ImportsMap",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The imports map that the resolutions are added to once the import set has\nbeen driven."
             },
             {
               "name": "artifacts",
-              "type": "Artifacts",
+              "type": "Artifacts | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far, or `null` to skip collecting them."
             },
             {
               "name": "lexer",
               "type": "{\n      imports: Import[]\n      exports: Export[]\n    }",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The object that the lexed imports and exports are added to."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -310,9 +315,9 @@
           "kind": "function",
           "static": true,
           "signatures": [
-            "traverse.link(entry: Import, specifier: string, condition: string, parentURL: URL, imports: ImportsMap, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
+            "traverse.link(entry: Import, specifier: string, condition: string, parentURL: URL, imports: ImportsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Resolve a single import, add the resolution to `imports`, and yield the resolved module as a\ndependency subgraph.",
           "deprecated": null,
           "params": [
             {
@@ -320,49 +325,49 @@
               "type": "Import",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The import, as produced by `bare-module-lexer`."
             },
             {
               "name": "specifier",
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The specifier to resolve."
             },
             {
               "name": "condition",
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "One of `'default'`, `'import'`, `'require'`, `'addon'`, or `'asset'`."
             },
             {
               "name": "parentURL",
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the importing module."
             },
             {
               "name": "imports",
               "type": "ImportsMap",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The imports map that the resolution is added to."
             },
             {
               "name": "artifacts",
-              "type": "Artifacts",
+              "type": "Artifacts | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far, or `null` to skip collecting them."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -376,7 +381,12 @@
             "type": "Traversal",
             "description": null
           },
-          "throws": [],
+          "throws": [
+            {
+              "type": null,
+              "condition": "If the import can't be resolved."
+            }
+          ],
           "members": []
         },
         {
@@ -385,9 +395,9 @@
           "kind": "function",
           "static": true,
           "signatures": [
-            "traverse.module(url: URL, source: string | Buffer, attributes: Record<string, string> | null, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
+            "traverse.module(url: URL, source: string | Buffer | null, attributes: Record<string, string> | null, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Traverse the module at `url`.",
           "deprecated": null,
           "params": [
             {
@@ -395,35 +405,35 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the module."
             },
             {
               "name": "source",
-              "type": "string | Buffer",
+              "type": "string | Buffer | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The source of the module, or `null` to read it by yielding it."
             },
             {
               "name": "attributes",
               "type": "Record<string, string> | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The import attributes the module was imported with, such as `type`,\n`host`, `wasi`, and `imports`, or `null` for none."
             },
             {
               "name": "artifacts",
-              "type": "Artifacts",
+              "type": "Artifacts | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far, or `null` to skip collecting them."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed, shared between all the\ngenerators of a traversal."
             },
             {
               "name": "opts",
@@ -435,7 +445,7 @@
           ],
           "returns": {
             "type": "Traversal",
-            "description": null
+            "description": "A generator that returns `false` if the module was already visited and `true`\notherwise."
           },
           "throws": [],
           "members": []
@@ -446,9 +456,9 @@
           "kind": "function",
           "static": true,
           "signatures": [
-            "traverse.package(url: URL, source: string | Buffer, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
+            "traverse.package(url: URL, source: string | Buffer | null, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Traverse the package manifest at `url`, including the assets it declares.",
           "deprecated": null,
           "params": [
             {
@@ -456,28 +466,28 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the package manifest."
             },
             {
               "name": "source",
-              "type": "string | Buffer",
+              "type": "string | Buffer | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The source of the manifest, or `null` to read it by yielding it."
             },
             {
               "name": "artifacts",
-              "type": "Artifacts",
+              "type": "Artifacts | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far, or `null` to skip collecting them."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -489,7 +499,54 @@
           ],
           "returns": {
             "type": "Traversal",
-            "description": null
+            "description": "A generator that returns `false` if the manifest was already visited or doesn't\nexist and `true` otherwise."
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "traverse.patternMatches",
+          "name": "traverse.patternMatches",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "traverse.patternMatches(pattern: ConditionalSpecifier, parentURL: URL, matches: URL[], opts?: TraverseOptions): Generator<FilePrefix, URL[], URL[] & { resolved?: boolean }>"
+          ],
+          "description": "Find the URLs that match `pattern`, given in the same form as the `assets` field of a package\nmanifest.\n\nA pattern is a path that may contain a single `*` wildcard, and a leading `!` removes its\nmatches instead of adding them. An array of patterns is applied in order. An object of\nconditions applies the pattern of the first condition that is either `default` or in\n`opts.conditions`. If that pattern is itself an object of conditions and none of them apply,\nthe next condition is tried instead. If `opts.conditions` is an array of condition sets, the\npatterns picked for each set are applied.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "pattern",
+              "type": "ConditionalSpecifier",
+              "optional": false,
+              "default": null,
+              "description": "The pattern to match."
+            },
+            {
+              "name": "parentURL",
+              "type": "URL",
+              "optional": false,
+              "default": null,
+              "description": "The `URL` that the pattern is relative to."
+            },
+            {
+              "name": "matches",
+              "type": "URL[]",
+              "optional": false,
+              "default": null,
+              "description": "The sorted array of `URL`s that the matches are added to."
+            },
+            {
+              "name": "opts",
+              "type": "TraverseOptions",
+              "optional": true,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "Generator<FilePrefix, URL[], URL[] & { resolved?: boolean }>",
+            "description": "A generator that yields the prefixes to list and returns `matches`. The matches are\nreturned as listed, even if the driver set `resolved = true` on the list."
           },
           "throws": [],
           "members": []
@@ -500,9 +557,9 @@
           "kind": "function",
           "static": true,
           "signatures": [
-            "traverse.preresolved(url: URL, source: string | Buffer, attributes: Record<string, string> | null, resolution: ResolutionsMap, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal"
+            "traverse.preresolved(url: URL, source: string | Buffer, attributes: Record<string, string> | null, resolutions: ResolutionsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal"
           ],
-          "description": null,
+          "description": "Traverse the module at `url` using the imports already resolved for it.",
           "deprecated": null,
           "params": [
             {
@@ -510,42 +567,42 @@
               "type": "URL",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `URL` of the module."
             },
             {
               "name": "source",
               "type": "string | Buffer",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The source of the module."
             },
             {
               "name": "attributes",
               "type": "Record<string, string> | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The import attributes the module was imported with, or `null` for none."
             },
             {
-              "name": "resolution",
+              "name": "resolutions",
               "type": "ResolutionsMap",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "Maps module URL strings to imports maps of the same shape as\n`Dependency.imports`."
             },
             {
               "name": "artifacts",
-              "type": "Artifacts",
+              "type": "Artifacts | null",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The addons and assets reached so far, or `null` to skip collecting them."
             },
             {
               "name": "visited",
               "type": "Set<string>",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The URL strings of the modules already traversed."
             },
             {
               "name": "opts",
@@ -557,7 +614,7 @@
           ],
           "returns": {
             "type": "Traversal",
-            "description": null
+            "description": "A generator that returns `false`, without yielding anything, if `resolutions` has no\nentry for `url` and `true` otherwise."
           },
           "throws": [],
           "members": []
@@ -568,9 +625,9 @@
           "kind": "typeAlias",
           "static": true,
           "signatures": [
-            "type Traversal = Generator<\n    | { module: URL; artifact: boolean }\n    | { probe: URL }\n    | { resolution: URL }\n    | { prefix: URL }\n    | { links: Traversal[] }\n    | { children: Traversal; deferred: boolean }\n    | { dependency: Dependency },\n    boolean,\n    void | URL | URL[] | Buffer | string | boolean | null\n  >"
+            "type Traversal = Generator<\n    | SourceModule\n    | ProbedModule\n    | ResolvedModule\n    | FilePrefix\n    | ImportSet\n    | DependencySubgraph\n    | DependencyNode,\n    boolean,\n    void | URL | (URL[] & { resolved?: boolean }) | Buffer | string | boolean | null\n  >"
           ],
-          "description": null,
+          "description": "A generator that implements part of the traversal algorithm. The driver\npasses back the value that each yielded value asks for.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -585,7 +642,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface TraverseOptions {\n  defaultType?: number\n  importType?: number\n  artifacts?: boolean\n  aliases?: Record<string, AliasableExtension>\n  resolve?: (entry: Import, parentURL: URL, opts?: ResolveOptions) => Resolver\n  deferUnresolved?: boolean\n  mount?: URL | string\n  builtinProtocol?: string\n  builtins?: Builtins\n  conditions?: Conditions\n  defer?: string[]\n  deferredProtocol?: string\n  directories?: boolean\n  engines?: Engines\n  extensions?: string[]\n  imports?: ImportsMap\n  matchedConditions?: string[]\n  resolutions?: ResolutionsMap\n  host?: string\n  hosts?: string[]\n  linked?: boolean\n  linkedProtocol?: string\n}"
+        "interface TraverseOptions {\n  defaultType?: number\n  importType?: number\n  typeFor?: (url: URL) => number | undefined\n  artifacts?: boolean\n  aliases?: Record<string, AliasableExtension>\n  resolve?: (entry: Import, parentURL: URL, opts?: ResolveOptions) => Resolver\n  deferUnresolved?: boolean\n  mount?: URL | string\n  builtinProtocol?: string\n  builtins?: Builtins\n  conditions?: Conditions\n  defer?: string[]\n  deferredProtocol?: string\n  directories?: boolean\n  engines?: Engines\n  extensions?: string[]\n  imports?: ImportsMap\n  matchedConditions?: string[]\n  resolutions?: ResolutionsMap\n  host?: string\n  hosts?: string[]\n  linked?: boolean\n  linkedProtocol?: string\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -922,6 +979,283 @@
           "returns": null,
           "throws": [],
           "members": []
+        },
+        {
+          "key": "TraverseOptions.typeFor",
+          "name": "typeFor",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "typeFor: (url: URL) => number | undefined"
+          ],
+          "description": "The type recorded for a module, such as by the bundle that contains it,\nor `undefined` or `0` if none is recorded. A recorded type takes\nprecedence over the type implied by the extension of the module, but not\nover a `type` import attribute. See `constants` for possible values.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "SourceModule",
+      "name": "SourceModule",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface SourceModule {\n  module: URL\n  artifact: boolean\n}"
+      ],
+      "description": "A module to be read. The driver returns its source if it exists, otherwise\n`null`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "SourceModule.artifact",
+          "name": "artifact",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "artifact: boolean"
+          ],
+          "description": "Whether the module is an addon or asset whose contents are loaded lazily\nand referenced by path. A driver that only needs to locate such\nartifacts, such as a module loader, may return `null` without reading,\nhaving already established existence by probing. A driver that embeds\ntheir contents, such as a bundler, reads them as normal.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SourceModule.module",
+          "name": "module",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "module: URL"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ProbedModule",
+      "name": "ProbedModule",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ProbedModule {\n  probe: URL\n}"
+      ],
+      "description": "A module whose existence is to be tested without reading its full source,\nsuch as when locating an addon or asset. The driver returns `true` if it\nexists, `false` if it doesn't, or `undefined` if probing isn't supported,\nin which case existence is instead determined by reading the module.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ProbedModule.probe",
+          "name": "probe",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "probe: URL"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ResolvedModule",
+      "name": "ResolvedModule",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ResolvedModule {\n  resolution: URL\n}"
+      ],
+      "description": "A resolved, existing module whose URL is to be transformed. The driver\nreturns the URL to use in its place, applying any post-resolution\ntransform, such as canonicalizing symlinks with `realpath`, or the URL\nunchanged.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ResolvedModule.resolution",
+          "name": "resolution",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "resolution: URL"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "FilePrefix",
+      "name": "FilePrefix",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface FilePrefix {\n  prefix: URL\n  expand: boolean\n}"
+      ],
+      "description": "A prefix to be listed. The driver returns an array of the URLs that have it\nas a prefix, of which there may be none. If the driver sets\n`resolved = true` on the array, the listed URLs are used as they are\ninstead of being yielded as resolved modules to be transformed.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "FilePrefix.expand",
+          "name": "expand",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "expand: boolean"
+          ],
+          "description": "Whether every URL with the prefix is needed. If `false`, only whether any\nURL has the prefix matters, so the driver may stop after the first one.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FilePrefix.prefix",
+          "name": "prefix",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "prefix: URL"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ImportSet",
+      "name": "ImportSet",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ImportSet {\n  links: Traversal[]\n}"
+      ],
+      "description": "A set of independent imports to resolve. Each generator must be driven to\ncompletion before the parent generator is resumed, since the parent's\nresolved imports aren't complete until they are. The generators yield the\nsame values as any other and may themselves yield dependency subgraphs to\nbe traversed. A driver may drive them one at a time or, as their\nresolutions are independent, concurrently.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ImportSet.links",
+          "name": "links",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "links: Traversal[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "DependencySubgraph",
+      "name": "DependencySubgraph",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface DependencySubgraph {\n  children: Traversal\n  deferred: boolean\n}"
+      ],
+      "description": "A child subgraph to be traversed by driving its generator as the parent is\ndriven.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "DependencySubgraph.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: Traversal"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "DependencySubgraph.deferred",
+          "name": "deferred",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "deferred: boolean"
+          ],
+          "description": "Whether the subgraph must be traversed only once all non-deferred\nsubgraphs have been. This ensures, for example, that a module reached\nboth as an import and as an asset is claimed by the import traversal\nfirst.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "DependencyNode",
+      "name": "DependencyNode",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface DependencyNode {\n  dependency: Dependency\n}"
+      ],
+      "description": "A fully resolved node of the module graph and the traversal's output. This\nis what the iterable forms of `traverse()` yield to the caller. A module\nimported under several `host` or `wasi` attributes is walked once for\neach, so the same URL may be yielded more than once.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "DependencyNode.dependency",
+          "name": "dependency",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "dependency: Dependency"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
         }
       ]
     },
@@ -933,7 +1267,7 @@
       "signatures": [
         "interface Artifacts {\n  addons: URL[] | Set<string>\n  assets: URL[] | Set<string>\n}"
       ],
-      "description": null,
+      "description": "The addons and assets that a traversal reaches, either as sorted arrays of\n`URL`s or as sets of URL strings. The generator functions take `null` in\nits place to skip collecting them, except where noted.",
       "deprecated": null,
       "params": [],
       "returns": null,
@@ -2883,5 +3217,5 @@
       ]
     }
   ],
-  "generatedAt": "2026-11-12T14:09:32.059Z"
+  "generatedAt": "2026-11-30T13:51:47.470Z"
 }

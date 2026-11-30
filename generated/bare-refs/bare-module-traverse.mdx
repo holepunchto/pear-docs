@@ -4,7 +4,7 @@ description: "Low-level module graph traversal for Bare"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "2.7.6"
+upstreamVersion: "2.8.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -26,7 +26,7 @@ function readModule(url) {
   // Read `url` if it exists, otherwise `null`
 }
 
-function* listPrefix(url) {
+function* listPrefix(url, expand) {
   // Yield URLs that have `url` as a prefix. The list may be empty.
 }
 
@@ -44,7 +44,7 @@ async function readModule(url) {
   // Read `url` if it exists, otherwise `null`
 }
 
-async function* listPrefix(url) {
+async function* listPrefix(url, expand) {
   // Yield URLs that have `url` as a prefix. The list may be empty.
 }
 
@@ -57,6 +57,8 @@ for await (const dependency of traverse(
 }
 ```
 
+`listPrefix` is called with the prefix and whether every URL with the prefix is needed or only whether one exists, as documented for [`FilePrefix`](#fileprefix). To have the listed URLs used as they are, without passing them to `resolveModule`, return an array or other iterable with `resolved = true` set on it. If `listPrefix` isn't provided, `readModule` is called with the prefix instead, and the prefix itself is listed if it exists.
+
 ## API
 
 ### Functions
@@ -64,20 +66,20 @@ for await (const dependency of traverse(
 #### `traverse`
 
 ```ts
-traverse(entry: URL, readModule: (url: URL) => Buffer | string | null, listPrefix?: (url: URL) => Iterable<URL>, probeModule?: (url: URL) => boolean | undefined, resolveModule?: (url: URL) => URL): Iterable<Dependency>
+traverse(entry: URL, readModule: ReadModule, listPrefix?: ListPrefix, probeModule?: ProbeModule, resolveModule?: ResolveModule): Iterable<Dependency>
 ```
 
-Traverse the module graph rooted at `entry`, which must be a WHATWG `URL` instance. `readModule` is called with a `URL` instance for every module to be read and must either return the module source, if it exists, or `null`. `listPrefix` is called with a `URL` instance of every prefix to be listed and must yield `URL` instances that have the specified `URL` as a prefix. If not provided, prefixes won't be traversed. If `readModule` returns a promise or `listPrefix` returns a promise generator, synchronous iteration is not supported.
+Traverse the module graph rooted at `entry`, which must be a WHATWG `URL` instance. `readModule` is called with a `URL` instance for every module to be read and must either return the module source, if it exists, or `null`. `listPrefix` is called with a `URL` instance of every prefix to be listed and must yield `URL` instances that have the specified `URL` as a prefix. If not provided, `readModule` is called with the prefix instead and the prefix itself is listed if it exists. If `readModule` returns a promise or `listPrefix` returns a promise generator, synchronous iteration is not supported.
 
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `entry` | `URL` | — | The WHATWG `URL` of the entry module to root the graph at. |
-| `readModule` | `(url: URL) => Buffer \| string \| null` | — | Called with the `URL` of each module to read; returns its source as a `Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous iteration. |
-| `listPrefix?` | `(url: URL) => Iterable<URL>` | — | Called with the `URL` of each prefix to list; must yield the `URL`s that have it as a prefix. If omitted, prefixes are not traversed. |
-| `probeModule?` | `(url: URL) => boolean \| undefined` | — | Called with the `URL` of each module to probe for existence; returns a boolean, or `undefined` to fall back to `readModule`. |
-| `resolveModule?` | `(url: URL) => URL` | — | Called with each resolution `URL` to transform; returns the `URL` to use in its place. Defaults to the identity function. |
+| `readModule` | `ReadModule` | — | Called with the `URL` of each module to read; returns its source as a `Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous iteration. |
+| `listPrefix?` | `ListPrefix` | — | Called with the `URL` of each prefix to list; must yield the `URL`s that have it as a prefix. If omitted, prefixes are not traversed. |
+| `probeModule?` | `ProbeModule` | — | Called with the `URL` of each module to probe for existence; returns a boolean, or `undefined` to fall back to `readModule`. |
+| `resolveModule?` | `ResolveModule` | — | Called with each resolution `URL` to transform; returns the `URL` to use in its place. Defaults to the identity function. |
 
 **Returns** `Iterable<Dependency>` — An iterable of resolved `Dependency` records for the module graph; asynchronous when any callback returns a promise.
 
@@ -89,14 +91,18 @@ Changed in v2.7.0: the traversal walks queued subgraphs first in, first out, whe
 traverse.addons(parentURL: URL, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
+Traverse the addons that ship alongside the addon at `parentURL`, which are the modules in the directory of the same name without the `.bare`, `.node`, or `.wasm` extension. Each is added to `artifacts.addons`.
+
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `parentURL` | `URL` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `parentURL` | `URL` | — | The `URL` of the addon. |
+| `artifacts` | [`Artifacts`](#artifacts) | — | The addons and assets reached so far. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Traversal` — A generator that returns `true` if any addons were found and `false` otherwise.
 
 #### `traverse.assertAddonContext`
 
@@ -126,95 +132,134 @@ Record in `addonContexts` that the package at `scope` loads its addons in `conte
 traverse.assets(patterns: ConditionalSpecifier, parentURL: URL, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
+Traverse the assets that match `patterns`. Each is added to `artifacts.assets` and yielded as a deferred dependency subgraph.
+
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `patterns` | `ConditionalSpecifier` | — | — |
-| `parentURL` | `URL` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `patterns` | `ConditionalSpecifier` | — | The patterns to match, as accepted by `patternMatches()`. |
+| `parentURL` | `URL` | — | The `URL` that the patterns are relative to. |
+| `artifacts` | [`Artifacts`](#artifacts) | — | The addons and assets reached so far. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Traversal` — A generator that returns `true` if any assets matched and `false` otherwise.
 
 #### `traverse.imports`
 
 ```ts
-traverse.imports(parentURL: URL, source: string | Buffer, imports: ImportsMap, artifacts: Artifacts, lexer: {
+traverse.imports(parentURL: URL, source: string | Buffer, imports: ImportsMap, artifacts: Artifacts | null, lexer: {
       imports: Import[]
       exports: Export[]
     }, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
+Lex `source` and yield an import set with a `link()` generator for each of its imports.
+
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `parentURL` | `URL` | — | — |
-| `source` | `string` \| `Buffer` | — | — |
-| `imports` | `ImportsMap` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `lexer` | `{ imports: Import[]; exports: Export[] }` | — | — |
-| `visited` | `Set<string>` | — | — |
+| `parentURL` | `URL` | — | The `URL` of the module that `source` belongs to. |
+| `source` | `string` \| `Buffer` | — | The source of the module. |
+| `imports` | `ImportsMap` | — | The imports map that the resolutions are added to once the import set has been driven. |
+| `artifacts` | [`Artifacts`](#artifacts) \| `null` | — | The addons and assets reached so far, or `null` to skip collecting them. |
+| `lexer` | `{ imports: Import[]; exports: Export[] }` | — | The object that the lexed imports and exports are added to. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
 
 #### `traverse.link`
 
 ```ts
-traverse.link(entry: Import, specifier: string, condition: string, parentURL: URL, imports: ImportsMap, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
+traverse.link(entry: Import, specifier: string, condition: string, parentURL: URL, imports: ImportsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
-Resolve one import and record the result in `imports`. Before that, it resolves the specifier of each of the `imports` and `wasi` attributes of `entry` as a module and records it in `imports` too. The `wasi` attribute is new in v2.6.0. See [The `host` and `wasi` import attributes](#the-host-and-wasi-import-attributes).
+Resolve a single import, add the resolution to `imports`, and yield the resolved module as a dependency subgraph.
 
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `entry` | `Import` | — | — |
-| `specifier` | `string` | — | — |
-| `condition` | `string` | — | — |
-| `parentURL` | `URL` | — | — |
-| `imports` | `ImportsMap` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `entry` | `Import` | — | The import, as produced by `bare-module-lexer`. |
+| `specifier` | `string` | — | The specifier to resolve. |
+| `condition` | `string` | — | One of `'default'`, `'import'`, `'require'`, `'addon'`, or `'asset'`. |
+| `parentURL` | `URL` | — | The `URL` of the importing module. |
+| `imports` | `ImportsMap` | — | The imports map that the resolution is added to. |
+| `artifacts` | [`Artifacts`](#artifacts) \| `null` | — | The addons and assets reached so far, or `null` to skip collecting them. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Throws**
+
+- If the import can't be resolved.
 
 #### `traverse.module`
 
 ```ts
-traverse.module(url: URL, source: string | Buffer, attributes: Record<string, string> | null, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
+traverse.module(url: URL, source: string | Buffer | null, attributes: Record<string, string> | null, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
+
+Traverse the module at `url`.
 
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `URL` | — | — |
-| `source` | `string` \| `Buffer` | — | — |
-| `attributes` | `Record<string, string> \| null` | — | The import attributes of the import that reached `url`. As of v2.6.0 they include `host` and `wasi`; see [WebAssembly addons](#webassembly-addons). |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `url` | `URL` | — | The `URL` of the module. |
+| `source` | `string` \| `Buffer` \| `null` | — | The source of the module, or `null` to read it by yielding it. |
+| `attributes` | `Record<string, string> \| null` | — | The import attributes the module was imported with, such as `type`, `host`, `wasi`, and `imports`, or `null` for none. As of v2.6.0 they include `host` and `wasi`; see [WebAssembly addons](#webassembly-addons). |
+| `artifacts` | [`Artifacts`](#artifacts) \| `null` | — | The addons and assets reached so far, or `null` to skip collecting them. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed, shared between all the generators of a traversal. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Traversal` — A generator that returns `false` if the module was already visited and `true` otherwise.
 
 #### `traverse.package`
 
 ```ts
-traverse.package(url: URL, source: string | Buffer, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
+traverse.package(url: URL, source: string | Buffer | null, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
+
+Traverse the package manifest at `url`, including the assets it declares.
 
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `URL` | — | — |
-| `source` | `string` \| `Buffer` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `url` | `URL` | — | The `URL` of the package manifest. |
+| `source` | `string` \| `Buffer` \| `null` | — | The source of the manifest, or `null` to read it by yielding it. |
+| `artifacts` | [`Artifacts`](#artifacts) \| `null` | — | The addons and assets reached so far, or `null` to skip collecting them. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Traversal` — A generator that returns `false` if the manifest was already visited or doesn't exist and `true` otherwise.
+
+#### `traverse.patternMatches`
+
+```ts
+traverse.patternMatches(pattern: ConditionalSpecifier, parentURL: URL, matches: URL[], opts?: TraverseOptions): Generator<FilePrefix, URL[], URL[] & { resolved?: boolean }>
+```
+
+Find the URLs that match `pattern`, given in the same form as the `assets` field of a package manifest.
+
+A pattern is a path that may contain a single `*` wildcard, and a leading `!` removes its matches instead of adding them. An array of patterns is applied in order. An object of conditions applies the pattern of the first condition that is either `default` or in `opts.conditions`. If that pattern is itself an object of conditions and none of them apply, the next condition is tried instead. If `opts.conditions` is an array of condition sets, the patterns picked for each set are applied.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pattern` | `ConditionalSpecifier` | — | The pattern to match. |
+| `parentURL` | `URL` | — | The `URL` that the pattern is relative to. |
+| `matches` | `URL[]` | — | The sorted array of `URL`s that the matches are added to. |
+| `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Generator<FilePrefix, URL[], URL[] & { resolved?: boolean }>` — A generator that yields the prefixes to list and returns `matches`. The matches are returned as listed, even if the driver set `resolved = true` on the list.
 
 #### `traverse.preresolved`
 
 ```ts
-traverse.preresolved(url: URL, source: string | Buffer, attributes: Record<string, string> | null, resolution: ResolutionsMap, artifacts: Artifacts, visited: Set<string>, opts?: TraverseOptions): Traversal
+traverse.preresolved(url: URL, source: string | Buffer, attributes: Record<string, string> | null, resolutions: ResolutionsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
 Traverse `url` using the imports recorded for it in `resolution` instead of resolving its specifiers again. The generator returns `false` when `resolution` has no imports map for `url`, and `traverse.module` then resolves the module as usual.
@@ -229,13 +274,15 @@ An entry that the map lists under the `addon` condition is traversed as an addon
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `URL` | — | — |
-| `source` | `string` \| `Buffer` | — | — |
-| `attributes` | `Record<string, string> \| null` | — | The import attributes that `url` was imported with. They set the type of the module as they do for [`traverse.module`](#traversemodule). Added in v2.6.0, ahead of `resolution`, so a call written for v2.5.9 passes `resolution` in the wrong position. |
-| `resolution` | `ResolutionsMap` | — | — |
-| `artifacts` | [`Artifacts`](#artifacts) | — | — |
-| `visited` | `Set<string>` | — | — |
+| `url` | `URL` | — | The `URL` of the module. |
+| `source` | `string` \| `Buffer` | — | The source of the module. |
+| `attributes` | `Record<string, string> \| null` | — | The import attributes the module was imported with, or `null` for none. They set the type of the module as they do for [`traverse.module`](#traversemodule). Added in v2.6.0, ahead of `resolutions`, so a call written for v2.5.9 passes `resolutions` in the wrong position. |
+| `resolutions` | `ResolutionsMap` | — | Maps module URL strings to imports maps of the same shape as `Dependency.imports`. |
+| `artifacts` | [`Artifacts`](#artifacts) \| `null` | — | The addons and assets reached so far, or `null` to skip collecting them. |
+| `visited` | `Set<string>` | — | The URL strings of the modules already traversed. |
 | `opts?` | [`TraverseOptions`](#traverseoptions) | — | — |
+
+**Returns** `Traversal` — A generator that returns `false`, without yielding anything, if `resolutions` has no entry for `url` and `true` otherwise.
 
 ### Constants and variables
 
@@ -259,17 +306,19 @@ traverse.constants: {
 
 ```ts
 type Traversal = Generator<
-    | { module: URL; artifact: boolean }
-    | { probe: URL }
-    | { resolution: URL }
-    | { prefix: URL }
-    | { links: Traversal[] }
-    | { children: Traversal; deferred: boolean }
-    | { dependency: Dependency },
+    | SourceModule
+    | ProbedModule
+    | ResolvedModule
+    | FilePrefix
+    | ImportSet
+    | DependencySubgraph
+    | DependencyNode,
     boolean,
-    void | URL | URL[] | Buffer | string | boolean | null
+    void | URL | (URL[] & { resolved?: boolean }) | Buffer | string | boolean | null
   >
 ```
+
+A generator that implements part of the traversal algorithm. The driver passes back the value that each yielded value asks for.
 
 #### `TraverseOptions`
 
@@ -277,6 +326,7 @@ type Traversal = Generator<
 interface TraverseOptions {
   defaultType?: number
   importType?: number
+  typeFor?: (url: URL) => number | undefined
   artifacts?: boolean
   aliases?: Record<string, AliasableExtension>
   resolve?: (entry: Import, parentURL: URL, opts?: ResolveOptions) => Resolver
@@ -306,6 +356,79 @@ interface TraverseOptions {
 
 As of v2.7.0, `TraverseOptions` extends [`ResolveOptions`](#resolveoptions), so it also lists the options of `bare-module-resolve`, such as `defer` and `imports`. Before, it listed only the options of `bare-addon-resolve`, although the traversal already passed options such as `defer` and `imports` on to the resolver.
 
+#### `SourceModule`
+
+```ts
+interface SourceModule {
+  module: URL
+  artifact: boolean
+}
+```
+
+A module to be read. The driver returns its source if it exists, otherwise `null`.
+
+#### `ProbedModule`
+
+```ts
+interface ProbedModule {
+  probe: URL
+}
+```
+
+A module whose existence is to be tested without reading its full source, such as when locating an addon or asset. The driver returns `true` if it exists, `false` if it doesn't, or `undefined` if probing isn't supported, in which case existence is instead determined by reading the module.
+
+#### `ResolvedModule`
+
+```ts
+interface ResolvedModule {
+  resolution: URL
+}
+```
+
+A resolved, existing module whose URL is to be transformed. The driver returns the URL to use in its place, applying any post-resolution transform, such as canonicalizing symlinks with `realpath`, or the URL unchanged.
+
+#### `FilePrefix`
+
+```ts
+interface FilePrefix {
+  prefix: URL
+  expand: boolean
+}
+```
+
+A prefix to be listed. The driver returns an array of the URLs that have it as a prefix, of which there may be none. If the driver sets `resolved = true` on the array, the listed URLs are used as they are instead of being yielded as resolved modules to be transformed.
+
+#### `ImportSet`
+
+```ts
+interface ImportSet {
+  links: Traversal[]
+}
+```
+
+A set of independent imports to resolve. Each generator must be driven to completion before the parent generator is resumed, since the parent's resolved imports aren't complete until they are. The generators yield the same values as any other and may themselves yield dependency subgraphs to be traversed. A driver may drive them one at a time or, as their resolutions are independent, concurrently.
+
+#### `DependencySubgraph`
+
+```ts
+interface DependencySubgraph {
+  children: Traversal
+  deferred: boolean
+}
+```
+
+A child subgraph to be traversed by driving its generator as the parent is driven.
+
+#### `DependencyNode`
+
+```ts
+interface DependencyNode {
+  dependency: Dependency
+}
+```
+
+A fully resolved node of the module graph and the traversal's output. This is what the iterable forms of `traverse()` yield to the caller. A module imported under several `host` or `wasi` attributes is walked once for each, so the same URL may be yielded more than once.
+
 #### `Artifacts`
 
 ```ts
@@ -314,6 +437,8 @@ interface Artifacts {
   assets: URL[] | Set<string>
 }
 ```
+
+The addons and assets that a traversal reaches, either as sorted arrays of `URL`s or as sets of URL strings. The generator functions take `null` in its place to skip collecting them, except where noted.
 
 #### `Dependency`
 

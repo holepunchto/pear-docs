@@ -1,12 +1,13 @@
 {
   "name": "bare-rpc",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "librpc ABI compatible RPC for Bare",
   "repoUrl": "https://github.com/holepunchto/bare-rpc",
   "npmUrl": "https://www.npmjs.com/package/bare-rpc",
   "minBare": null,
   "native": false,
   "dependencies": [
+    "bare-abort-controller",
     "bare-stream"
   ],
   "usage": "This example wires two peers together over IPC and makes one request:\n\n```js\nimport IPC from 'bare-ipc'\nimport RPC from 'bare-rpc'\n\nconst [a, b] = IPC.open().map((port) => port.connect())\n\nconst server = new RPC(a, (req) => req.reply('pong'))\n\nconst client = new RPC(b)\n\nconst req = client.request(1)\nreq.send('ping')\n\nconsole.log((await req.reply()).toString()) // pong\n\na.destroy()\nb.destroy()\n```\n\n`new RPC(stream, onrequest, opts)` runs a session over a duplex `stream`, such as a pipe, a socket or an IPC port. `onrequest` is a function that is called with each request and event of the peer, or a `CommandRouter`. `opts` takes `maxFrameSize` and `maxBufferedBytes`, as described under [Untrusted peers](#untrusted-peers).\n\nSee the [`bare-rpc` reference](https://docs.pears.com/reference/bare/modules/bare-rpc) for the full API.",
@@ -25,7 +26,7 @@
     },
     {
       "heading": "Cancellation",
-      "body": "A request you sent can be cancelled with `req.cancel(reason)`. Its reply rejects with `reason`, its streams are destroyed with it, and the peer is told to stop handling the request. `reason` defaults to an `RPCError` with the code `CANCELLED`. Cancelling a request that has finished does nothing, and cancelling one that has not been sent yet keeps it from being sent. A request has finished once its answer has arrived: a reply, an error, or the end of a streamed reply, whether it ends cleanly or with an error. A request stream that is still open then stays open, so destroy it to stop it. Destroying the response stream before the answer has arrived cancels the request, with the error it was destroyed with if there is one.\n\nThe peer receives the `message`, `code` and `errno` of `reason`. If `reason` has no `code`, the peer receives the code `TIMEOUT` when `reason` is a `TimeoutError`, such as the reason of a signal from `AbortSignal.timeout()`, and `CANCELLED` otherwise. This only changes what the peer receives; the reply still rejects with `reason` as is.\n\n`rpc.request(command, opts)` can also cancel the request for you:\n\n- `signal`: An `AbortSignal` that cancels the request with its reason when it aborts.\n- `timeout`: Milliseconds after the request is sent to cancel it with an `RPCError` with the code `TIMEOUT`.\n\n```js\nconst req = rpc.request(1, { timeout: 5000 })\nreq.send('ping')\n\nawait req.reply() // Rejects with the code TIMEOUT if no reply arrives within 5 seconds\n```\n\nOn the answering side, `req.signal` is an `AbortSignal` that aborts when the peer cancels the request, with the `message`, `code` and `errno` it cancelled with. It also aborts when the session ends while the handler still runs, with the error it ended with, even if the handler has already replied. Events have a `signal` too, which only aborts when the session ends. Once the peer has cancelled the request, its streams are destroyed with that error, `reply()` sends nothing, and an error thrown by the handler is not sent either.\n\n`RPC` does not create signals on its own. Pass an `AbortController` class as the `AbortController` option, such as the one from [`bare-abort-controller`](https://github.com/holepunchto/bare-abort-controller). Without it, `req.signal` is `null`.\n\n```js\nconst AbortController = require('bare-abort-controller')\n\nconst rpc = new RPC(stream, router, { AbortController })\n\nrouter.respond(1, async (req, data) => {\n  return await search(data, { signal: req.signal })\n})\n```\n\nCancelling a request needs a peer that supports it. A peer without support fails the session with the code `UNKNOWN_MESSAGE` when it receives a cancel."
+      "body": "A request you sent can be cancelled with `req.cancel(reason)`. Its reply rejects with `reason`, its streams are destroyed with it, and the peer is told to stop handling the request. `reason` defaults to an `RPCError` with the code `CANCELLED`. Cancelling a request that has finished does nothing, and cancelling one that has not been sent yet keeps it from being sent. A request has finished once its answer has arrived: a reply, an error, or the end of a streamed reply, whether it ends cleanly or with an error. A request stream that is still open then stays open, so destroy it to stop it. Destroying the response stream before the answer has arrived cancels the request, with the error it was destroyed with if there is one.\n\nThe peer receives the `message`, `code` and `errno` of `reason`. If `reason` has no `code`, the peer receives the code `TIMEOUT` when `reason` is a `TimeoutError`, such as the reason of a signal from `AbortSignal.timeout()`, and `CANCELLED` otherwise. This only changes what the peer receives; the reply still rejects with `reason` as is.\n\n`rpc.request(command, opts)` can also cancel the request for you:\n\n- `signal`: An `AbortSignal` that cancels the request with its reason when it aborts.\n- `timeout`: Milliseconds after the request is sent to cancel it with an `RPCError` with the code `TIMEOUT`.\n\n```js\nconst req = rpc.request(1, { timeout: 5000 })\nreq.send('ping')\n\nawait req.reply() // Rejects with the code TIMEOUT if no reply arrives within 5 seconds\n```\n\nOn the answering side, `req.signal` is an `AbortSignal` that aborts when the peer cancels the request, with the `message`, `code` and `errno` it cancelled with. It also aborts when the session ends while the handler still runs, with the error it ended with, even if the handler has already replied. Events have a `signal` too, which only aborts when the session ends. Once the peer has cancelled the request, its streams are destroyed with that error, `reply()` sends nothing, and an error thrown by the handler is not sent either.\n\n```js\nrouter.respond(1, async (req, data) => {\n  return await search(data, { signal: req.signal })\n})\n```\n\nCancelling a request needs a peer that supports it. A peer without support fails the session with the code `UNKNOWN_MESSAGE` when it receives a cancel."
     },
     {
       "heading": "Termination",
@@ -185,7 +186,7 @@
       "kind": "class",
       "static": false,
       "signatures": [
-        "interface RPCIncomingEvent {\n  readonly rpc: RPC\n  readonly command: number\n  readonly data: Buffer | null\n  readonly signal: AbortSignal | null\n}"
+        "interface RPCIncomingEvent {\n  readonly rpc: RPC\n  readonly command: number\n  readonly data: Buffer | null\n  readonly signal: AbortSignal\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -281,9 +282,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "signal: AbortSignal | null"
+            "signal: AbortSignal"
           ],
-          "description": "Aborted when the connection ends while the event is still being handled, with the error it\nended with. `null` unless `RPC` was given an `AbortController`.",
+          "description": "Aborted when the connection ends while the event is still being handled, with the error it\nended with.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -427,7 +428,7 @@
       "kind": "class",
       "static": false,
       "signatures": [
-        "interface RPCIncomingRequest {\n  readonly rpc: RPC\n  readonly id: number\n  readonly command: number\n  readonly data: Buffer | null\n  readonly sent: boolean\n  readonly received: boolean\n  readonly signal: AbortSignal | null\n  reply(data?: Buffer | string | null, encoding?: BufferEncoding): void\n  createResponseStream(opts?: WritableOptions): RPCOutgoingStream\n  createRequestStream(opts?: ReadableOptions): RPCIncomingStream\n}"
+        "interface RPCIncomingRequest {\n  readonly rpc: RPC\n  readonly id: number\n  readonly command: number\n  readonly data: Buffer | null\n  readonly sent: boolean\n  readonly received: boolean\n  readonly signal: AbortSignal\n  reply(data?: Buffer | string | null, encoding?: BufferEncoding): void\n  createResponseStream(opts?: WritableOptions): RPCOutgoingStream\n  createRequestStream(opts?: ReadableOptions): RPCIncomingStream\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -675,9 +676,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "signal: AbortSignal | null"
+            "signal: AbortSignal"
           ],
-          "description": "Aborted when the remote end cancels the request, with the error it cancelled with, or when the\nconnection ends, with the error it ended with. `null` unless `RPC` was given an\n`AbortController`.",
+          "description": "Aborted when the remote end cancels the request, with the error it cancelled with, or when the\nconnection ends, with the error it ended with.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1416,7 +1417,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface RPCOptions {\n  maxFrameSize?: number\n  maxBufferedBytes?: number\n  AbortController?: typeof AbortController\n}"
+        "interface RPCOptions {\n  maxFrameSize?: number\n  maxBufferedBytes?: number\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -1424,21 +1425,6 @@
       "returns": null,
       "throws": [],
       "members": [
-        {
-          "key": "RPCOptions.AbortController",
-          "name": "AbortController",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "AbortController: typeof AbortController"
-          ],
-          "description": "The `AbortController` class to create the `signal` of each incoming request with. Without it,\n`signal` is `null`.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
         {
           "key": "RPCOptions.maxBufferedBytes",
           "name": "maxBufferedBytes",
@@ -1781,5 +1767,5 @@
       ]
     }
   ],
-  "generatedAt": "2026-11-12T17:44:17.001Z"
+  "generatedAt": "2026-11-30T13:51:47.470Z"
 }

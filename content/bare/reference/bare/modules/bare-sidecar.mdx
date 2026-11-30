@@ -4,7 +4,7 @@ description: "Start and manage Bare sidecar processes from Node.js and Electron"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "0.5.16"
+upstreamVersion: "1.0.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -14,6 +14,14 @@ upstreamVersion: "0.5.16"
 ```sh
 npm i bare-sidecar
 ```
+
+<Callout type="warn">
+**Upgrading from 0.x.** Version 1.0.0 changes the defaults and the lifecycle of the sidecar. Check these when you upgrade.
+
+- `stdio` defaults to `'inherit'`, where it was `'pipe'`. `stdin`, `stdout`, and `stderr` are `null` on the `Sidecar` unless you pass `stdio: 'pipe'`. See [`SidecarOptions`](#sidecaroptions).
+- The sidecar process exits once `Bare.IPC` closes. A `close` listener that the entry adds to `Bare.IPC` no longer keeps the process running, and `end()` on the `Sidecar` ends the IPC channel.
+- `stdin`, `stdout`, and `stderr` are declared as plain `Writable` and `Readable` streams instead of `Pipe`.
+</Callout>
 
 ## Usage
 
@@ -40,13 +48,15 @@ In the sidecar entry (`entry.js`), the IPC channel is available as a stream on `
 Bare.IPC.on('data', (data) => Bare.IPC.write(data))
 ```
 
+The process exits on its own once `Bare.IPC` closes, which happens when either side ends the connection or the application exits without closing it. As of v1.0.0 that holds even when the entry adds its own `close` listener to `Bare.IPC`, which kept the process running before, and `end()` on the `Sidecar` ends the IPC channel too.
+
 ### Standard streams
 
-By default, the standard input, output, and error of the sidecar process are pipes, exposed on the `Sidecar` as `stdin`, `stdout`, and `stderr`. Piped output must be read, or the sidecar blocks once the pipe buffer fills. The `stdio` option, added in v0.5.8, lets the sidecar share the streams of the host instead, or discard them:
+By default, the sidecar process shares the standard input, output, and error of the host, so `stdin`, `stdout`, and `stderr` are `null` on the `Sidecar`. The `stdio` option, added in v0.5.8, discards the streams instead, or exposes them as pipes on the `Sidecar`. Piped output must be read, or the sidecar blocks once the pipe buffer fills. Before v1.0.0 the default was `'pipe'`.
 
 ```js
-// Share the standard input, output, and error of the host
-const verbose = new Sidecar(require.resolve('./entry'), { stdio: 'inherit' })
+// Expose the standard input, output, and error as streams
+const piped = new Sidecar(require.resolve('./entry'), { stdio: 'pipe' })
 
 // Discard the standard input, output, and error
 const quiet = new Sidecar(require.resolve('./entry'), { stdio: 'ignore' })
@@ -56,6 +66,16 @@ const mixed = new Sidecar(require.resolve('./entry'), { stdio: ['ignore', 'pipe'
 ```
 
 A stream that is not piped is `null` on the `Sidecar`. The IPC channel is not affected by `stdio`.
+
+### Versions
+
+`Sidecar.versions` holds the versions of the components bundled with the sidecar, such as the Bare runtime:
+
+```js
+Sidecar.versions.bare
+```
+
+The same versions are available as JSON from `bare-sidecar/versions`.
 
 ## API
 
@@ -80,17 +100,17 @@ new Sidecar(entry: string | URL, opts?: SidecarOptions)
 | `args?` | `string[]` | — | Additional command-line arguments passed to the process (default `[]`). |
 | `opts?` | [`SidecarOptions`](#sidecaroptions) | — | Spawn options: `detached`, and, added in v0.5.8, `stdio`. |
 
-#### `stderr: Pipe | null`
+#### `stderr: Readable | null`
 
-The readable standard error stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`.
+The readable standard error stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
-#### `stdin: Pipe | null`
+#### `stdin: Writable | null`
 
-The writable standard input stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`.
+The writable standard input stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
-#### `stdout: Pipe | null`
+#### `stdout: Readable | null`
 
-The readable standard output stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`.
+The readable standard output stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
 ### Types
 
@@ -123,7 +143,7 @@ interface SidecarOptions {
 Options for `new Sidecar()`.
 
 - `detached`: Let the sidecar process lead its own process group. Added in v0.5.6.
-- `stdio`: How to set up the standard input, output, and error of the sidecar process, either for all three with one `SidecarStdio` value or per stream with an array of `[stdin, stdout, stderr]`. Defaults to `'pipe'`, and so does any array entry that is left out. Added in v0.5.8.
+- `stdio`: How to set up the standard input, output, and error of the sidecar process, either for all three with one `SidecarStdio` value or per stream with an array of `[stdin, stdout, stderr]`. Defaults to `'inherit'`, and so does any array entry that is left out. Changed in v1.0.0: the default was `'pipe'`. Added in v0.5.8.
 
 #### `Sidecar.SidecarStdio`
 
@@ -131,7 +151,7 @@ Options for `new Sidecar()`.
 type SidecarStdio = 'pipe' | 'inherit' | 'ignore'
 ```
 
-How one standard stream of the sidecar process is set up. `'pipe'` exposes the stream on the `Sidecar`, and a piped output stream must be read, or the sidecar blocks once the pipe buffer fills. `'inherit'` connects the stream to the matching stream of the host. `'ignore'` discards it. Added in v0.5.8.
+How one standard stream of the sidecar process is set up. `'pipe'` exposes the stream on the `Sidecar`, and a piped output stream must be read, or the sidecar blocks once the pipe buffer fills. `'inherit'` connects the stream to the matching stream of the host. `'ignore'` discards it. Added in v0.5.8. The default is `'inherit'` as of v1.0.0, and was `'pipe'` before.
 
 ### Sidecar
 
