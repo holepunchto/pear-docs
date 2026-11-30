@@ -77,7 +77,7 @@ Traverse the module graph rooted at `entry`, which must be a WHATWG `URL` instan
 | --- | --- | --- | --- |
 | `entry` | `URL` | — | The WHATWG `URL` of the entry module to root the graph at. |
 | `readModule` | `ReadModule` | — | Called with the `URL` of each module to read; returns its source as a `Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous iteration. |
-| `listPrefix?` | `ListPrefix` | — | Called with the `URL` of each prefix to list; must yield the `URL`s that have it as a prefix. If omitted, prefixes are not traversed. |
+| `listPrefix?` | `ListPrefix` | — | Called with the `URL` of each prefix to list and whether every match is needed or only whether one exists; must yield the `URL`s that have it as a prefix. Set `resolved = true` on the returned iterable to use the `URL`s as they are, without passing them to `resolveModule`. If omitted, `readModule` is used to test whether the prefix itself exists. |
 | `probeModule?` | `ProbeModule` | — | Called with the `URL` of each module to probe for existence; returns a boolean, or `undefined` to fall back to `readModule`. |
 | `resolveModule?` | `ResolveModule` | — | Called with each resolution `URL` to transform; returns the `URL` to use in its place. Defaults to the identity function. |
 
@@ -175,7 +175,7 @@ Lex `source` and yield an import set with a `link()` generator for each of its i
 traverse.link(entry: Import, specifier: string, condition: string, parentURL: URL, imports: ImportsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
-Resolve a single import, add the resolution to `imports`, and yield the resolved module as a dependency subgraph.
+Resolve a single import, add the resolution to `imports`, and yield the resolved module as a dependency subgraph. Before that, it resolves the specifier of each of the `imports` and `wasi` attributes of `entry` as a module and records it in `imports` too. The `wasi` attribute is new in v2.6.0. See [The `host` and `wasi` import attributes](#the-host-and-wasi-import-attributes).
 
 **Parameters**
 
@@ -262,7 +262,7 @@ A pattern is a path that may contain a single `*` wildcard, and a leading `!` re
 traverse.preresolved(url: URL, source: string | Buffer, attributes: Record<string, string> | null, resolutions: ResolutionsMap, artifacts: Artifacts | null, visited: Set<string>, opts?: TraverseOptions): Traversal
 ```
 
-Traverse `url` using the imports recorded for it in `resolution` instead of resolving its specifiers again. The generator returns `false` when `resolution` has no imports map for `url`, and `traverse.module` then resolves the module as usual.
+Traverse `url` using the imports recorded for it in `resolutions` instead of resolving its specifiers again. The generator returns `false` when `resolutions` has no imports map for `url`, and `traverse.module` then resolves the module as usual.
 
 As of v2.7.0, `traverse.module` also calls it for a module that the same traversal already resolved in another context, with the imports recorded then in place of the `resolutions` option. See [The `host` and `wasi` import attributes](#the-host-and-wasi-import-attributes).
 
@@ -353,6 +353,8 @@ interface TraverseOptions {
 `mount` is the URL that the entry is mounted at when it is a bundle, for a consumer that loads the bundle with an explicit mount. The addons and assets that the bundle declares resolve relative to it. It defaults to the URL of the entry itself, and it applies only to the entry, not to bundles that the entry imports. Added in v2.7.1. See [Bundled addons and assets](#bundled-addons-and-assets).
 
 `conditions` is passed to the resolver. As of v2.7.0, the traversal first adds the conditions of the host under a `host` attribute; see [Conditions under a `host` attribute](#conditions-under-a-host-attribute). The default resolver forwards `conditions` to `bare-module-resolve` and `bare-addon-resolve` unchanged. As of v2.7.0, [`resolve.bare`](#bare-module-traverseresolvebare) and [`resolve.node`](#bare-module-traverseresolvenode) add it to the conditions of each host, where before they ignored it.
+
+As of v2.8.0, `typeFor` is a function that returns the type recorded for a module, such as by the bundle that contains it, or `undefined` or `0` if none is recorded. A recorded type takes precedence over the type implied by the extension, but not over a `type` import attribute.
 
 As of v2.7.0, `TraverseOptions` extends [`ResolveOptions`](#resolveoptions), so it also lists the options of `bare-module-resolve`, such as `defer` and `imports`. Before, it listed only the options of `bare-addon-resolve`, although the traversal already passed options such as `defer` and `imports` on to the resolver.
 
@@ -834,6 +836,6 @@ interface NodeResolveOptions {
 
 - Builds on `bare-addon-resolve`, `bare-bundle`, `bare-host-parser`, `bare-mime`, `bare-module-lexer`, and `bare-module-resolve`. Addon lookup, including the WebAssembly fallback, is in [`bare-addon-resolve`](/bare/reference/bare/modules/bare-addon-resolve). The bundle format, including the addons and assets a bundle declares, is in [`bare-bundle`](/bare/reference/bare/modules/bare-bundle).
 - It's the engine behind [`bare-pack`](/bare/reference/bare/modules/bare-pack) — a low-level building block; use `bare-pack` to produce a bundle, and reach for this directly only when building tooling on top of the graph.
-- The step generators exposed on `traverse` (`traverse.module`, `traverse.package`, `traverse.preresolved`, `traverse.imports`, `traverse.link`, `traverse.addons`, and `traverse.assets`), and `traverse.assertAddonContext`, are subject to change between minor releases; if using them directly, specify a tilde range (for example `~2.7.0`) when declaring the dependency. v2.6.0 added a parameter to `traverse.preresolved`. `bare-pack` 2.2.5 and later and `bare-module` 7.5.0 declare `~2.7.0`. As of v2.7.0, the drive loop in the README takes queued subgraphs first in, first out, with `queue.shift()`, matching the traversal itself. See the [repository README](https://github.com/holepunchto/bare-module-traverse) for each step generator.
+- The step generators exposed on `traverse` (`traverse.module`, `traverse.package`, `traverse.preresolved`, `traverse.imports`, `traverse.link`, `traverse.addons`, `traverse.assets`, and `traverse.patternMatches`), and `traverse.assertAddonContext`, are subject to change between minor releases; if using them directly, specify a tilde range (for example `~2.8.0`) when declaring the dependency. v2.6.0 added a parameter to `traverse.preresolved`. `bare-module` 7.5.0 to 7.5.2 and `bare-pack` up to 3.2.0 declare `~2.7.0`, and later releases declare `^2.8.0`. As of v2.7.0, the drive loop in the README takes queued subgraphs first in, first out, with `queue.shift()`, matching the traversal itself.
 - [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
 - [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
