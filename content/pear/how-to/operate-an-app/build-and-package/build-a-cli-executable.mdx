@@ -13,7 +13,7 @@ import { Steps, Step } from 'fumadocs-ui/components/steps'
 Under the hood, `pear make` runs [`pear-make`](https://github.com/holepunchto/pear-make), a separate Pear CLI app that calls [`bare-build`](/bare/how-to/run-on-native/bundle-a-bare-app#standalone-executable-with-bare-build) in standalone mode. It builds the executable and nothing else. To ship it over the air, you still assemble a deployment directory and stage it (see [Where to go next](#where-to-go-next)). For an Electron desktop app, follow [Build desktop distributables](/pear/how-to/operate-an-app/build-and-package/build-desktop-distributables) instead.
 
 <Callout type="info">
-Requires **Pear 3.7.0 or newer**—run [`pear versions`](/pear/reference/pear/cli#pear-versions) to check what you're on. Not available on 3.6.x or earlier.
+Requires **Pear 3.7.0 or newer**—run [`pear versions`](/pear/reference/pear/cli#pear-versions) to check what you're on. Not available on 3.6.x or earlier. The output paths in this guide are the ones from **Pear 3.8.0**, which writes each executable into a `by-arch/<host>/app/` folder under `--path`. On 3.7.0 the file lands directly in `--path`; see [On Pear 3.7.0](#on-pear-370).
 </Callout>
 
 <include>../../../../_snippets/_install-pear-cli-callout.mdx</include>
@@ -102,15 +102,15 @@ If the install directory (`~/.local/bin`, or `%LOCALAPPDATA%\Programs\pear-make`
 
 Run `pear make` from the project root, with a filename and an output directory:
 
-```sh skip="needs-pear-3.7"
+```sh skip="needs-pear-3.8"
 pear make --name hello-cli --path out/make
 ```
 
-The output is `pear-make`'s own. The second line is the file it wrote:
+The output is `pear-make`'s own. The second line is the file it wrote, inside a `by-arch/<host>/app/` folder that Pear creates under `--path` (here for an Apple silicon Mac):
 
 ```text skip="sample-output"
 pear-make v1.1.0
-/path/to/hello-cli/out/make/hello-cli
+/path/to/hello-cli/out/make/by-arch/darwin-arm64/app/hello-cli
 
 Build finished.
 
@@ -121,7 +121,7 @@ Success
 **Always pass `--name`.** As of `pear-make` 1.1.0, a build without it names the file `app`, not the `name` or `productName` from `package.json`.
 </Callout>
 
-`--path` defaults to the current directory, so without it the executable lands next to your `package.json`. `out/make` keeps builds in one place, matches the hello-pear-bare and hello-pear-qvac-tui templates, and is easy to add to `.gitignore`.
+`--path` defaults to the current directory, so without it the `by-arch/` folder appears next to your `package.json`. `out/make` keeps builds in one place, matches the hello-pear-bare and hello-pear-qvac-tui templates, and is easy to add to `.gitignore`. The `by-arch/<host>/app/` layout is the one a [deployment directory](/pear/how-to/operate-an-app/manual-deployment/deployment) uses. When `--path` is not the project directory itself, Pear also copies your `package.json` to `out/make/package.json` on every run, so `out/make` holds the two things a deployment directory needs, and it is shaped for [`pear stage`](/pear/reference/pear/cli#pear-stage) without a [`pear build`](/pear/reference/pear/cli#pear-build) step. Edits you make to `out/make/package.json` do not last, because the next run overwrites it; change the project's file.
 
 The name is turned into a safe filename: every run of characters other than letters and digits becomes a hyphen, a hyphen goes before a capital that follows a lowercase letter or digit, and the result is lowercased. So `--name "Hello CLI"` also writes `hello-cli`, and `--name PearChat` writes `pear-chat`. Windows builds add `.exe`. If your app updates itself through [Pear OTA](/pear/reference/pear/runtime), the updater looks for `by-arch/<host>/app/<name>` in each release, using `productName || name` from `package.json` exactly as written. Use lowercase letters, digits, and hyphens for `name` and any `productName`, and pass the same value to `--name`, or the updater never finds the new binary. The [hello-pear-daemon page](/p2p/getting-started/from-a-template/start-from-hello-pear-daemon#customize-for-your-brand) has the full naming rules.
 
@@ -131,9 +131,11 @@ The name is turned into a safe filename: every run of characters other than lett
 
 ### Run the executable
 
-```sh skip="needs-pear-3.7"
-./out/make/hello-cli Ada --shout
+```sh skip="needs-pear-3.8"
+./out/make/by-arch/darwin-arm64/app/hello-cli Ada --shout
 ```
+
+Use the folder for your machine: `linux-x64`, `darwin-x64`, and so on. On Windows the file is `hello-cli.exe`.
 
 ```text skip="sample-output"
 HELLO, ADA! (hello-cli v1.0.0)
@@ -147,23 +149,23 @@ The executable needs nothing else on the machine—no Node.js, Bare, or Pear—s
 
 ### Build for other hosts
 
-`--host` builds for an OS and architecture other than your own. It takes a `<platform>-<arch>` id, and the desktop ones are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, and `win32-x64`. `pear make` takes one host per run, so loop over the ones you ship:
+`--host` builds for an OS and architecture other than your own. It takes a `<platform>-<arch>` id, and the desktop ones are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, and `win32-x64`. `pear make` takes one host per run, so loop over the ones you ship, with the same `--path` each time:
 
-```sh skip="needs-pear-3.7"
+```sh skip="needs-pear-3.8"
 for host in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64; do
-  pear make --host "$host" --name hello-cli --path "out/make/$host"
+  pear make --host "$host" --name hello-cli --path out/make
 done
 ```
 
 In PowerShell:
 
-```powershell skip="needs-pear-3.7"
+```powershell skip="needs-pear-3.8"
 foreach ($h in 'darwin-arm64','darwin-x64','linux-arm64','linux-x64','win32-arm64','win32-x64') {
-  pear make --host $h --name hello-cli --path "out/make/$h"
+  pear make --host $h --name hello-cli --path out/make
 }
 ```
 
-Each host gets its own directory: `out/make/linux-x64/hello-cli`, `out/make/win32-x64/hello-cli.exe`, and so on. Give every host its own `--path`, because the macOS and Linux builds share a filename and would overwrite each other in one directory.
+Each host gets its own folder under `out/make/by-arch/`: `linux-x64/app/hello-cli`, `win32-x64/app/hello-cli.exe`, and so on. The macOS and Linux builds share a filename, but they sit in different `by-arch/` folders, so one `--path` is enough.
 
 <Callout type="warning">
 Build the `darwin-*` hosts on a Mac. `bare-build` adds the ad-hoc signature only when it runs on macOS, so a macOS executable built on Linux or Windows has no signature at all, and macOS on Apple silicon refuses to run an unsigned `darwin-arm64` executable. If you cross-build anyway, sign the file on a Mac before you ship it, at least with `codesign --sign - <file>`.
@@ -175,6 +177,10 @@ Native addons cross-build too. `bare-build` bundles the prebuild for the target 
 
 </Steps>
 
+## On Pear 3.7.0
+
+Pear 3.7.0 passes `--path` to `pear-make` unchanged, so the executable is written straight into that folder, and `--path out/make` gives `out/make/hello-cli`. To keep several hosts apart, give each its own `--path`, such as `out/make/linux-x64`, because the macOS and Linux builds share a filename and overwrite each other in one directory. Update to 3.8.0 for the `by-arch/` layout and the copied `package.json`, or move the files into `by-arch/<host>/app/` yourself before [`pear build`](/pear/reference/pear/cli#pear-build). Paths elsewhere in this guide, such as `./out/make/by-arch/darwin-arm64/app/hello-cli`, drop that part on 3.7.0.
+
 ## Run it in CI or a script
 
 Without a terminal, `pear make` can't ask before installing `pear-make`, so a missing `pear-make` fails the run:
@@ -183,18 +189,18 @@ Without a terminal, `pear make` can't ask before installing `pear-make`, so a mi
 ✖ The pear-make CLI was not found. Please install using: pear install pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy
 ```
 
-Pass `--install` to install `pear-make` without asking, but only on a runner that doesn't have it yet. When a copy is already installed, `pear install` refuses to overwrite it, printing `Refusing to overwrite existing:` (`Already installed:` on Windows) and `Failed`. `pear make` still runs the build after that, but exits with status 1 even when the build succeeds, so a CI step fails. Don't combine `--install` with `--json` either: in Pear 3.7.0 the install's progress lines go into the JSON stream as plain text.
+Pass `--install` to install `pear-make` without asking, but only on a runner that doesn't have it yet. When a copy is already installed, `pear install` refuses to overwrite it, printing `Refusing to overwrite existing:` (`Already installed:` on Windows) and `Failed`. `pear make` still runs the build after that, but exits with status 1 even when the build succeeds, so a CI step fails. Don't combine `--install` with `--json` on Pear 3.7.0 either: there the install's progress lines go into the JSON stream as plain text. From 3.8.0 they are JSON objects.
 
 On a runner that keeps its home directory between jobs, install `pear-make` only when it is missing. In a bash step:
 
-```sh skip="needs-pear-3.7"
+```sh skip="needs-pear-3.8"
 command -v pear-make >/dev/null || pear install pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy
 pear make --no-install --name hello-cli --path out/make
 ```
 
 In PowerShell, the default shell on Windows runners:
 
-```powershell skip="needs-pear-3.7"
+```powershell skip="needs-pear-3.8"
 if (-not (Get-Command pear-make -ErrorAction SilentlyContinue)) { pear install pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy }
 pear make --no-install --name hello-cli --path out/make
 ```
@@ -205,13 +211,13 @@ For machine-readable output, pass [`--json`](/pear/reference/pear/cli#json-outpu
 
 ```json skip="sample-output"
 {"cmd":"make","tag":"make","data":{"chunk":"pear-make v1.1.0\n"}}
-{"cmd":"make","tag":"make","data":{"chunk":"/path/to/hello-cli/out/make/hello-cli\n\nBuild finished.\n\n"}}
+{"cmd":"make","tag":"make","data":{"chunk":"/path/to/hello-cli/out/make/by-arch/darwin-arm64/app/hello-cli\n\nBuild finished.\n\n"}}
 {"cmd":"make","tag":"final","data":{"success":true}}
 ```
 
 In Pear 3.7.0 the objects are written back to back, with no newline between them (they're shown one per line here). `jq` reads them as they are, but tools that split on lines don't. To print the build log:
 
-```sh skip="needs-pear-3.7"
+```sh skip="needs-pear-3.8"
 set -o pipefail
 pear make --json --name hello-cli --path out/make | jq -rj 'if .tag == "make" then .data.chunk elif .tag == "error" then .data.message + "\n" else empty end'
 ```
@@ -237,7 +243,7 @@ Sign and notarize the executable before you hand it to users. `pear make` has no
 
 ## Where to go next
 
-- [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment): set the `upgrade` link, then assemble your executables into a deployment directory with [`pear build`](/pear/reference/pear/cli#pear-build), passing each one as its host's app (for example `--linux-x64-app out/make/linux-x64/hello-cli` and `--win32-x64-app out/make/win32-x64/hello-cli.exe`), then stage, provision, and seed. Users then install with [`pear install pear://<key>`](/pear/reference/pear/cli#pear-install).
+- [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment): set the `upgrade` link, then stage the folder `pear make` filled (`out/make` from 3.8.0, with its `package.json` and `by-arch/` tree) with a dry run first, or assemble your executables into a deployment directory with [`pear build`](/pear/reference/pear/cli#pear-build), passing each one as its host's app (for example `--linux-x64-app out/make/by-arch/linux-x64/app/hello-cli` and `--win32-x64-app out/make/by-arch/win32-x64/app/hello-cli.exe`). Then provision and seed. Users then install with [`pear install pear://<key>`](/pear/reference/pear/cli#pear-install).
 - [Start a terminal app from the hello-pear-bare template](/p2p/getting-started/from-a-template/start-from-hello-pear-bare) and [Start a short-lived CLI from the hello-pear-daemon template](/p2p/getting-started/from-a-template/start-from-hello-pear-daemon): CLI apps that already update themselves over the air.
 - [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app): what `bare-build` does underneath, and the options `pear make` doesn't expose.
 - [`pear make` reference](/pear/reference/pear/cli#pear-make): every flag and error.
