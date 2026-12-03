@@ -2,7 +2,7 @@
 
 Vendored from [holepunchto/bare-mobile-doctor](https://github.com/holepunchto/bare-mobile-doctor),
 branch **`main`**, at commit `966bc66`
-([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/966bc663ef318033abda6a97866db962c9e3a9d1)).
+([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/e737f5fa59570a2ecda5ed492b89f2c52ee63433)).
 Apache-2.0, Copyright 2025 Holepunch Inc (see upstream `LICENSE` and `NOTICE`).
 
 Only the files behind the Bluetooth chat screen are vendored. They back code imports in the guides under

@@ -187,7 +187,10 @@ test('retrievePeripherals rejects a malformed id', { skip: isCI }, async (t) => 
   using central = new Central()
   await waitForPoweredOn(central)
 
-  t.exception(() => central.retrievePeripherals(['not-a-uuid']))
+  t.exception.all(
+    () => central.retrievePeripherals(['not-a-uuid']),
+    /id must be a 128-bit or short 16-bit UUID string/
+  )
 })
 
 test('retrievePeripherals finds nothing for an unknown id', { skip: isCI }, async (t) => {
@@ -283,6 +286,31 @@ test('connect and disconnect a retrieved peripheral', { skip: isCI, timeout: 300
   t.is(central.retrievePeripherals([retrieved.id])[0].state, 'disconnected')
 
   t.execution(() => connected.name)
+})
+
+test('methods throw after destroy', (t) => {
+  const central = new Central()
+
+  central.destroy()
+
+  t.exception(() => central.startScan(), /DESTROYED: Central is destroyed/)
+  t.exception(() => central.stopScan(), /DESTROYED/)
+  t.exception(() => central.retrievePeripherals([]), /DESTROYED/)
+  t.exception(() => central.retrieveConnectedPeripherals([]), /DESTROYED/)
+  t.execution(() => central.destroy())
+})
+
+test('argument checks run before the destroyed guard', (t) => {
+  const central = new Central()
+
+  t.exception.all(() => central.startScan('nope'), /serviceUUIDs must be an array/)
+  t.exception.all(() => central.retrievePeripherals('nope'), /ids must be an array/)
+  t.exception.all(
+    () => central.retrieveConnectedPeripherals(['not-a-uuid']),
+    /uuid must be a 128-bit/
+  )
+
+  central.destroy()
 })
 
 test('exports state constants', (t) => {
