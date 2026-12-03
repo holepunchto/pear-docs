@@ -8,10 +8,6 @@ import type { Layout } from '../layout';
 
 const layout: Layout = {
   params: {
-    'AbortController.abort': {
-      reason:
-        "The reason to abort with; passed to every `'abort'` listener and exposed as the signal's `reason`. Defaults to an `AbortError` when omitted.",
-    },
     'AbortSignal.abort': {
       reason:
         'The reason the returned signal is aborted with. Defaults to an `AbortError` when omitted.',

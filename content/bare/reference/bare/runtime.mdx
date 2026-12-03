@@ -180,10 +180,10 @@ An object of version strings for Bare and its dependencies, keyed by library nam
 
 ```js
 Bare.versions
-// { bare: '1.38.0', uv: '1.53.0', v8: '15.7.112.12' }
+// { bare: '1.39.0', uv: '1.53.0', v8: '15.9.128.16' }
 ```
 
-From Bare 1.37.0, V8 is version 15.7, up from 14.8, and includes DrumBrake, the WebAssembly interpreter of V8. On iOS, where V8 runs without a JIT, WebAssembly now runs in that interpreter, where earlier versions had no `WebAssembly` global. It is slower there than on platforms that compile it. The V8 build for the x64 iOS simulator leaves WebAssembly out, so that target still has no `WebAssembly` global. Android builds don't include DrumBrake.
+From Bare 1.39.0, V8 is version 15.9. From Bare 1.37.0, V8 was version 15.7, up from 14.8, and includes DrumBrake, the WebAssembly interpreter of V8. On iOS, where V8 runs without a JIT, WebAssembly now runs in that interpreter, where earlier versions had no `WebAssembly` global. It is slower there than on platforms that compile it. The V8 build for the x64 iOS simulator leaves WebAssembly out, so that target still has no `WebAssembly` global. Android builds don't include DrumBrake.
 
 ## Lifecycle methods
 
@@ -287,7 +287,7 @@ Loads native addons—typically C/C++ shared libraries.
 This is an advanced API most users never touch directly; native addons are normally loaded for you by the modules that need them.
 </Callout>
 
-- `new Addon(url)`— added in Bare 1.31.0. Load a static or dynamic addon from a `url` whose protocol is `builtin:`, `linked:`, or `file:`. If `url` is not a static addon, Bare looks for a matching dynamic object library instead. Returns an `addon` whose `addon.url` is the WHATWG `URL` identifier of the addon and whose `addon.exports` are its exports. Throws an `AddonError` whose `code` is `UNKNOWN_PROTOCOL` for any other protocol, or `CANNOT_LOAD` if loading fails, which includes loading a dynamic addon that the process has not already loaded once it is sealed.
+- `new Addon(url)`— added in Bare 1.31.0. Load a static or dynamic addon from a `url` whose protocol is `builtin:`, `linked:`, or `file:`. If `url` is not a static addon, Bare looks for a matching dynamic object library instead. Returns an `addon` whose `addon.url` is the WHATWG `URL` identifier of the addon and whose `addon.exports` are its exports. Throws an `AddonError` whose `code` is `UNKNOWN_PROTOCOL` for any other protocol, or `CANNOT_LOAD` if loading fails, which includes loading a dynamic addon that the process has not already loaded once it is sealed. From 1.39.0, `Addon.loaded()` throws a `TypeError` for a path with a NUL character, where it was cut at the NUL, `new Addon()` throws an `AddonError` with code `CANNOT_LOAD` whose `cause` is that `TypeError`, and a `file:` addon on Windows loads from a path longer than 260 characters.
 - `Addon.host`— the target triplet identifying the current addon host.
 - `Addon.seal()`— added in Bare 1.32.0. Freeze addon loading. Once sealed, no further dynamic addon can be loaded by the current thread or any other thread of the process, now or in the future; loading one throws. An addon that the process has already loaded can still be loaded after the seal, and `Addon.loaded()` reports whether it has. Statically linked addons are compiled in and remain available. This is one-way for the lifetime of the process, and applies to this process alone—intended for embedders that load a fixed set of trusted addons up front and then want to block any further native code, for example when building a sandbox. Embedders running several Bare processes within the same operating system process can seal each of them independently, and sealing one has no effect on the addons the others can load. Addons are owned by the process that loaded them and are unloaded when it is torn down. From Bare 1.33.0, sealing also freezes the [embedder context](/bare/reference/bare/embedder-context) registry, after which no further handles can be published. See the [threat model](https://github.com/holepunchto/bare/blob/main/docs/threat-model.md) for what sealing does and doesn't guarantee.
 - `Addon.sealed`— added in Bare 1.32.0. Whether `Addon.seal()` has been called.
@@ -306,7 +306,7 @@ This is an advanced API most users never touch directly.
 
 - `Thread.isMainThread`— `true` on the main thread.
 - `Thread.self`— the current thread as a `ThreadProxy`, or `null` on the main thread. `Thread.self.data` is the data passed on creation, or `null` if none was passed.
-- `new Thread(filename, source[, options])`— added in Bare 1.32.0. Start a thread that runs `source`, a string or Buffer. `filename` names the source and does not say where to read it from. From 1.36.0, it is the only form that is not deprecated, and from 1.38.0 the only form.
+- `new Thread(filename, source[, options])`— added in Bare 1.32.0. Start a thread that runs `source`, a string or Buffer. `filename` names the source and does not say where to read it from. From 1.36.0, it is the only form that is not deprecated, and from 1.38.0 the only form. From 1.39.0, a `filename` that contains a NUL character throws a `TypeError`.
 - <Until v="1.38.0" label="Removed in 1.38.0" /> `new Thread([filename][, options][, callback])`, `new Thread(callback)`, `new Thread(filename, callback)` — start a thread that runs the source in `options.source` or, if `callback` is given, the body of `callback`, which is invoked on the new thread with `Thread.self.data` as its argument. `filename` defaults to `<thread>`. The plain-callback form has no `filename` and was added in 1.32.0. Deprecated in 1.36.0 and removed in 1.38.0, where these calls throw a `TypeError`. Pass the source instead, or use [`bare-thread`](https://github.com/holepunchto/bare-thread), which also bundles the modules a thread imports.
 - <Until v="1.38.0" label="Removed in 1.38.0" /> `Thread.create(...)`— deprecated in Bare 1.31.0 and removed in 1.38.0. Equivalent to `new Thread(...)`. Use the constructor.
 - `thread.joined`— whether the thread has been joined with the current thread.
@@ -665,13 +665,22 @@ The compile options are not covered by semantic versioning and are subject to ch
 | Option | Default | Description |
 | ------ | ------- | ----------- |
 | `BARE_ENGINE` | `github:holepunchto/libjs` | The JavaScript engine to use. |
-| `BARE_PREBUILDS` | `ON` | Enable prebuilds for supported third-party dependencies. |
 | `BARE_MEMORY_LIMIT` | `0` | The default memory limit of each JavaScript heap. See `memory_limit` in [`bare_options_t`](#bare_options_t). |
 | `BARE_DYNAMIC_ADDONS` | `ON`, `OFF` on FreeRTOS | Enable loading addons dynamically at runtime. Added in Bare 1.38.0. |
 | `BARE_FILE_SYSTEM_MODULES` | `ON`, `OFF` on FreeRTOS | Enable loading modules from the file system. Added in Bare 1.38.0. |
 | `BARE_CLI` | `ON`, `OFF` on FreeRTOS | Build the command line interface. Added in Bare 1.38.0. |
 
-Bare 1.35.0 to 1.37.1 also had `BARE_ENGINE_SHARED`, `OFF` by default, which linked the JavaScript engine as a shared library rather than embedding it. Bare 1.38.0 removed it and always embeds the engine. From 1.38.0, on a target that doesn't support shared libraries, such as FreeRTOS, Bare builds only its static library and links libuv statically.
+Bare 1.38.0 and earlier also had `BARE_PREBUILDS`, `ON` by default, which enabled prebuilds for supported third-party dependencies. Bare 1.39.0 removed it; see [Engine](#engine). Bare 1.35.0 to 1.37.1 also had `BARE_ENGINE_SHARED`, `OFF` by default, which linked the JavaScript engine as a shared library rather than embedding it. Bare 1.38.0 removed it and always embeds the engine. From 1.38.0, on a target that doesn't support shared libraries, such as FreeRTOS, Bare builds only its static library and links libuv statically.
+
+#### Engine
+
+By default, Bare is compiled with [`libjs`](https://github.com/holepunchto/libjs), which embeds V8. When it generates the build system, `libjs` downloads static V8 and `libc++` prebuilds for the target from [`chromium-prebuilds`](https://github.com/holepunchto/chromium-prebuilds). They are available for the tier 1 targets listed under [Supported platforms](#supported-platforms). To use your own build of V8 instead, such as a debug build or one for a target without prebuilds, make one with `chromium-prebuilds` and point the build system to your Chromium checkout and its GN output directory:
+
+```console
+bare-make generate --define GN_DIR=<chromium>/src --define GN_OUT_DIR=<chromium>/src/<out>
+```
+
+Bare 1.39.0 dropped the `BARE_PREBUILDS` option and the build setup it controlled, so a build no longer needs `--define BARE_PREBUILDS=OFF` to use your own V8. Bare 1.39.0 also dropped the CMake target `bare::import_library`, which Bare 1.36.1 added on Windows to carry the import library of the shared Bare library.
 
 #### Sanitizers
 
@@ -681,7 +690,7 @@ Compile Bare with a sanitizer by passing `--sanitize` to `bare-make generate`:
 bare-make generate --sanitize address
 ```
 
-This instruments Bare but not the JavaScript engine. To instrument the engine too, build a sanitized V8 prebuild with [`chromium-prebuilds`](https://github.com/holepunchto/chromium-prebuilds) and add `--define BARE_PREBUILDS=OFF --define GN_DIR=<src> --define GN_OUT_DIR=<out>`.
+This instruments Bare but not the JavaScript engine. To instrument the engine too, make a sanitized build of V8 and use it as described in [Engine](#engine). Before Bare 1.39.0, this took a sanitized V8 prebuild and `--define BARE_PREBUILDS=OFF` as well.
 
 ## Supported platforms
 
