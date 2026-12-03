@@ -4,7 +4,7 @@ description: "librpc ABI compatible RPC for Bare"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "2.0.0"
+upstreamVersion: "2.1.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -38,7 +38,7 @@ a.destroy()
 b.destroy()
 ```
 
-`new RPC(stream, onrequest, opts)` runs a session over a duplex `stream`, such as a pipe, a socket or an IPC port. `onrequest` is a function that is called with each request and event of the peer, or a `CommandRouter`. `opts` takes `maxFrameSize` and `maxBufferedBytes`, as described under [Untrusted peers](#untrusted-peers), and from v2.0.0 `AbortController`, as described under [Cancellation](#cancellation).
+`new RPC(stream, onrequest, opts)` runs a session over a duplex `stream`, such as a pipe, a socket or an IPC port. `onrequest` is a function that is called with each request and event of the peer, or a `CommandRouter`. `opts` takes `maxFrameSize` and `maxBufferedBytes`, as described under [Untrusted peers](#untrusted-peers).
 
 ## API
 
@@ -52,7 +52,7 @@ new RPC(stream: Duplex, onrequest?: ((req: RPCIncomingRequest) => void | Promise
 
 Create an RPC instance using a duplex `stream`. `onrequest` is an optional callback run when a remote request is received. This is where processing and responding to an RPC request happens. `onrequest` receives a `RPCIncomingRequest` as an argument.
 
-Added in v1.4.0: `opts.maxFrameSize` and the checks described under [Untrusted peers](#untrusted-peers). Added in v1.5.0: `opts.maxBufferedBytes`. Added in v2.0.0: `opts.AbortController`, which gives incoming requests and events a `signal`; see [Cancellation](#cancellation). `RPC.CommandRouter` was exported before v1.4.0, but only v1.4.0 and later declare its types.
+Added in v1.4.0: `opts.maxFrameSize` and the checks described under [Untrusted peers](#untrusted-peers). Added in v1.5.0: `opts.maxBufferedBytes`. Added in v2.0.0: `opts.AbortController`, which gave incoming requests and events a `signal`. Removed in v2.1.0, where `RPC` creates the signals itself; see [Cancellation](#cancellation) and [Changes in v2.1.0](#changes-in-v210). `RPC.CommandRouter` was exported before v1.4.0, but only v1.4.0 and later declare its types.
 
 **Parameters**
 
@@ -119,9 +119,9 @@ The data buffer sent with the request.
 
 #### `RPCIncomingEvent.rpc: RPC`
 
-#### `RPCIncomingEvent.signal: AbortSignal | null`
+#### `RPCIncomingEvent.signal: AbortSignal`
 
-Aborted when the connection ends while the event is still being handled, with the error it ended with. `null` unless `RPC` was given an `AbortController`. Added in v2.0.0.
+Aborted when the connection ends while the event is still being handled, with the error it ended with. Added in v2.0.0. Before v2.1.0 it was `null` unless `RPC` was given an `AbortController`.
 
 ### RPCOutgoingEvent
 
@@ -235,9 +235,9 @@ Send a reply to the request. `data` may be a buffer or a string encoded using `e
 
 A boolean for whether the request has been sent.
 
-#### `RPCIncomingRequest.signal: AbortSignal | null`
+#### `RPCIncomingRequest.signal: AbortSignal`
 
-Aborted when the remote end cancels the request, with the error it cancelled with, or when the connection ends, with the error it ended with. `null` unless `RPC` was given an `AbortController`. Added in v2.0.0.
+Aborted when the remote end cancels the request, with the error it cancelled with, or when the connection ends, with the error it ended with. Added in v2.0.0. Before v2.1.0 it was `null` unless `RPC` was given an `AbortController`.
 
 ### RPCOutgoingRequest
 
@@ -445,7 +445,6 @@ A [`compact-encoding`](https://github.com/holepunchto/compact-encoding) encoding
 interface RPCOptions {
   maxFrameSize?: number
   maxBufferedBytes?: number
-  AbortController?: typeof AbortController
 }
 ```
 
@@ -545,6 +544,13 @@ Create an `RPCError` with the code `TIMEOUT`, the reason a request is cancelled 
 | --- | --- | --- | --- |
 | `msg` | `string` | — | — |
 
+## Changes in v2.1.0
+
+v2.1.0 makes `RPC` create the `signal` of each incoming request and event itself, with [`bare-abort-controller`](/bare/reference/bare/modules/bare-abort-controller), which is now a regular dependency instead of an optional peer dependency. Two things can break an application that worked with v2.0.0:
+
+- **The `AbortController` option is gone.** `new RPC()` ignores it, and the `RPCOptions` type no longer declares it. Drop it from your code.
+- **`req.signal` is never `null`.** In v2.0.0 it was `null` unless you passed the `AbortController` option, so code that tested for `null` to detect support no longer takes that branch. The same holds for the `signal` of an incoming event.
+
 ## Changes in v2.0.0
 
 v2.0.0 adds [cancellation](#cancellation). No API was removed, but two changes can break an application that worked with v1.x:
@@ -633,13 +639,7 @@ await req.reply() // Rejects with the code TIMEOUT if no reply arrives within 5 
 
 On the answering side, `req.signal` is an `AbortSignal` that aborts when the peer cancels the request, with the `message`, `code` and `errno` it cancelled with. It also aborts when the session ends while the handler still runs, with the error it ended with, even if the handler has already replied. Events have a `signal` too, which only aborts when the session ends. Once the peer has cancelled the request, its streams are destroyed with that error, `reply()` sends nothing, and an error thrown by the handler is not sent either.
 
-`RPC` does not create signals on its own. Pass an `AbortController` class as the `AbortController` option, such as the one from [`bare-abort-controller`](/bare/reference/bare/modules/bare-abort-controller). Without it, `req.signal` is `null`.
-
 ```js
-const AbortController = require('bare-abort-controller')
-
-const rpc = new RPC(stream, router, { AbortController })
-
 router.respond(1, async (req, data) => {
   return await search(data, { signal: req.signal })
 })
@@ -677,7 +677,7 @@ If you expect a plain reply but the peer replies with a stream, `reply()` reject
 
 ## See also
 
-- Builds on `bare-stream`.
+- Builds on `bare-abort-controller` and `bare-stream`.
 - Pairs with [`hyperschema`](https://github.com/holepunchto/hyperschema) and [`compact-encoding`](/p2p/reference/helpers/compact-encoding) to generate typed message codecs.
 - It's pure JavaScript. For the end-to-end pattern with generated types, see [Type a native RPC bridge](/bare/how-to/run-on-native/type-a-native-rpc-bridge).
 - [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.

@@ -34,8 +34,6 @@ const layout: Layout = {
       entry: 'The WHATWG `URL` of the entry module to root the graph at.',
       readModule:
         'Called with the `URL` of each module to read; returns its source as a `Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous iteration.',
-      listPrefix:
-        'Called with the `URL` of each prefix to list; must yield the `URL`s that have it as a prefix. If omitted, prefixes are not traversed.',
       probeModule:
         'Called with the `URL` of each module to probe for existence; returns a boolean, or `undefined` to fall back to `readModule`.',
       resolveModule:
