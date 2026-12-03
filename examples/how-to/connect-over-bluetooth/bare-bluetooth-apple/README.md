@@ -1,7 +1,7 @@
 # bare-bluetooth-apple (documentation snapshot)
 
 Vendored from [holepunchto/bare-bluetooth-apple](https://github.com/holepunchto/bare-bluetooth-apple),
-branch **`main`**, at commit `8376d1e`
+branch **`main`**, at commit `076b58f`
 ([tree](https://github.com/holepunchto/bare-bluetooth-apple/tree/076b58ff5700665747bdaf148002c42cc856f1f5)).
 The repository has no `LICENSE` file; its `package.json` declares Apache-2.0. Paths mirror
 upstream's.
