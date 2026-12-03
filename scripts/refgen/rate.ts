@@ -1,7 +1,7 @@
 // scripts/refgen/rate.ts
 //
 // Ground-truth parity: rate the generated model against the existing
-// hand-authored reference page (content/reference/**/<slug>.mdx).
+// hand-authored reference page (content/*/reference/**/<slug>.mdx).
 //
 // The curated MDX is the oracle for "did we capture the API". Every method the
 // human documented (`#### \`signature\`` heading) should appear in the generated
@@ -9,10 +9,10 @@
 // signal). Symbols the generator found but the page lacks are reported as extra
 // coverage.
 
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import type { ApiModel } from './model';
 import { pageSymbols, memberId } from './identity';
+import { findContentPage } from './content-pages';
 
 export interface Parity {
   mdxPath: string;
@@ -23,32 +23,9 @@ export interface Parity {
   extra: string[]; // in the model, not on the curated page
 }
 
-// content/reference/ moved to content/bare/reference/ in the Phase 6 physical
-// reorg (docs/plans/PEAR-BARE-SPLIT-PITCH.md).
-const REFERENCE_ROOT = 'content/bare/reference';
-
-/** Locate <slug>.mdx anywhere under content/bare/reference. */
-function findMdx(slug: string, root = REFERENCE_ROOT): string | null {
-  let found: string | null = null;
-  const walk = (dir: string) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (found) return;
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.name === `${slug}.mdx`) found = p;
-    }
-  };
-  try {
-    walk(root);
-  } catch {
-    return null;
-  }
-  return found;
-}
-
 /** Compare a model to the curated MDX page; null when no page exists yet. */
 export function rateAgainstMdx(model: ApiModel): Parity | null {
-  const mdxPath = findMdx(model.slug);
+  const mdxPath = findContentPage(model.slug);
   if (!mdxPath) return null;
 
   const expected = pageSymbols(readFileSync(mdxPath, 'utf8'));
