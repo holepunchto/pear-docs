@@ -13,18 +13,46 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// Pear color tokens. Mirrors `src/app/global.css` and the `pear-1.svg` logo
-// so OG images match the docs site's dark-mode palette.
+// Mirrors the pears.com OG image: near-black green canvas, pixel "pears"
+// wordmark, two-tone copy on the left and a wireframe pear on the right.
 const COLORS = {
-  background: '#0a0a0a',
-  foreground: '#fafafa',
-  muted: '#a3a3a3',
-  primary: '#bbde5c',
-  divider: '#262626',
+  background: '#050b07',
+  foreground: '#ffffff',
+  primary: '#b0d944',
+  shadow: '#38451c',
 };
+
+function svgDataUrl(svg: string | Buffer): string {
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+}
+
+/** Full-canvas backdrop: glow plus the logo's pear paths drawn as outlines. */
+function buildBackdrop(pearSvg: string): string {
+  const paths = [...pearSvg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]);
+  const pear = (color: string, dx: number, dy: number) =>
+    `<g transform="translate(${975 + dx} ${356 + dy}) rotate(11) scale(1.48) translate(-132.5 -179)" fill="none" stroke="${color}" stroke-width="1.4">${paths
+      .map((d) => `<path d="${d}"/>`)
+      .join('')}</g>`;
+  return svgDataUrl(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<defs><radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="1040" cy="270" r="520">
+<stop offset="0" stop-color="#232d12"/><stop offset="1" stop-color="${COLORS.background}"/>
+</radialGradient></defs>
+<rect width="1200" height="630" fill="url(#glow)"/>
+${pear(COLORS.shadow, 14, 12)}${pear(COLORS.primary, 0, 0)}
+</svg>`,
+  );
+}
+
+function titleSize(title: string): number {
+  if (title.length <= 28) return 58;
+  if (title.length <= 56) return 50;
+  return 42;
+}
 
 function buildPearOgTemplate(
   logoDataUrl: string,
+  backdropDataUrl: string,
 ): (ctx: RenderTemplateContext) => React.ReactElement {
   return function PearOgTemplate({ title, description, site }) {
     const displayTitle = title || site;
@@ -34,91 +62,73 @@ function buildPearOgTemplate(
           width: '100%',
           height: '100%',
           display: 'flex',
-          flexDirection: 'column',
+          position: 'relative',
           backgroundColor: COLORS.background,
-          backgroundImage:
-            'radial-gradient(ellipse at top right, rgba(187,222,92,0.12), transparent 60%)',
-          padding: '80px',
-          fontFamily: 'Poppins',
-          color: COLORS.foreground,
+          fontFamily: 'Inter',
         }}
       >
+        <img
+          src={backdropDataUrl}
+          width={1200}
+          height={630}
+          style={{ position: 'absolute', top: 0, left: 0 }}
+        />
         <div
           style={{
+            position: 'absolute',
+            top: 0,
+            left: 80,
+            width: 620,
+            height: 630,
             display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: '36px',
+            flexDirection: 'column',
+            justifyContent: 'center',
           }}
         >
-          <img
-            src={logoDataUrl}
-            width={108}
-            height={146}
-            style={{ flexShrink: 0 }}
-          />
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>
+            <img src={logoDataUrl} width={148} height={36} />
+            <div
+              style={{
+                display: 'flex',
+                fontSize: 26,
+                lineHeight: 1,
+                marginBottom: 4,
+                color: COLORS.foreground,
+              }}
+            >
+              docs
+            </div>
+          </div>
           <div
             style={{
-              display: 'flex',
-              fontSize: 78,
-              fontWeight: 700,
-              color: COLORS.foreground,
-              lineHeight: 1.05,
+              display: 'block',
+              marginTop: 44,
+              fontSize: titleSize(displayTitle),
+              lineHeight: 1.15,
               letterSpacing: '-0.02em',
+              color: COLORS.primary,
+              wordBreak: 'break-word',
+              lineClamp: 3,
+              textOverflow: 'ellipsis',
             }}
           >
             {displayTitle}
           </div>
-        </div>
-
-        {description ? (
-          <div
-            style={{
-              display: 'flex',
-              marginTop: 44,
-              fontSize: 34,
-              fontWeight: 400,
-              color: COLORS.muted,
-              lineHeight: 1.4,
-            }}
-          >
-            {description}
-          </div>
-        ) : null}
-
-        <div style={{ display: 'flex', flex: 1 }} />
-
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingTop: 28,
-            borderTop: `1px solid ${COLORS.divider}`,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              fontSize: 26,
-              fontWeight: 600,
-              color: COLORS.primary,
-              letterSpacing: '0.02em',
-            }}
-          >
-            {site} Docs
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              fontSize: 22,
-              fontWeight: 400,
-              color: COLORS.muted,
-            }}
-          >
-            docs.pears.com
-          </div>
+          {description ? (
+            <div
+              style={{
+                display: 'block',
+                marginTop: 20,
+                fontSize: 30,
+                lineHeight: 1.35,
+                color: COLORS.foreground,
+                lineClamp: 4,
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {description}
+            </div>
+          ) : null}
         </div>
       </div>
     );
@@ -131,24 +141,17 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Logo: encoded once and reused across all OG renders.
-  const logoSvg = await readFile(path.join(root, 'public', 'pear-1.svg'));
-  const logoDataUrl = `data:image/svg+xml;base64,${logoSvg.toString('base64')}`;
-
-  // Poppins matches `next/font/google` Poppins in `src/app/layout.tsx`.
-  // `loadDefaultFonts: false` keeps renders deterministic.
-  const fontDir = path.join(
-    root,
-    'node_modules',
-    '@fontsource',
-    'poppins',
-    'files',
-  );
-  const [poppinsRegular, poppinsSemiBold, poppinsBold] = await Promise.all([
-    readFile(path.join(fontDir, 'poppins-latin-400-normal.woff')),
-    readFile(path.join(fontDir, 'poppins-latin-600-normal.woff')),
-    readFile(path.join(fontDir, 'poppins-latin-700-normal.woff')),
+  // Logo and backdrop: encoded once and reused across all OG renders.
+  const publicDir = path.join(root, 'public');
+  const [logoSvg, pearSvg] = await Promise.all([
+    readFile(path.join(publicDir, 'pears-logo.svg')),
+    readFile(path.join(publicDir, 'pear-1.svg'), 'utf8'),
   ]);
+
+  // Inter matches the pears.com OG image.
+  // `loadDefaultFonts: false` keeps renders deterministic.
+  const fontDir = path.join(root, 'node_modules', '@fontsource', 'inter', 'files');
+  const inter = await readFile(path.join(fontDir, 'inter-latin-400-normal.woff'));
 
   await precomputeTakumiOgImages({
     contentDocsDir: path.join(root, 'content'),
@@ -156,19 +159,13 @@ async function main(): Promise<void> {
     site: process.env.DOCS_OG_SITE_LABEL ?? 'Pear',
     ogRouteBase: '/og/docs',
     concurrency: Number(process.env.DOCS_OG_CONCURRENCY ?? '3') || 3,
-    renderTemplate: buildPearOgTemplate(logoDataUrl),
+    renderTemplate: buildPearOgTemplate(
+      svgDataUrl(logoSvg),
+      buildBackdrop(pearSvg),
+    ),
     imageResponseOptions: {
       loadDefaultFonts: false,
-      fonts: [
-        { name: 'Poppins', data: poppinsRegular, weight: 400, style: 'normal' },
-        {
-          name: 'Poppins',
-          data: poppinsSemiBold,
-          weight: 600,
-          style: 'normal',
-        },
-        { name: 'Poppins', data: poppinsBold, weight: 700, style: 'normal' },
-      ],
+      fonts: [{ name: 'Inter', data: inter, weight: 400, style: 'normal' }],
     },
   });
 }
