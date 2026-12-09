@@ -90,6 +90,10 @@ Repository my-repo created git+pear://bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu
 
 Each repository gets its own key. Creating a repository again under the name of a deleted one gives it a new key, never the old one.
 
+<Callout type="warn">
+`gip new` doesn't check whether the name is taken. Run it with the name of a repository already in the store and it exits 0, creates a repository with a new key, and replaces the store's entry. The old repository no longer appears in [`gip list`](#gip-list) or in what [`gip seed`](#gip-seed) serves. Keep the old URL if you need that repository again.
+</Callout>
+
 ### `gip add`
 
 Add someone else's repository to the local store by URL.
@@ -149,11 +153,16 @@ Seeding — Public key: i1zckagoe1mrzjcngtk7uqn9hi8gkkaaqmgzj1c93e1zwinfyu3y
 
   my-repo — 5 blocks
 
-+ Peer connected 7xk9m3f2
-  ↑ my-repo block 0 → 7xk9m3f2
++ Peer connected fh47mx4c
+  ↑ my-repo block 1 → fh47mx4c
+  ↑ my-repo block 0 → fh47mx4c
 ```
 
 `↑` marks a block sent to a peer and `↓` a block received. With no repositories it prints `No repositories to seed` and exits.
+
+<Callout type="warn">
+`gip seed` serves each repository as it was when the command started. A commit you push to the same storage while it runs reaches the store but not the seeder, so a peer that fetches from it gets the older state. Stop `gip seed` and start it again after you push.
+</Callout>
 
 ### `gip id`
 
@@ -186,7 +195,7 @@ With no subcommand, `gip config` prints every key. There are two keys:
 
 With `blind-peers` set, gip registers each repository it opens with the blind peers and asks for two mirrors. `gip config add` ignores a key that is already in the list, and `gip config remove` prints `Value not found` for a key that isn't. `gip config get blind-peers` prints `(not set)` for an empty list.
 
-`gip config set seed-read-only` accepts `on`, `true`, `yes`, or `1`, and `off`, `false`, `no`, or `0`. Anything else fails with `Invalid boolean: <value> (use on|off)`. An unknown key prints `Unknown config key: <key>`.
+`gip config set seed-read-only` accepts `on`, `true`, `yes`, or `1`, and `off`, `false`, `no`, or `0`. Anything else prints `Invalid boolean: <value> (use on|off)` to standard error. An unknown key prints `Unknown config key: <key>`, or `Unknown scalar config key: <key>` for `set`, also to standard error. These messages don't change the exit status, which stays 0, so a script can't detect them. `gip config add` and `gip config remove` exit with status 1 and `Invalid Hypercore key` when the value isn't a key.
 
 ```sh
 gip config add blind-peers <z32-key>
@@ -210,11 +219,12 @@ git push origin --delete my-branch
 Behavior:
 
 - **Refs:** branches (`refs/heads/*`) and tags (`refs/tags/*`) are supported, including annotated tags.
-- **Push:** you can push only to a repository you created with [`gip new`](#gip-new) in the same storage directory. A forced push (`git push --force`) overwrites the branch. After each push the helper prints the new versioned URL on standard error, as `Latest: git+pear://<fork>.<length>.<key>/<name>`.
+- **Push:** you can push only to a repository you created with [`gip new`](#gip-new) in the same storage directory. A forced push (`git push --force`) overwrites the branch. Whenever Git hands a push to the helper, it prints the repository's versioned URL on standard error, as `Latest: git+pear://<fork>.<length>.<key>/<name>`.
+- **Push to a repository you don't own:** this fails quietly. Git prints `warning: helper reported unexpected status of <oid>` and `Everything up-to-date`, the helper still prints `Latest:`, and `git push` exits 0. Run `git push -vv` to see the real error, `SESSION_NOT_WRITABLE: cannot append to a readonly core`.
 - **Delete:** `git push origin --delete <branch>` removes a branch or tag.
 - **Remote `HEAD`:** after a push, the remote's `HEAD` points at the branch checked out locally, if that branch exists on the remote.
-- **Fetch and clone:** the helper joins the swarm, waits for a peer that has the repository, downloads it, and adds it to the local store, as [`gip add`](#gip-add) does.
-- **Progress:** Git-style progress lines (`Enumerating objects`, `Writing objects`, `Receiving objects`) go to standard error, so they never mix with the protocol on standard output.
+- **Fetch and clone:** the helper joins the swarm, looks for a peer that has the repository, downloads it, and adds it to the local store, as [`gip add`](#gip-add) does. If no peer has it, the command fails with `Repo not found, peers required`.
+- **Progress:** Git-style progress lines (`Enumerating objects`, `Writing objects`, `Receiving objects`) go to standard error, so they never mix with the protocol on standard output. Git asks for them when standard error is a terminal. A status line such as `✔ Connected, found peer: 1` or `✔ Connected, no peers found` comes first, and it counts the peers connected at that moment, so a clone that succeeds from a seeder can still print `no peers found`.
 - **Storage:** the helper uses `~/.gip`, or the directory in the URL's [`?storage=`](#remote-urls) parameter.
 - **Updates:** set `GIP_NO_UPDATES` to any non-empty value to skip the over-the-air update check for one command, for example `GIP_NO_UPDATES=1 git push`.
 
