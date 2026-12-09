@@ -60,6 +60,7 @@ export function classify(page: string, pinned: boolean): PageClass {
   if (rel.startsWith('bare/reference/bare/native-hosts/')) return 'E';
   if (rel === 'pear/reference/pear/cli' || rel.startsWith('p2p/reference/tools/')) return 'F';
   if (/^pear\/reference\/(pear\/(runtime|configuration|mobile|mobile-boot-control|api)|ci-and-release\/[^/]+)$/.test(rel)) return 'G';
+  if (/^pear\/reference\/modules\/[^/]+$/.test(rel)) return pinned ? 'A' : 'C';
   throw new Error(`no class rule for ${page}`);
 }
 
