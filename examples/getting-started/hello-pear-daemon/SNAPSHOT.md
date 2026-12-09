@@ -32,7 +32,8 @@ build, a live `pear://` link, and a seeding peer.
 
 ## Deliberate deviations from upstream
 
-Every file is byte-identical to upstream at the commit above, with one exception in `package.json`:
+Every file is byte-identical to upstream at the commit above, with two exceptions in `package.json`
+(and one in `package-lock.json`):
 
 - `upgrade` is set to a syntactically valid placeholder key
   (`pear://bwkbsetjgy5uhtkckppgn4dxq36ajnh1ugokxmiizubhiwqa59uy`) instead of upstream's
@@ -40,7 +41,16 @@ Every file is byte-identical to upstream at the commit above, with one exception
   detached updater reports `INVALID_URL` to `<storage>/updates.log` — but the placeholder keeps the
   snapshot consistent with its siblings. The link is inert; nothing seeds it.
 
-Preserve it when refreshing. `test/index.js` is upstream's `REMOVE ME` placeholder; that is
+- `bare-build` is `^2.2.0` instead of upstream's `^1.0.1`, and the six `make:*` scripts pass
+  `--format executable` where upstream passes `--standalone`, as bare-build 2 requires.
+  `package-lock.json` was regenerated with `npm install --package-lock-only` to match, which moved
+  `bare-build` and its dependencies. bare-build 2 also writes each executable into a folder of its own
+  inside `--out` (`out/darwin-arm64/darwin/hello-pear-daemon`, `out/linux-x64/linux-x64/hello-pear-daemon`),
+  where upstream's 1.x wrote `out/<host>/hello-pear-daemon`. `scripts/make.js` only runs the npm
+  scripts, so it needed no change, and the upstream `README.md` is unchanged. Once upstream moves to
+  bare-build 2, take its files and drop this deviation.
+
+Preserve both when refreshing. `test/index.js` is upstream's `REMOVE ME` placeholder; that is
 upstream's content and is intentionally kept as-is.
 
 Until `4aac96e`, upstream still named the package `hello-pear-bare` in `package.json`, the

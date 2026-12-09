@@ -29,6 +29,9 @@ const isWindows = os.platform() === 'win32'
 const out = path.join('.', 'out', 'make')
 const appName = pkg.productName || pkg.name
 const bin = host.startsWith('win32-') ? appName + '.exe' : appName
+// bare-build writes an executable into a folder of its own: all of macOS in `darwin`,
+// any other host in a folder named after it.
+const hostDir = host.startsWith('darwin-') ? 'darwin' : host
 const cleanup = []
 
 function waitForExit(child) {
@@ -72,16 +75,21 @@ async function make() {
 
   if (process.env.WINDOWS_CERT_SHA1) {
     extraEnv.PATH = `${await findSigntoolDir()};${process.env.PATH}`
-    signFlags.push('--sign', '--thumbprint', process.env.WINDOWS_CERT_SHA1)
+    signFlags.push('--sign', '--win32-thumbprint', process.env.WINDOWS_CERT_SHA1)
   }
 
   if (process.env.MAC_CODESIGN_IDENTITY) {
-    signFlags.push('--sign', '--hardened-runtime', '--identity', process.env.MAC_CODESIGN_IDENTITY)
+    signFlags.push(
+      '--sign',
+      '--darwin-hardened-runtime',
+      '--darwin-application-identity',
+      process.env.MAC_CODESIGN_IDENTITY
+    )
   }
 
   const build = spawn(
     'bare-build',
-    ['--standalone', ...signFlags, '--host', host, '--out', out, 'bin.mjs'],
+    ['--format', 'executable', ...signFlags, '--host', host, '--out', out, 'bin.mjs'],
     {
       cwd: root,
       stdio: 'inherit',
@@ -98,10 +106,14 @@ async function make() {
     cleanup.push(temp)
     const zip = path.join(temp, `${appName}.zip`)
 
-    const compress = spawn('ditto', ['-c', '-k', '--sequesterRsrc', path.join(out, bin), zip], {
-      cwd: root,
-      stdio: 'inherit'
-    })
+    const compress = spawn(
+      'ditto',
+      ['-c', '-k', '--sequesterRsrc', path.join(out, hostDir, bin), zip],
+      {
+        cwd: root,
+        stdio: 'inherit'
+      }
+    )
     const compressExitCode = await waitForExit(compress)
     if (compressExitCode !== 0) throw new Error(`ditto failed with exit code ${compressExitCode}`)
 
