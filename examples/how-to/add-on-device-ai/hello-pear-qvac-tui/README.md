@@ -38,11 +38,23 @@ Preserve these when refreshing; they are intentional, not drift:
   directory's own README). There, constructing `pear-runtime` with the unreplaced
   `pear://<YOUR_KEY_HERE>` throws `INVALID_URL` and would break the scenario. Here, `bin.mjs`
   checks `!pkg.upgrade.includes('<')` itself and skips constructing `App` (the updater) entirely
-  when the key is still the placeholder, logging a notice instead of throwing — so upstream's
-  `package.json` is vendored byte-for-byte, no deviation required.
+  when the key is still the placeholder, logging a notice instead of throwing — so no placeholder
+  is needed. The `bare-build` change below is the only deviation in `package.json`.
 
-Everything else (`bin.mjs`, `app.js`, `lib/inference.js`, `workers/qvac.js`, `ui/app.js`,
-`ui/transcript.js`, `test/index.js`, `package-lock.json`) is vendored unmodified.
+- **`bare-build` is on 2.x.** Upstream still depends on `bare-build` `^1.0.2` and passes
+  `--standalone`. In this copy `package.json` depends on `^2.2.0` and its six `make:*` scripts pass
+  `--format executable`; `package-lock.json` was regenerated with `npm install --package-lock-only`,
+  which moved `bare-build` and its dependencies; and the comment in `workers/qvac.js` names
+  `bare-build --format executable`. Upstream's `scripts/make.js` is also vendored here, which the
+  earlier snapshot left out. It differs from upstream in the same way as the `hello-pear-bare`
+  snapshot: `--format executable`, the bare-build 2 signing flags (`--win32-thumbprint`,
+  `--darwin-hardened-runtime`, `--darwin-application-identity`), and the path of the executable it
+  notarizes, which bare-build 2 writes into a folder of its own (`out/make/darwin/` on macOS,
+  `out/make/<host>/` elsewhere). Keep these when refreshing until upstream moves to bare-build 2,
+  then take upstream's files and drop them.
+
+Everything else (`bin.mjs`, `app.js`, `lib/inference.js`, `ui/app.js`, `ui/transcript.js`,
+`test/index.js`) is vendored unmodified, and so is `workers/qvac.js` apart from that one comment.
 
 ## Why it isn't wired into CI
 

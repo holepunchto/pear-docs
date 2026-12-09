@@ -60,7 +60,7 @@ function log(line) {
 
 // ── ggml CPU backend ──────────────────────────────────────────────────────
 //
-// In a bundled build -- `bare-build --standalone`, or any `bare-pack` bundle --
+// In a bundled build -- `bare-build --format executable`, or any `bare-pack` bundle --
 // @qvac/llm-llamacpp derives its ggml backends directory from `__dirname`,
 // which inside a bundle is a path *in* the bundle rather than a real directory.
 // ggml's existence check on it fails, so it never enumerates the directory and
