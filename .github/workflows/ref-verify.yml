@@ -1,0 +1,65 @@
+name: Reference verification
+
+# Checks reference pages against the upstream versions they describe
+# (scripts/ref-verify). Report-only for now: findings appear in the job summary
+# and do not fail the job. A page missing from the inventory, or a failing
+# harness test, does fail it.
+#
+# On a pull request only the pages it touches are verified. Run it by hand for a
+# full sweep; a schedule would never fire, because the default branch is `main`.
+
+on:
+  pull_request:
+    paths:
+      - 'content/**/reference/**'
+      - 'generated/**'
+      - 'scripts/bare-refgen/**'
+      - 'scripts/refgen/**'
+      - 'scripts/ref-verify/**'
+      - 'scripts/check-upstream-pins.ts'
+      - '.github/workflows/ref-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify reference pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # --changed diffs against the base branch.
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Every reference page is in the inventory
+        run: npm run verify:refs:inventory
+      - name: Harness and generator tests
+        run: |
+          npm run test:ref-verify
+          npm run test:bare-refs
+          npm run check:bare-refs
+      - name: Verify the pages this pull request touches
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: npm run verify:refs -- --changed "origin/$BASE" --level L1,L2
+      - name: Build, for the live comparison
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NEXT_PUBLIC_DOCS_ORIGIN: https://docs.pears.com
+        run: npm run build
+      - name: Verify every page
+        if: github.event_name == 'workflow_dispatch'
+        run: npm run verify:refs
+      - name: Publish the report
+        if: always()
+        run: |
+          if [ -f .ref-verify-tmp/report/REPORT.md ]; then
+            cat .ref-verify-tmp/report/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
