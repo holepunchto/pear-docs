@@ -337,6 +337,11 @@ export const pearTree: Node[] = [
           },
           {
             type: 'page',
+            name: 'pear-electron',
+            url: '/pear/reference/modules/pear-electron',
+          },
+          {
+            type: 'page',
             name: 'Primitives & helpers →',
             url: '/p2p/reference',
           },
