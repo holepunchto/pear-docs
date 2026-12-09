@@ -1,6 +1,6 @@
 ---
 title: "gip-remote"
-description: "Git repository database on Hyperbee and HyperDB: push and fetch Git objects, read a branch as a drive, and write objects back to a .git directory."
+description: "Git repository database on Hyperbee2 and HyperDB: push and fetch Git objects, read a branch as a drive, and write objects back to a .git directory."
 upstreamVersion: "2.2.0"
 seoTitle: "gip-remote: Store Git Repositories on a Hypercore"
 docType: reference
@@ -10,7 +10,7 @@ schemaType: APIReference
 
 <Status level="experimental" />
 
-[`gip-remote`](https://github.com/holepunchto/gip-remote) stores a Git repository in a [HyperDB](/p2p/reference/building-blocks/hyperdb) database on a [Hyperbee](/p2p/reference/building-blocks/hyperbee), so the repository replicates like any other [Hypercore](/p2p/reference/building-blocks/hypercore). It keeps Git objects, branches, tags, and `HEAD`, indexes each branch's files so a branch can be read as a drive, and writes objects back into a `.git` directory. It is the database behind [Gip](/p2p/reference/tools/gip), the `git+pear://` remote helper.
+[`gip-remote`](https://github.com/holepunchto/gip-remote) stores a Git repository in a [HyperDB](/p2p/reference/building-blocks/hyperdb) database on a [`hyperbee2`](https://github.com/holepunchto/hyperbee2) tree, so the repository replicates like any other [Hypercore](/p2p/reference/building-blocks/hypercore). It keeps Git objects, branches, tags, and `HEAD`, indexes each branch's files so a branch can be read as a drive, and writes objects back into a `.git` directory. It is the database behind [Gip](/p2p/reference/tools/gip), the `git+pear://` remote helper.
 
 `gip-remote` does not manage networking. Replicate the [Corestore](/p2p/reference/helpers/corestore) you give it over your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) connections, and register `remote.core` with [blind-peering](/p2p/reference/helpers/blind-peering) yourself if you want blind peers to keep it available.
 
@@ -39,7 +39,7 @@ swarm.on('connection', (conn) => store.replicate(conn))
 // A new, writable repository named my-repo
 const remote = new Remote(store.namespace('my-repo'), 'my-repo')
 await remote.ready()
-swarm.join(remote.discoveryKey)
+await swarm.join(remote.discoveryKey).flushed() // announce before you share the URL
 
 // objects: Map of oid -> { type, size, data }, every object the commit reaches
 await remote.push('main', commitOid, objects)
@@ -132,9 +132,9 @@ Store `objects` and point a branch or tag at `oid`.
 
 - `name` is a branch name such as `main`, or `tags/<name>` for a tag.
 - `oid` must be a commit, or an annotated tag whose object is a commit. Anything else throws `Expected commit, got <type>: <oid>`.
-- `objects` is a `Map` from oid to `{ type, size, data }`. It only needs the objects the remote doesn't have yet: anything else the push needs is read from the store. A push that needs an object that is in neither throws `Object not found: <oid>`.
+- `objects` is a `Map` from oid to `{ type, size, data }`. It only needs the objects the remote doesn't have yet: anything else the push needs is read from the store. `push()` checks only the tip: if `oid`, or the commit an annotated tag points at, is in neither `objects` nor the store, it throws `Object not found: <oid>`. It doesn't check the rest of the history. A sub-tree, blob, or parent commit that is missing from both raises no error. The file index then leaves out the files under a missing sub-tree, and [`getRefObjects()`](#await-remotegetrefobjectsoid-onload-opts) later returns fewer objects than the commit reaches. Send every object the remote doesn't already hold.
 
-A push overwrites the branch or tag; there is no fast-forward check. It also indexes the commit's files, which [`toDrive()`](#await-remotetodrivename) reads. The first branch pushed to a repository becomes its `HEAD`. The write is a single transaction, so a failed push leaves the repository unchanged.
+A push overwrites the branch or tag; there is no fast-forward check. A push to a branch also indexes the commit's files, which [`toDrive()`](#await-remotetodrivename) reads. A tag isn't indexed, and `toDrive()` reads its tree directly. The first branch pushed to a repository becomes its `HEAD`. The write is a single transaction, so a failed push leaves the repository unchanged.
 
 #### `await remote.deleteBranch(name)`
 
@@ -247,6 +247,6 @@ Object content is stored deflated, unless deflating doesn't make it smaller. An 
 ## See also
 
 - [Gip](/p2p/reference/tools/gip)—the CLI and Git remote helper built on this library.
-- [Hyperbee](/p2p/reference/building-blocks/hyperbee)—the key-value store the database runs on.
+- [HyperDB](/p2p/reference/building-blocks/hyperdb)—the database layer, opened here with `HyperDB.bee2()` on a [`hyperbee2`](https://github.com/holepunchto/hyperbee2) tree. `hyperbee2` is a separate package from [Hyperbee](/p2p/reference/building-blocks/hyperbee).
 - [Mirrordrive](/p2p/reference/helpers/mirrordrive)—copies a branch's drive to another drive.
 - [blind-peering](/p2p/reference/helpers/blind-peering)—keeps `remote.core` available when you are offline.
