@@ -25,15 +25,8 @@ Preserve these when refreshing; they are intentional, not drift:
 - **`package.json` → `upgrade`** is a syntactically valid placeholder key
   (`pear://bwkbsetjgy5uhtkckppgn4dxq36ajnh1ugokxmiizubhiwqa59uy`) instead of upstream's
   `pear://<YOUR_KEY_HERE>`, which fails URL validation at startup with `INVALID_URL` and would break
-  the scenario. The link is inert — nothing seeds it.
-- **`bare-build` is on 2.x** in `package.json`, `scripts/make.js` and `package-lock.json`. Upstream
-  still depends on `bare-build` `^1.7.0` and passes `--standalone`. This copy depends on `^2.2.0`,
-  passes `--format executable`, signs with `--darwin-application-identity`,
-  `--darwin-hardened-runtime` and `--win32-thumbprint`, and reads the executable from the folder
-  that bare-build 2 writes it into (`out/make/darwin/` on macOS, `out/make/<host>/` elsewhere)
-  instead of straight from `out/make`. The lockfile was regenerated with
-  `npm install --package-lock-only`, which moved `bare-build` and its dependencies. Keep this when
-  refreshing until upstream moves to bare-build 2, then take upstream's files and drop it.
+  the scenario. The link is inert — nothing seeds it. Everything else in `package.json` matches
+  upstream byte-for-byte.
 - **`workers/main.js` omits upstream's two-line source header.** Upstream inlines the worker (its
   `npm run inline-worker` script runs `inline-worker-module` over the `hello-pear-worker` package),
   so its file starts with `// https://github.com/holepunchto/hello-pear-worker v1.2.0` and a blank

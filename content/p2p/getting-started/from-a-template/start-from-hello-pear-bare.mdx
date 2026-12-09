@@ -138,13 +138,13 @@ See [Start a short-lived CLI from the hello-pear-daemon template](/p2p/getting-s
 
 ## Build a standalone binary
 
-`npm run make` compiles `bin.mjs` and its dependencies into a single standalone executable with no peer dependencies—users don't need Node.js, Bare, or the [Pear CLI](/pear/reference/pear/cli) installed. `scripts/make.js` detects your OS and architecture and writes the binary into `out/make`, in a folder that `bare-build` names after the host: `darwin` on macOS, and `linux-x64` or `win32-arm64` and so on elsewhere. The file is named after `productName || name` from `package.json` (`hello-pear-bare`, plus `.exe` on Windows), so macOS gets `out/make/darwin/hello-pear-bare`. The template supports macOS, Linux, and Windows, each for `arm64`/`x64`. To build for a different supported target, set `HOST`:
+`npm run make` compiles `bin.mjs` and its dependencies into a single standalone executable with no peer dependencies—users don't need Node.js, Bare, or the [Pear CLI](/pear/reference/pear/cli) installed. `scripts/make.js` detects your OS and architecture and writes the binary to `out/make`, named after `productName || name` from `package.json` (`hello-pear-bare`, plus `.exe` on Windows). The template supports macOS, Linux, and Windows, each for `arm64`/`x64`. To build for a different supported target, set `HOST`:
 
 ```bash
 HOST=linux-arm64 npm run make
 ```
 
-Each host builds into a folder of its own, so `HOST=linux-arm64 npm run make` doesn't replace a build for another host. The exception is macOS, where `darwin-arm64` and `darwin-x64` share the `darwin` folder, so the second build overwrites the first. To keep both, use the `make:<platform>-<arch>` scripts below, or move the file out of `out/make` after each build.
+The output path doesn't depend on `HOST`, so a second non-Windows build overwrites the first in `out/make`. To keep several targets, use the `make:<platform>-<arch>` scripts below, or move each file out of `out/make` after its build.
 
 `npm run make` signs the binary when signing credentials are in the environment—the same ones the [`make-pear-app`](/pear/reference/ci-and-release/github-actions#make-pear-app) GitHub Action provides. With none of them set, the binary is unsigned:
 
@@ -154,7 +154,7 @@ Each host builds into a folder of its own, so `HOST=linux-arm64 npm run make` do
 | `KEYCHAIN_PROFILE` | macOS | Also submits the signed executable to Apple's notary service with `xcrun notarytool`, using this keychain profile, and waits for the result. Set it together with `MAC_CODESIGN_IDENTITY`. |
 | `WINDOWS_CERT_SHA1` | Windows | Signs the executable with the certificate that has this SHA-1 thumbprint, using `signtool.exe` from the Windows 10 SDK. |
 
-The per-platform `make:<platform>-<arch>` scripts in `package.json` each build an **unsigned** binary into a folder of its own, `out/<platform>-<arch>/`, where `bare-build` adds the host folder as above: `out/darwin-arm64/darwin/hello-pear-bare` on an Apple silicon Mac, or `out/linux-x64/linux-x64/hello-pear-bare` on Linux. The [release steps](#release-the-binary) use them.
+The per-platform `make:<platform>-<arch>` scripts in `package.json` each build an **unsigned** binary into its own folder, `out/<platform>-<arch>/hello-pear-bare`. The [release steps](#release-the-binary) use them.
 
 From Pear 3.7.0, `pear make --name hello-pear-bare --path out/make` builds the same binary as `npm run make` without the signing variables, from the `bin` in `package.json` and without the npm scripts. See [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
 
@@ -164,16 +164,16 @@ See [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app#standalone-
 
 A release is one executable per target, assembled into a deployment directory by `pear build`:
 
-1. Build each target into its own folder. The `make:<platform>-<arch>` scripts do this, but they're unsigned. For a signed build, run `npm run make` on that OS and use `out/make/<folder>/hello-pear-bare` (`hello-pear-bare.exe` on Windows) in its place, moving it first if you build another macOS architecture afterwards.
+1. Build each target into its own folder. The `make:<platform>-<arch>` scripts do this, but they're unsigned. For a signed build, run `npm run make` on that OS, then move `out/make/hello-pear-bare` (`hello-pear-bare.exe` on Windows) into `out/<platform>-<arch>/`, because the next build overwrites `out/make`.
 2. Copy every executable onto one machine. `pear build` reads them from disk.
 3. Run `pear build` from the folder above the project, so the deployment output doesn't land inside the source tree. Pass each executable as its host's app:
 
 ```bash
 pear build \
   --package=./hello-pear-bare/package.json \
-  --darwin-arm64-app ./hello-pear-bare/out/darwin-arm64/darwin/hello-pear-bare \
-  --linux-x64-app ./hello-pear-bare/out/linux-x64/linux-x64/hello-pear-bare \
-  --win32-x64-app ./hello-pear-bare/out/win32-x64/win32-x64/hello-pear-bare.exe
+  --darwin-arm64-app ./hello-pear-bare/out/darwin-arm64/hello-pear-bare \
+  --linux-x64-app ./hello-pear-bare/out/linux-x64/hello-pear-bare \
+  --win32-x64-app ./hello-pear-bare/out/win32-x64/hello-pear-bare.exe
 ```
 
 This writes `hello-pear-bare-0.0.0-rc.0/`, with a `by-arch/<platform-arch>/app/` folder for each target. Each file must be named after `productName`, or `name` when there's no `productName`, and the template's default name already fits. Then stage, provision, and seed that directory, as in [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment) from step 5. Users can install the binary peer-to-peer only after that release is seeding.
