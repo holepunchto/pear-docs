@@ -4,7 +4,7 @@ description: "Module bundling and harness generation for Bare"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "0.3.9"
+upstreamVersion: "0.4.4"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -15,12 +15,22 @@ upstreamVersion: "0.3.9"
 npm i bare-stow
 ```
 
+<Callout type="warn">
+**Upgrading from 0.3.x.** Version 0.4.0 changed the arguments of an entry's `start()`, how `stow()` and `link()` find providers, and what a provider looks like. Versions 0.4.2 and 0.4.3 changed what the package holding the entry depends on. Check these when you upgrade.
+
+- Without a `server`, `start()` receives `{ ipc }`, where 0.3.x passed the IPC stream itself, so `start(ipc, ready)` becomes `start({ ipc }, ready)`. When you boot an entry by hand, `ipc.run(fn, { ipc })` takes the same object. See [Usage](#usage).
+- `stow()` and `link()` no longer take `resolveTarget`, `resolveLanguage`, `resolveRPC` or `resolveTransform`. Pass the name of a built-in provider or a provider object, such as one you load yourself. The `bare-stow` command still loads a provider by name from a `bare-stow-<kind>-<name>` package. See [Providers](#providers).
+- `link()` takes an array of entries and throws for a single one, so `link(entry, target, out)` becomes `link([entry], target, out)`.
+- A provider of your own needs changes too. In the context that a target or an RPC library receives, `options` now holds the options of the target and `languageOptions` those of the language, where 0.3.x passed `targetOptions` and `options`, and `resources` is now `assets`. A `TargetLanguage` pins `languageOptions` instead of `options`. A target gives the parts of its profile that depend on the language or the options through `resolve()` instead of `Resolvable` values, `linking` merged into `linked`, which takes `false`, `'package'` or `'app'`, and `encoding` and `extension` are gone, because `format` is also the extension. See [Providers](#providers).
+- From 0.4.2, `bare-stow` brings along `bare-stow-runtime` and `bare-rpc`, and from 0.4.3 `compact-encoding`, so the package that holds the entry no longer needs to depend on them. Another RPC library still must be a dependency of that package.
+</Callout>
+
 ## Usage
 
-The entry module exports a `start()` function that receives the IPC stream and an optional `ready` callback. It may return a function to run before the bundle exits:
+The entry module exports a `start()` function that receives `{ ipc }`, with the IPC stream, and an optional `ready` callback. It may return a function to run before the bundle exits:
 
 ```js
-module.exports = async function start(ipc, ready) {
+module.exports = async function start({ ipc }, ready) {
   ipc.on('data', (data) => {
     // Handle messages from the host.
   })
@@ -34,7 +44,7 @@ module.exports = async function start(ipc, ready) {
 }
 ```
 
-If a `server` is requested, `start()` instead receives `{ rpc, ipc }`, with `rpc` bound to the IPC stream. Its handlers are registered in `start()`, before the bundle signals ready:
+If a `server` is requested, `start()` also receives `rpc`, bound to the IPC stream. Its handlers are registered in `start()`, before the bundle signals ready:
 
 ```js
 module.exports = function start({ rpc }) {
@@ -47,11 +57,8 @@ Stow it for a target:
 ```js
 const stow = require('bare-stow')
 
-const entry = 'file:///app/core.js'
-const out = 'file:///app/core-harness/'
-
-for await (const artifact of stow(entry, 'bare-sidecar', out)) {
-  console.log(artifact.url.href)
+for await (const artifact of stow('./core.js', 'bare-sidecar', './core-harness')) {
+  console.log(artifact.type, artifact.url.href)
 }
 ```
 
@@ -61,7 +68,7 @@ Or from the command line:
 $ bare-stow pack --target bare-sidecar --out ./core-harness ./core.js
 ```
 
-This writes a package to `out` with the harness, the bundle, and a manifest declaring the dependencies of the harness. `stow()` yields each file once written, and the bundle along with its `base`, the directory that its modules are named relative to. It's the `base` option if given, and otherwise the closest directory containing every module. Add the package as a dependency of the host and boot the bundle with `start()`, which resolves once the bundle is ready:
+The entry and `out` are paths, `file:` URL strings, or URLs. This writes a package to `out` with the harness, the bundle, and a manifest declaring the dependencies of the harness. `stow()` yields each file once written, with its `type`, such as `'harness'` or `'bundle'`, and the bundle along with its `base`, the directory that its modules are named relative to. It's the `base` option if given, and otherwise the closest directory containing every module. Add the package as a dependency of the host and boot the bundle with `start()`, which resolves once the bundle is ready:
 
 ```js
 import * as harness from 'core-harness'
@@ -74,9 +81,9 @@ ipc.write(Buffer.from('hello from the host'))
 const code = await ipc.terminate()
 ```
 
-The bundle imports `bare-stow-runtime`, and the RPC library if a `server` is requested, so the package containing the entry must depend on them. For `bare-rpc`, that is `bare-rpc` and `bare-abort-controller`, which gives handlers the `signal` that aborts when the peer cancels a request.
+The bundle imports `bare-stow-runtime`, and the RPC library if a `server` is requested. `bare-stow` brings along `bare-stow-runtime`, `bare-rpc` and `compact-encoding`, so the package containing the entry needn't depend on them. Another RPC library must be a dependency of that package. Wherever `bare-stow` is installed, the modules it brings along appear in the bundle in `node_modules/.bare-stow` next to the entry, so that the bundle holds no paths from outside the app. `bare-rpc` gives handlers the `signal` that aborts when the peer cancels a request.
 
-`start()` accepts `timeout`, how long to wait in milliseconds for the bundle to signal ready, and `grace`, how long a terminating bundle gets to run `stop()` and exit before it's killed. `timeout` defaults to waiting indefinitely and `grace` to 5 seconds. On Windows, a sidecar is killed along with its host, so `stop()` only runs when the host terminates it.
+`start()` accepts `timeout`, how long to wait in milliseconds for the bundle to signal ready, and `grace`, how long a terminating bundle gets to run `stop()` and exit before it's killed. `timeout` defaults to waiting indefinitely and `grace` to 5 seconds. If the host goes away without terminating a sidecar, the sidecar exits as soon as its IPC closes, without waiting for `stop()`. Only the part of `stop()` that runs before its first `await` is sure to finish, so a sidecar can't be left running without a host. On Windows, a sidecar is killed along with its host, so `stop()` only runs when the host terminates it.
 
 For `bare-sidecar` and `bare-worker`, the harness also exports `connect()`, which takes a sidecar or worker that the host started itself, such as one running a development entry with arguments, and resolves like `start()`. It accepts the same options, except those of the sidecar or worker. As the entry doesn't go through `stow()`, it attaches to the IPC itself, as described in [https://github.com/holepunchto/bare-stow-runtime](https://github.com/holepunchto/bare-stow-runtime):
 
@@ -85,16 +92,37 @@ const runtime = require('bare-stow-runtime/process')
 
 const ipc = runtime.attach(Bare.IPC)
 
-ipc.run(() => require('./core.js'), ipc)
+ipc.run(() => require('./core.js'), { ipc })
 ```
 
 ```js
-const sidecar = new Sidecar('./dev.js', ['--verbose'], { stdio: 'inherit' })
+const sidecar = new Sidecar('./dev.js', ['--verbose'])
 
 const { ipc } = await harness.connect(sidecar)
 ```
 
-`stow()` and `link()` read the module graph from disk by default. To read it from elsewhere, such as modules that aren't written to disk, pass `readModule`, `listPrefix`, and `resolveModule`. Generated files are still written to disk. A `readModule` that changes the type of a module also passes `aliases`, as for [https://github.com/holepunchto/bare-pack](https://github.com/holepunchto/bare-pack), such as `{ '.mjs': '.js' }` to have ES modules converted to CommonJS loaded as such. They're merged over the aliases that `bare-stow` uses for TypeScript.
+The modules of the bundle are compressed with [https://github.com/holepunchto/bare-bundle-compress](https://github.com/holepunchto/bare-bundle-compress). Pass `compress: false`, or `--no-compress` on the command line, to leave them as written. For targets whose JavaScript engine doesn't support the newest syntax or ES modules, such as `bare-kit` with an engine other than V8, they're also lowered with [https://github.com/holepunchto/bare-bundle-lower](https://github.com/holepunchto/bare-bundle-lower), which converts ES modules to CommonJS for engines without them. A converted `import()` in a CommonJS module loads the same module as before, so stowing fails if the module also loads the same specifier with `require()` and the two resolve to different modules, such as the ES module and CommonJS builds of a package. Load the package one way in that module to fix it.
+
+To transform the bundle in other ways, pass `transforms`, or `--transform` on the command line. A transform is an object with a `name` and a `transform(bundle, context)` function, which returns the transformed bundle or a promise of it. The transforms run in order, after the module graph is packed and before its modules are lowered and compressed, so whatever they write is lowered and compressed too. The modules are still named by their absolute URLs. `context` holds the names of the `target` and `language`, the resolved `languageOptions` and `targetOptions`, the `hosts` of the bundle, and the `options` of the transform. Options for transforms are given as `transformOptions`, keyed by the name of each transform, such as `{ banner: { text: 'hello' } }`. A transform resolves them with its `options(given)` function, and without one it accepts no options. Linked addons and assets are those that the transformed bundle loads, so pass `link()` the same transforms as `stow()`.
+
+```js
+const transform = {
+  name: 'banner',
+  transform(bundle, context) {
+    for (const key of bundle.keys()) {
+      bundle.write(key, `// Stowed for ${context.target}\n` + bundle.read(key))
+    }
+
+    return bundle
+  }
+}
+
+for await (const artifact of stow(entry, 'bare-sidecar', out, { transforms: [transform] })) {
+  // ...
+}
+```
+
+`stow()` and `link()` read the module graph from disk by default. To read it from elsewhere, such as modules that aren't written to disk, pass `readModule`, `listPrefix`, and `resolveModule`. Generated files are still written to disk. A `readModule` that changes the type of a module also passes `aliases`, as for [https://github.com/holepunchto/bare-pack](https://github.com/holepunchto/bare-pack), such as `{ '.mjs': '.js' }` to have ES modules converted to CommonJS loaded as such. They're merged over the aliases that `bare-stow` uses for TypeScript. Of the other options of `bare-pack`, `stow()` and `link()` take `builtins`, `imports`, and `defer`.
 
 ## API
 
@@ -103,7 +131,7 @@ const { ipc } = await harness.connect(sidecar)
 #### `stow`
 
 ```ts
-stow(entry: URL | string, target: Target | TargetName, out: URL | string, opts?: StowOptions): AsyncGenerator<StowArtifact>
+stow(entry: URL | string, target: Target<any> | TargetName, out: URL | string, opts?: StowOptions): AsyncGenerator<StowArtifact>
 ```
 
 Bundle the module graph rooted at `entry` for `target`, writing a harness package plus bundle to `out`.
@@ -112,12 +140,12 @@ Bundle the module graph rooted at `entry` for `target`, writing a harness packag
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `entry` | `URL` \| `string` | — | The entry module to bundle, as a `file:` URL or path string. |
-| `target` | [`Target`](#target) \| `TargetName` | — | The bundling target: a `Target` object, or a target name resolved to one (the built-in `bare-kit`, `bare-sidecar`, and `bare-worker`, or a `bare-stow-target-<name>` package). |
-| `out` | `URL` \| `string` | — | The directory to write the harness package to, as a `file:` URL or path string. |
+| `entry` | `URL` \| `string` | — | The entry module to bundle, as a URL, a `file:` URL string, or a path. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
+| `out` | `URL` \| `string` | — | The directory to write the harness package to, as a URL, a `file:` URL string, or a path. |
 | `opts?` | [`StowOptions`](#stowoptions) | — | Options; see [`StowOptions`](#stowoptions). |
 
-**Returns** `AsyncGenerator<StowArtifact>` — An async generator that yields each written artifact's `url` as it is produced: any addons linked into the package, the harness and its type declaration, the RPC client and its type declaration, the package manifest, the bundle along with its `base`, and then any assets of a linked bundle, any offloaded addon or asset files, and the listing of those files.
+**Returns** `AsyncGenerator<StowArtifact>` — An async generator that yields each written artifact as it is produced: any addons linked into the package, the harness and its type declaration, the RPC client and its type declaration, the package manifest, the bundle along with its `base`, and then any assets of a linked bundle, any offloaded addon or asset files, and the listing of those files.
 
 **Throws**
 
@@ -125,12 +153,35 @@ Bundle the module graph rooted at `entry` for `target`, writing a harness packag
 - The `out` argument is missing.
 - A language option is unknown or invalid, or `out` is not valid as a package.
 - The target or an RPC library does not support the language.
+- A transform provides no `transform()` function.
+- Options are given for a transform that isn't applied, or are unknown or invalid.
+- A host in `opts.hosts` is not supported by the resolved target in the language.
+
+#### `stow.bundle`
+
+```ts
+stow.bundle(entry: URL | string, target: Target<any> | TargetName, opts?: BundleOptions): Promise<BundleResult>
+```
+
+Bundle the module graph rooted at `entry` as `stow()` would for `target`, packed, transformed, lowered and compressed alike, but without the shim that boots it, so that `main` is `entry` itself. Nothing is written: the files the bundle loads from next to it are returned instead, for a host that runs the bundle in place of a stowed one, such as one that refreshes it.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `entry` | `URL` \| `string` | — | The entry module to bundle, as a URL, a `file:` URL string, or a path. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
+| `opts?` | [`BundleOptions`](#bundleoptions) | — | Options; see [`BundleOptions`](#bundleoptions). |
+
+**Throws**
+
+- The `target` argument is missing.
 - A host in `opts.hosts` is not supported by the resolved target in the language.
 
 #### `stow.link`
 
 ```ts
-stow.link(entries: URL | string | (URL | string)[], target: Target | TargetName, out: URL | string, opts?: LinkOptions): AsyncGenerator<StowArtifact>
+stow.link(entries: (URL | string)[], target: Target<any> | TargetName, out: URL | string, opts?: LinkOptions): AsyncGenerator<StowArtifact>
 ```
 
 Link the addons and assets of the graphs rooted at `entries` into a package at `out`, once for an application. The language lays out the package and the target adds what loads the addons. The module exported it before v0.3.3, but only v0.3.3 and later declare its types.
@@ -139,19 +190,21 @@ Link the addons and assets of the graphs rooted at `entries` into a package at `
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `entries` | `URL \| string \| (URL \| string)[]` | — | The entry modules of the graphs, as `file:` URLs or path strings. |
-| `target` | [`Target`](#target) \| `TargetName` | — | The target the graphs are stowed for, or its name. |
-| `out` | `URL` \| `string` | — | The directory to write the package to, as a `file:` URL or path string. |
-| `opts?` | [`LinkOptions`](#linkoptions) | — | Options; see [`LinkOptions`](#linkoptions). |
+| `entries` | `(URL \| string)[]` | — | The entry modules of the graphs, each as a URL, a `file:` URL string, or a path. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The target the graphs are stowed for, or the name of a built-in target. |
+| `out` | `URL` \| `string` | — | The directory to write the package to, as a URL, a `file:` URL string, or a path. |
+| `opts?` | [`LinkOptions`](#stowlinkoptions) | — | Options; see [`LinkOptions`](#stowlinkoptions). Pass the same as to `stow()` for each graph. |
 
-**Returns** `AsyncGenerator<StowArtifact>` — An async generator that yields the `url` of each linked addon and asset, and then of the module and manifest of the package.
+**Returns** `AsyncGenerator<StowArtifact>` — An async generator that yields each linked addon and asset, and then the module and manifest of the package.
 
 **Throws**
 
-- `entries` is empty, or the `target` or `out` argument is missing.
+- `entries` is not a non-empty array, or the `target` or `out` argument is missing.
 - The target does not link addons, or does not support linking for the language.
 - The language does not support linked addons or assets.
 - Two different assets would link to the same path.
+- A transform provides no `transform()` function.
+- Options are given for a transform that isn't applied, or are unknown or invalid.
 
 ### Constants and variables
 
@@ -160,6 +213,24 @@ Link the addons and assets of the graphs rooted at `entries` into a package at `
 The name of the folder that `stow.link()` writes the assets of the application to, which a Swift application copies into its bundle. The module exported it before v0.3.3, but only v0.3.3 and later declare its types.
 
 ### Types
+
+#### `stow.ArtifactType`
+
+```ts
+type ArtifactType = | 'harness'
+  | 'client'
+  | 'types'
+  | 'manifest'
+  | 'bundle'
+  | 'addon'
+  | 'asset'
+  | 'offloaded'
+  | 'listing'
+  | 'module'
+  | 'shim'
+```
+
+What a written artifact is.
 
 #### `stow.LanguageName`
 
@@ -173,21 +244,29 @@ type LanguageName = 'javascript' | 'kotlin' | 'python' | 'swift'
 type LanguageOptions = Record<string, unknown>
 ```
 
-Options resolved by a language from those given and passed to every provider generating code in that language. A target may pin some of them through `TargetLanguage.options`.
+Options resolved by a language from those given and passed to every provider generating code in that language. A target may pin some of them through `TargetLanguage.languageOptions`.
 
-#### `stow.Resolvable`
+#### `stow.LinkOptions`
 
 ```ts
-type Resolvable<T> = T | ((context: TargetResolveContext) => T)
+type LinkOptions = GraphOptions
 ```
 
-A property of a target, or a function resolving it from the language of the harness and the options it resolved, such as hosts that differ between languages.
+Options for `stow.link()`.
 
 #### `stow.RPCName`
 
 ```ts
-type RPCName = 'bare-rpc'
+type RPCName = 'bare-rpc' | 'bare-rpc-schema'
 ```
+
+#### `stow.RPCOptions`
+
+```ts
+type RPCOptions = Record<string, unknown>
+```
+
+Options resolved by an RPC library from those given.
 
 #### `stow.TargetName`
 
@@ -202,6 +281,14 @@ type TargetOptions = Record<string, unknown>
 ```
 
 Options resolved by a target from those given.
+
+#### `stow.TransformOptions`
+
+```ts
+type TransformOptions = Record<string, unknown>
+```
+
+Options resolved by a transform from those given.
 
 #### `Generated`
 
@@ -218,14 +305,13 @@ The source of a generated module, together with its type declaration.
 #### `Language`
 
 ```ts
-interface Language {
+interface Language<O extends object = LanguageOptions> {
   name: string
-  options(given?: LanguageOptions): LanguageOptions
-  layout(out: URL, options: LanguageOptions): Layout
-  sibling(url: URL, name: string): URL
+  options(given?: LanguageOptions): O
+  layout(out: URL, options: O): Layout
   types?(url: URL): URL
   reference(from: URL, to: URL): string
-  manifest(context: ManifestContext): string
+  manifest(context: ManifestContext<O>): string
 }
 ```
 
@@ -236,6 +322,7 @@ A host language, such as `javascript`, describing how generated modules in that 
 ```ts
 interface Layout {
   harness: URL
+  client?: URL
   name: string
   manifest: URL
   artifacts?: URL
@@ -250,10 +337,10 @@ Where a language writes the harness package.
 #### `ManifestContext`
 
 ```ts
-interface ManifestContext {
+interface ManifestContext<O extends object = LanguageOptions> {
   name: string
   dependencies: Record<string, unknown>
-  options: LanguageOptions
+  options: O
   hosts: string[]
   artifacts: string[]
   addons: string[]
@@ -286,32 +373,33 @@ The options of the built-in `kotlin` language.
 #### `Target`
 
 ```ts
-interface Target {
+interface Target<T extends object = TargetOptions> {
   name: string
-  isolation: Resolvable<'process' | 'thread'>
-  linked: Resolvable<boolean>
-  linking?: Resolvable<'package' | 'app'>
-  offload: Resolvable<boolean | { addons?: boolean; assets?: boolean }>
-  format: Resolvable<'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'>
-  encoding: Resolvable<string | null>
-  extension: Resolvable<string>
-  hosts: Resolvable<string[]>
-  languages: Record<string, TargetLanguage>
-  options?(given: TargetOptions): TargetOptions
+  languages: Record<string, TargetLanguage<T, any>>
+  options?(given: TargetOptions): T
+  resolve?(context: TargetResolveContext<T>): Partial<TargetProfile>
+  isolation?: 'process' | 'thread'
+  packing?: 'package' | 'app'
+  linked?: false | 'package' | 'app'
+  offload?: boolean | { addons?: boolean; assets?: boolean }
+  format?: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'
+  syntax?: CompressTarget
+  modules?: LowerFormat
+  hosts?: string[]
 }
 ```
 
-A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package a bundle and boot it from a host in each of the languages it supports.
+A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package a bundle and boot it from a host in each of the languages it supports. The members of its profile are optional here, because `resolve()` may supply the parts that depend on the language or the options, but the merged profile must provide `isolation` and `hosts`.
 
 #### `TargetContext`
 
 ```ts
-interface TargetContext<O extends LanguageOptions = LanguageOptions> {
+interface TargetContext<T extends object = TargetOptions, L extends object = LanguageOptions> {
   bundle: string
   client: string | null
-  resources: string | null
-  options: O
-  targetOptions: TargetOptions
+  assets: string | null
+  options: T
+  languageOptions: L
 }
 ```
 
@@ -320,10 +408,10 @@ The context passed to a target language's `generate()`.
 #### `TargetLanguage`
 
 ```ts
-interface TargetLanguage<O extends LanguageOptions = LanguageOptions> {
-  options?: Partial<O>
-  generate(context: TargetContext<O>): Generated
-  link?(context: TargetLinkContext<O>): Linked
+interface TargetLanguage<T extends object = TargetOptions, L extends object = LanguageOptions> {
+  languageOptions?: Partial<L>
+  generate(context: TargetContext<T, L>): Generated
+  link?(context: TargetLinkContext<T, L>): Linked
 }
 ```
 
@@ -332,25 +420,42 @@ A target's support for one host language.
 #### `TargetResolveContext`
 
 ```ts
-interface TargetResolveContext<O extends LanguageOptions = LanguageOptions> {
+interface TargetResolveContext<T extends object = TargetOptions, L extends object = LanguageOptions> {
   language: string
-  options: O
-  targetOptions: TargetOptions
+  options: T
+  languageOptions: L
 }
 ```
 
-The context passed to the properties of a target that are functions.
+The context passed to a target's `resolve()`.
 
 #### `TargetLinkContext`
 
 ```ts
-interface TargetLinkContext<O extends LanguageOptions = LanguageOptions> {
-  options: O
-  targetOptions: TargetOptions
+interface TargetLinkContext<T extends object = TargetOptions, L extends object = LanguageOptions> {
+  options: T
+  languageOptions: L
 }
 ```
 
 The context passed to a target language's `link()`.
+
+#### `TargetProfile`
+
+```ts
+interface TargetProfile {
+  isolation: 'process' | 'thread'
+  packing?: 'package' | 'app'
+  linked?: false | 'package' | 'app'
+  offload?: boolean | { addons?: boolean; assets?: boolean }
+  format?: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'
+  syntax?: CompressTarget
+  modules?: LowerFormat
+  hosts: string[]
+}
+```
+
+How a target packages and runs a bundle.
 
 #### `Linked`
 
@@ -363,63 +468,112 @@ interface Linked {
 
 The module and dependencies of a package of linked addons.
 
-#### `LinkOptions`
+#### `GraphOptions`
 
 ```ts
-interface LinkOptions {
-  resolveRPC?(name: string): RPC
-  concurrency?: number
-  defaultType?: number
-  importType?: number
-  artifacts?: boolean
-  aliases?: Record<string, AliasableExtension>
-  deferUnresolved?: boolean
-  mount?: URL | string
-  builtinProtocol?: string
-  builtins?: Builtins
-  conditions?: Conditions
-  defer?: string[]
-  deferredProtocol?: string
-  directories?: boolean
-  engines?: Engines
-  extensions?: string[]
-  imports?: ImportsMap
-  matchedConditions?: string[]
-  resolutions?: ResolutionsMap
-  host?: string
-  hosts?: string[]
-  linkedProtocol?: string
-  language?: Language | LanguageName
+interface GraphOptions {
+  language?: Language<any> | LanguageName
   languageOptions?: LanguageOptions
   targetOptions?: TargetOptions
-  server?: RPC | RPCName
-  resolveTarget?(name: string): Target
-  resolveLanguage?(name: string): Language
+  server?: RPC<any> | RPCName
+  rpcOptions?: RPCOptions
+  hosts?: string[]
+  transforms?: Transform<any>[]
+  transformOptions?: Record<string, TransformOptions>
   readModule?: (url: URL) => Promise<Uint8Array | string | null>
   listPrefix?: (url: URL) => AsyncIterable<URL>
   resolveModule?: (url: URL) => Promise<URL>
+  builtins?: Builtins
+  imports?: ImportsMap
+  defer?: string[]
+  aliases?: Record<string, AliasableExtension>
 }
 ```
 
-Options for `stow.link()`, which shape the graphs as for `stow()`.
+Options shared by `stow()` and `stow.link()`, which shape the module graphs.
+
+#### `BundleOptions`
+
+```ts
+interface BundleOptions {
+  base?: URL | string
+  compress?: boolean
+  name?: string
+  language?: Language<any> | LanguageName
+  languageOptions?: LanguageOptions
+  targetOptions?: TargetOptions
+  server?: RPC<any> | RPCName
+  rpcOptions?: RPCOptions
+  hosts?: string[]
+  transforms?: Transform<any>[]
+  transformOptions?: Record<string, TransformOptions>
+  readModule?: (url: URL) => Promise<Uint8Array | string | null>
+  listPrefix?: (url: URL) => AsyncIterable<URL>
+  resolveModule?: (url: URL) => Promise<URL>
+  builtins?: Builtins
+  imports?: ImportsMap
+  defer?: string[]
+  aliases?: Record<string, AliasableExtension>
+}
+```
+
+Options for `stow.bundle()`.
+
+#### `BundleFile`
+
+```ts
+interface BundleFile {
+  path: string
+  source: Uint8Array
+}
+```
+
+A file to place next to a bundle from `stow.bundle()`.
+
+#### `BundleResult`
+
+```ts
+interface BundleResult {
+  bundle: Bundle
+  base: URL
+  files: BundleFile[]
+}
+```
+
+A bundle from `stow.bundle()`.
 
 #### `RPC`
 
 ```ts
-interface RPC {
+interface RPC<R extends object = RPCOptions> {
   name: string
-  languages: Record<string, RPCLanguage>
+  languages: Record<string, RPCLanguage<any, R>>
+  options?(given: RPCOptions): R
 }
 ```
 
 An RPC library, describing how to bind it to the IPC handle in each language it supports.
 
+#### `BareRPCSchemaOptions`
+
+```ts
+interface BareRPCSchemaOptions {
+  schema: InstanceType<typeof import('bare-rpc-schema')>
+  client: string
+  server: string
+}
+```
+
+The options of the built-in `bare-rpc-schema` RPC library.
+
 #### `RPCContext`
 
 ```ts
-interface RPCContext<O extends LanguageOptions = LanguageOptions> {
+interface RPCContext<O extends object = LanguageOptions, R extends object = RPCOptions> {
   role: 'client' | 'server'
-  options: O
+  url?: URL
+  languageOptions: O
+  options: R
 }
 ```
 
@@ -428,8 +582,8 @@ The context passed to an RPC language's `generate()`.
 #### `RPCLanguage`
 
 ```ts
-interface RPCLanguage<O extends LanguageOptions = LanguageOptions> {
-  generate(context: RPCContext<O>): Generated
+interface RPCLanguage<O extends object = LanguageOptions, R extends object = RPCOptions> {
+  generate(context: RPCContext<O, R>): Generated
 }
 ```
 
@@ -439,54 +593,149 @@ An RPC library's support for one language.
 
 ```ts
 interface StowOptions {
-  language?: Language | LanguageName
+  client?: RPC<any> | RPCName
+  base?: URL | string
+  compress?: boolean
+  language?: Language<any> | LanguageName
   languageOptions?: LanguageOptions
   targetOptions?: TargetOptions
-  client?: RPC | RPCName
-  server?: RPC | RPCName
-  resolveTarget?(name: string): Target
-  resolveRPC?(name: string): RPC
-  resolveLanguage?(name: string): Language
+  server?: RPC<any> | RPCName
+  rpcOptions?: RPCOptions
+  hosts?: string[]
+  transforms?: Transform<any>[]
+  transformOptions?: Record<string, TransformOptions>
   readModule?: (url: URL) => Promise<Uint8Array | string | null>
   listPrefix?: (url: URL) => AsyncIterable<URL>
   resolveModule?: (url: URL) => Promise<URL>
-  base?: URL | string
-  concurrency?: number
-  defaultType?: number
-  importType?: number
-  artifacts?: boolean
-  aliases?: Record<string, AliasableExtension>
-  deferUnresolved?: boolean
-  mount?: URL | string
-  builtinProtocol?: string
   builtins?: Builtins
-  conditions?: Conditions
-  defer?: string[]
-  deferredProtocol?: string
-  directories?: boolean
-  engines?: Engines
-  extensions?: string[]
   imports?: ImportsMap
-  matchedConditions?: string[]
-  resolutions?: ResolutionsMap
-  host?: string
-  hosts?: string[]
-  linkedProtocol?: string
+  defer?: string[]
+  aliases?: Record<string, AliasableExtension>
 }
 ```
 
 Options for `stow()`.
+
+#### `Transform`
+
+```ts
+interface Transform<T extends object = TransformOptions> {
+  name: string
+  transform(bundle: Bundle, context: TransformContext<T>): Bundle | Promise<Bundle>
+  options?(given: TransformOptions): T
+}
+```
+
+A transform of the bundle, applied before its modules are lowered and compressed.
+
+#### `TransformContext`
+
+```ts
+interface TransformContext<T extends object = TransformOptions> {
+  target: string
+  language: string
+  languageOptions: LanguageOptions
+  targetOptions: TargetOptions
+  hosts: string[]
+  options: T
+}
+```
+
+The context passed to a transform's `transform()`.
 
 #### `StowArtifact`
 
 ```ts
 interface StowArtifact {
   url: URL
+  type: ArtifactType
   base?: URL
 }
 ```
 
-An artifact written by `stow()`, yielded once its file has been written.
+An artifact written by `stow()` or `stow.link()`, yielded once its file has been written.
+
+## `bare-stow/language/javascript`
+
+### Constants and variables
+
+#### `javascript.language: Language<any>`
+
+The module exports the `javascript` language itself, not an object with a `language` property, so `require('bare-stow/language/javascript')` is the `Language`. `stow()` accepts it in place of its name.
+
+## `bare-stow/language/kotlin`
+
+### Constants and variables
+
+#### `kotlin.language: Language<any>`
+
+The module exports the `kotlin` language itself, not an object with a `language` property, so `require('bare-stow/language/kotlin')` is the `Language`. `stow()` accepts it in place of its name.
+
+## `bare-stow/language/python`
+
+### Constants and variables
+
+#### `python.language: Language<any>`
+
+The module exports the `python` language itself, not an object with a `language` property, so `require('bare-stow/language/python')` is the `Language`. `stow()` accepts it in place of its name.
+
+## `bare-stow/language/swift`
+
+### Constants and variables
+
+#### `swift.language: Language<any>`
+
+The module exports the `swift` language itself, not an object with a `language` property, so `require('bare-stow/language/swift')` is the `Language`. `stow()` accepts it in place of its name.
+
+## `bare-stow/target/bare-kit`
+
+### Constants and variables
+
+#### `bare-kit.target: Target<any>`
+
+The module exports the `bare-kit` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-kit')` is the `Target`. `stow()` and `link()` accept it in place of its name.
+
+## `bare-stow/target/bare-sidecar`
+
+### Constants and variables
+
+#### `bare-sidecar.target: Target<any>`
+
+The module exports the `bare-sidecar` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-sidecar')` is the `Target`. `stow()` and `link()` accept it in place of its name.
+
+## `bare-stow/target/bare-worker`
+
+### Constants and variables
+
+#### `bare-worker.target: Target<any>`
+
+The module exports the `bare-worker` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-worker')` is the `Target`. `stow()` and `link()` accept it in place of its name.
+
+## `bare-stow/rpc/bare-rpc`
+
+### Constants and variables
+
+#### `bare-rpc.rpc: RPC<any>`
+
+The module exports the `bare-rpc` RPC library itself, not an object with an `rpc` property, so `require('bare-stow/rpc/bare-rpc').languages` holds its generators for each language, as [Providers](#providers) shows. `stow()` accepts it in place of its name.
+
+## `bare-stow/rpc/bare-rpc-schema`
+
+### Constants and variables
+
+#### `bare-rpc-schema.rpc: RPC<any>`
+
+The module exports the `bare-rpc-schema` RPC library itself, not an object with an `rpc` property, so `require('bare-stow/rpc/bare-rpc-schema').languages` holds its generators for each language, as [Providers](#providers) shows. `stow()` accepts it in place of its name.
+
+## Bundling
+
+`stow.bundle()` bundles the module graph as `stow()` would for a target, packed, transformed, lowered, and compressed alike, but without the shim that boots it and without writing anything. It's meant for hosts that run the bundle in place of a stowed one, such as a development build that refreshes it as its modules change. It resolves with the `bundle`, whose `main` is the entry itself, its `base`, and the `files` that it loads from next to it, such as the addons of a target that offloads them, each with a `path` relative to the directory of the bundle:
+
+```js
+const { bundle, files } = await stow.bundle('./core.js', 'bare-sidecar', { compress: false })
+```
+
+It takes the options of `stow()`, except `client`, and `name`, the name of the bundle without its extension, which names the directories of its files and defaults to `'index'`.
 
 ## Targets
 
@@ -500,13 +749,19 @@ Runs the bundle in a separate process using [https://github.com/holepunchto/bare
 
 Runs the bundle in a thread of a Bare host using [https://github.com/holepunchto/bare-worker](https://github.com/holepunchto/bare-worker), with the `javascript` language.
 
+A host that packs its own modules, such as an app built with [https://github.com/holepunchto/bark](https://github.com/holepunchto/bark), can pack the entry along with them instead. With the target option `packing` set to `'app'`, `stow()` writes no bundle. The harness package holds a shim in its place, `main.cjs`, which boots the entry in the worker, and the RPC server in `server.cjs` if one is requested, both of which load the entry and the modules they need from where they are. The host then packs the entry with the rest of its modules and links its addons for whatever hosts it's built for, including iOS and Android. The shims import `bare-stow-runtime` and the RPC library as dependencies of the package rather than copies that `bare-stow` brings along, and transforms aren't accepted, as there is no bundle to pass through them:
+
+```console
+$ bare-stow pack --target bare-worker --target-option packing=app --out ./my-core ./core.js
+```
+
 #### `bare-kit`
 
 Runs the bundle in a worklet using [https://github.com/holepunchto/bare-kit](https://github.com/holepunchto/bare-kit), with the `swift` language on macOS and iOS and the `kotlin` language on Android and the JVM. `start()` also accepts the options of the worklet and returns it alongside `ipc`, and on Android takes the `Context` first.
 
-Native addons are linked with [https://github.com/holepunchto/bare-link](https://github.com/holepunchto/bare-link) and declared in the manifest, and assets are written next to the bundle. With the target option `linking` set to `'app'`, both are left to `link()` instead. On the JVM, addons and assets are written next to the bundle as files, which `start()` extracts along with the bundle to a temporary directory, so `linking` must be `'package'`.
+Native addons are linked with [https://github.com/holepunchto/bare-link](https://github.com/holepunchto/bare-link) and declared in the manifest, and assets are written next to the bundle. With the target option `linking` set to `'app'`, both are left to `link()` instead. Both `stow()` and `link()` first remove what an earlier run wrote into the folders they write addons, assets and offloaded files to, so that an addon or asset that a bundle no longer loads isn't left behind. On the JVM, addons and assets are written next to the bundle as files, which `start()` extracts along with the bundle to a temporary directory, so `linking` must be `'package'`.
 
-The target option `engine` selects the JavaScript engine of the worklet, either `'v8'`, the default, or a smaller one: `'javascriptcore'` in Swift and `'quickjs'` in Kotlin. Stow every bundle of an application, and link its addons, with the same engine, as an application can only include one.
+The target option `engine` selects the JavaScript engine of the worklet, either `'v8'`, the default, or a smaller one: `'javascriptcore'` in Swift and `'quickjs'` in Kotlin. Stow every bundle of an application, and link its addons, with the same engine, as an application can only include one. For the smaller engines, the syntax of the bundle is lowered to ES2021 for JavaScriptCore and ES2024 for QuickJS, and its ES modules are converted to CommonJS.
 
 ## Linking
 
@@ -519,15 +774,16 @@ $ bare-stow pack --target bare-kit --target-option linking=app --language swift 
 `link()` then links the addons and assets of all bundles once, into a package the application depends on:
 
 ```js
-const entries = [new URL('file:///app/core.js'), new URL('file:///app/push.js')]
-const out = new URL('file:///app/ios/BareKitAddons/')
+const entries = ['./core.js', './push.js']
 
-for await (const artifact of stow.link(entries, 'bare-kit', out, { language: 'swift' })) {
-  console.log(artifact.url.href)
+for await (const artifact of stow.link(entries, 'bare-kit', './ios/BareKitAddons', {
+  language: 'swift'
+})) {
+  console.log(artifact.type, artifact.url.href)
 }
 ```
 
-The language lays out the package and the target adds what loads the addons. For `bare-kit`, that's `bare-kit-swift` or `bare-kit-kotlin`. Changed in v0.3.8: it links bare-kit-swift `from: "2.4.0"`, which needs Xcode 16.3 or later, with the `JavaScriptCore` trait when `engine` is `'javascriptcore'`, and the latest 0.2.x release of bare-kit-kotlin, or of `bare-kit-kotlin-quickjs` when `engine` is `'quickjs'`. v0.3.7 linked bare-kit-swift `from: "2.3.0"` and bare-kit-kotlin `v0.2.+`. Earlier releases linked bare-kit-swift with a `from:` requirement, which also resolves to the latest 2.x release, and an exact bare-kit-kotlin release, usually `v0.2.2`, which builds Bare Kit 3.0.1. See [Bundled Bare version](/bare/reference/bare/bare-kit#bundled-bare-version). The assets go in a folder named by `stow.resources`, listed in a file of the same name with the `.assets` extension, which a Swift application copies into its bundle. `link()` takes the same options as `stow()`, except `client` and `base`.
+The language lays out the package and the target adds what loads the addons. For `bare-kit`, that's `bare-kit-swift` or `bare-kit-kotlin`. Changed in v0.4.2: it links bare-kit-swift `from: "2.6.0"`, which needs Xcode 16.3 or later, with the `JavaScriptCore` trait when `engine` is `'javascriptcore'`, and the latest 0.2.x release of bare-kit-kotlin, or of `bare-kit-kotlin-quickjs` when `engine` is `'quickjs'`. v0.3.13 to v0.4.1 linked bare-kit-swift `from: "2.5.0"`, v0.3.8 to v0.3.12 `from: "2.4.0"`, and v0.3.7 `from: "2.3.0"`, all with bare-kit-kotlin `v0.2.+`. Earlier releases linked bare-kit-swift with a `from:` requirement, which also resolves to the latest 2.x release, and an exact bare-kit-kotlin release, usually `v0.2.2`, which builds Bare Kit 3.0.1. See [Bundled Bare version](/bare/reference/bare/bare-kit#bundled-bare-version). The assets go in a folder named by `stow.resources`, listed in a file of the same name with the `.assets` extension, which a Swift application copies into its bundle. `link()` takes the same options as `stow()`, except `client`, `base`, and `compress`.
 
 ## Languages
 
@@ -555,7 +811,7 @@ asyncio.run(main())
 
 With an RPC client, `start()` takes the handlers for the requests and events of the bundle, so that they are registered before the bundle can send any.
 
-Changed in v0.3.6: the generated code depends on the releases of `bare-rpc` that support cancellation: `bare-rpc` 2.x and `bare-abort-controller` in the bundle and in a JavaScript harness, and `bare-rpc-swift` 3.x, `bare-rpc-kotlin` 0.6.x, or `bare-rpc` 0.3.x for Python in a harness in those languages. See [Changes in v2.0.0](/bare/reference/bare/modules/bare-rpc#changes-in-v200) on the `bare-rpc` page.
+Changed in v0.3.6: the generated code depends on the releases of `bare-rpc` that support cancellation: `bare-rpc` 2.x in the bundle and in a JavaScript harness, and `bare-rpc-swift` 3.x, `bare-rpc-kotlin` 0.6.x, or `bare-rpc` 0.3.x for Python in a harness in those languages. Versions 0.3.6 to 0.3.12 also depended on `bare-abort-controller` in the bundle and in a JavaScript harness, which v0.3.13 dropped. See [Changes in v2.0.0](/bare/reference/bare/modules/bare-rpc#changes-in-v200) on the `bare-rpc` page.
 
 #### `javascript`
 
@@ -569,11 +825,110 @@ The dependencies are published to JitPack ([https://jitpack.io](https://jitpack.
 
 #### `python`
 
-Writes a Python package.
+Writes a Python package. The `distribution` option names the distribution that installs it, such as `my-app-core`, and defaults to the name of the package.
 
 #### `swift`
 
 Writes a Swift package.
+
+## RPC libraries
+
+The harness and the bundle talk over RPC when a `client` and a `server` are requested, using one of these RPC libraries, configured with `rpcOptions`.
+
+#### `bare-rpc`
+
+Binds a `bare-rpc` instance, whose requests and events are numbered and carry bytes. It takes no options.
+
+#### `bare-rpc-schema`
+
+Binds the classes that [https://github.com/holepunchto/bare-rpc-schema](https://github.com/holepunchto/bare-rpc-schema) generates from a schema, so that the commands are typed methods and handlers. The `schema` option is the schema, or the path of a module exporting one:
+
+```js
+const Schema = require('bare-rpc-schema')
+
+const schema = new Schema({ roles: ['host', 'bundle'] })
+
+schema.request('greet', { server: 'bundle', request: 'string', response: 'string' })
+schema.request('whoami', { server: 'host', response: 'string' })
+
+module.exports = schema
+```
+
+```console
+$ bare-stow pack --target bare-worker --client bare-rpc-schema --server bare-rpc-schema --rpc-option schema=./schema.js --out ./my-core ./core.js
+```
+
+In the bundle, `rpc` is the class of the role of the bundle, and its handlers are given to `rpc.handle()` in `start()`:
+
+```js
+module.exports = function start({ rpc }) {
+  rpc.handle({
+    async greet(name) {
+      return `Hello, ${name}`
+    }
+  })
+}
+```
+
+In the harness, `rpc` is the class of the role of the harness, and `start()` takes its handlers:
+
+```js
+const { ipc, rpc } = await harness.start({
+  handlers: {
+    whoami() {
+      return 'Ada'
+    }
+  }
+})
+
+console.log(await rpc.greet('Ada')) // Hello, Ada
+```
+
+In a `swift` harness, generated with [https://github.com/holepunchto/bare-rpc-schema-swift](https://github.com/holepunchto/bare-rpc-schema-swift), `rpc` is of the type `Client`, the class of the role of the harness, and `start()` takes its handlers too:
+
+```swift
+let started = try await start(handlers: HostHandlers(whoami: { _ in "Ada" }))
+
+print(try await started.rpc.greet("Ada")) // Hello, Ada
+```
+
+The Swift source shares its module with the harness, so a schema may not declare `Client`, `Handlers`, `Started`, `Bundle`, `BundleFinder`, `ProcessInfo` or `URL` in Swift. Only the class of the role of the harness is declared, so a role named `bundle` is fine.
+
+In a `kotlin` harness, generated with [https://github.com/holepunchto/bare-rpc-schema-kotlin](https://github.com/holepunchto/bare-rpc-schema-kotlin), `rpc` is of the type `Client` and `start()` takes handlers of the type `Handlers`, both aliases of the types of the role of the harness:
+
+```kotlin
+val started =
+  start(
+    context,
+    handlers =
+      object : Handlers {
+        override suspend fun whoami(request: IncomingRequest): String = "Ada"
+      },
+  )
+
+println(started.rpc.greet("Ada")) // Hello, Ada
+```
+
+The Kotlin source shares its package with the harness, so a schema may not declare `Client`, `Handlers` or `Started` in Kotlin.
+
+In a `python` harness, generated with [https://github.com/holepunchto/bare-rpc-schema-python](https://github.com/holepunchto/bare-rpc-schema-python), `rpc` is of the type `Client` and `start()` takes handlers of the type `Handlers`, both aliases of the classes of the role of the harness:
+
+```python
+from my_core import start
+from my_core.client import Handlers
+
+class Host(Handlers):
+    async def whoami(self, request):
+        return "Ada"
+
+started = await start(handlers=Host())
+
+print(await started.rpc.greet("Ada"))  # Hello, Ada
+```
+
+The harness imports `Client` and `Handlers` from the module of the Python source, so a schema may not declare them in Python.
+
+The `client` and `server` options name the roles of the harness and the bundle, and default to the first and the second role of the schema. Harnesses in `javascript`, `kotlin`, `python` and `swift` are supported.
 
 ## Protocol
 
@@ -585,7 +940,26 @@ The harness and the bundle multiplex a control channel and the user data over a 
 
 ## Providers
 
-Languages, targets, and RPC libraries are providers that may live outside `bare-stow`. `stow()` and `link()` accept a provider object in place of a name, and names other than the built-in ones are resolved through `resolveLanguage`, `resolveTarget`, and `resolveRPC`. For example, [https://github.com/holepunchto/bare-stow-target-react-native](https://github.com/holepunchto/bare-stow-target-react-native) is a target for React Native. Targets and RPC libraries generate code for each language they list under `languages`, and providers without an entry for the language of the harness are rejected. Targets may also take options, given as `targetOptions`. The server side of an RPC library is always generated as JavaScript, as the bundle runs in Bare. See `index.d.ts` for the interfaces.
+Languages, targets, RPC libraries, and transforms are providers that may live outside `bare-stow`. `stow()` and `link()` take the name of a built-in provider or a provider object, such as one loaded from [https://github.com/holepunchto/bare-stow-target-react-native](https://github.com/holepunchto/bare-stow-target-react-native), a target for React Native. There are no built-in transforms. Targets and RPC libraries generate code for each language they list under `languages`, and providers without an entry for the language of the harness are rejected. Targets may also take options, given as `targetOptions`, and resolve the parts of their profile that depend on the language or the options with `resolve()`. Each provider receives its own options as `options` and those of the language as `languageOptions`. The server side of an RPC library is always generated as JavaScript, as the bundle runs in Bare. See `index.d.ts` for the interfaces.
+
+The built-in providers are exported as `bare-stow/<kind>/<name>`, such as `bare-stow/rpc/bare-rpc` or `bare-stow/target/bare-kit`, so a provider may build on one:
+
+```js
+const rpc = require('bare-stow/rpc/bare-rpc')
+
+const python = {
+  generate(context) {
+    const generated = rpc.languages.python.generate(context)
+
+    return { ...generated, dependencies: { ...generated.dependencies, 'my-lib': '^1.0.0' } }
+  }
+}
+
+stow(entry, 'bare-sidecar', out, {
+  language: 'python',
+  client: { ...rpc, languages: { ...rpc.languages, python } }
+})
+```
 
 ## CLI
 
@@ -600,8 +974,12 @@ Stow the module graph rooted at `<entry>` into the directory given by `--out`.
 --language-option <key=value>
 --client <name>
 --server <name>
+--rpc-option <key=value>
 --base <path>
 --out|-o <path>
+--no-compress
+--transform <name>
+--transform-option <name.key=value>
 --builtins <path>
 --imports <path>
 --defer <specifier>
@@ -619,7 +997,10 @@ Link the addons and assets of the module graphs rooted at each `<entry>` into th
 --language <name>
 --language-option <key=value>
 --server <name>
+--rpc-option <key=value>
 --out|-o <path>
+--transform <name>
+--transform-option <name.key=value>
 --builtins <path>
 --imports <path>
 --defer <specifier>
@@ -627,12 +1008,12 @@ Link the addons and assets of the module graphs rooted at each `<entry>` into th
 --help|-h
 ```
 
-`--target`, `--language`, `--client`, and `--server` take a built-in name, the name of a `bare-stow-target-<name>`, `bare-stow-language-<name>`, or `bare-stow-rpc-<name>` package, or a module specifier, resolved from the working directory. `--target-option`, `--language-option`, `--defer`, and `--host` may be passed multiple times. `--host` must name hosts the target supports, and defaults to all of them.
+`--target`, `--language`, `--client`, `--server`, and `--transform` take a built-in name, the name of a `bare-stow-target-<name>`, `bare-stow-language-<name>`, `bare-stow-rpc-<name>`, or `bare-stow-transform-<name>` package, or a module specifier, resolved from the working directory. `--target-option`, `--language-option`, `--transform`, `--transform-option`, `--defer`, and `--host` may be passed multiple times. `--transform-option` takes the name of the transform first, such as `banner.text=hello`. A dotted key of `--target-option` or `--language-option`, such as `ios.engine=javascriptcore`, sets a nested option. `--host` must name hosts the target supports, and defaults to all of them.
 
 `--builtins` and `--imports` are paths to JavaScript or JSON files exporting a list of builtin modules and a map of import overrides, which are forwarded to `bare-pack`.
 
 ## See also
 
-- Builds on `bare-bundle`, `bare-bundle-id`, `bare-fs`, `bare-link`, `bare-module-traverse`, `bare-pack`, `bare-path`, `bare-type-stripper`, and `bare-unpack`.
+- Builds on `bare-addon-resolve`, `bare-bundle`, `bare-bundle-compress`, `bare-bundle-id`, `bare-bundle-lower`, `bare-fs`, `bare-link`, `bare-module-traverse`, `bare-pack`, `bare-path`, `bare-rpc`, `bare-rpc-schema`, `bare-rpc-schema-kotlin`, `bare-rpc-schema-python`, `bare-rpc-schema-swift`, `bare-stow-runtime`, `bare-type-stripper`, and `bare-unpack`.
 - [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
 - [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
