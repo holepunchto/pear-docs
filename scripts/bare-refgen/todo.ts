@@ -12,7 +12,7 @@ import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { OUT_DIR, LAYOUTS_DIR, STABILITY, CATALOG_MDX, CONTENT_DIR, PREFIX } from './config';
-import type { BareExport, BareModel } from './model';
+import type { BareModel } from './model';
 
 const OUT = join(OUT_DIR, 'TODO.md');
 
@@ -46,14 +46,11 @@ async function main(): Promise<void> {
     const model = JSON.parse(await readFile(join(OUT_DIR, name, 'api-model.json'), 'utf8')) as BareModel;
     const hasDescribe = existsSync(resolve(LAYOUTS_DIR, `${name}.describe.json`));
     const exportCount = model.exports.length;
-    // TSDoc in the `.d.ts` is prose too: a module that ships it needs no descriptions of its own.
-    const described = (e: BareExport): boolean => !!e.description || e.members.some(described);
-    const hasTsdoc = [...model.exports, ...model.subpaths.flatMap((s) => s.exports)].some(described);
 
-    if (hasDescribe) {
-      needsReview.push(`- [ ] **${name}** — review \`layouts/${name}.describe.json\` (auto-transcribed from the README; spot-check for mismatches/junk).`);
-    } else if (!hasTsdoc) {
+    if (!hasDescribe) {
       noProse.push(`- [ ] **${name}** — no author-written descriptions (no README \`## API\`). ${exportCount} exports render signatures-only. Needs upstream TSDoc or hand-authored prose. Do NOT auto-generate.`);
+    } else {
+      needsReview.push(`- [ ] **${name}** — review \`layouts/${name}.describe.json\` (auto-transcribed from the README; spot-check for mismatches/junk).`);
     }
 
     const sp = join(OUT_DIR, name, 'describe.suggested.json');

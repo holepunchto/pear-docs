@@ -12,8 +12,6 @@ import type { Layout } from '../layout';
 // Needs an upstream typing PR, not addressed here.
 
 const layout: Layout = {
-  intro:
-    '[`bare-url`](https://github.com/holepunchto/bare-url) — WHATWG URL implementation for JavaScript, built on [`liburl`](https://github.com/holepunchto/liburl). It is a native addon.',
   seeAlso: [
     '[`bare-path`](/bare/reference/bare/modules/bare-path) — provides the platform-specific path handling used by `fileURLToPath`/`pathToFileURL`.',
   ],

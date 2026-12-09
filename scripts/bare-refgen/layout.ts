@@ -40,20 +40,9 @@ export interface Layout {
   describe?: Record<string, string>;
   /**
    * Per-parameter descriptions, keyed by member key/name → { paramName: prose }.
-   * Fallback only: used when the `.d.ts` carries no `@param` text of its own
-   * for that parameter. Rendered under Parameters and emitted as `@param`
-   * TSDoc. Author-written.
+   * Rendered under Parameters and emitted as `@param` TSDoc. Author-written.
    */
   params?: Record<string, Record<string, string>>;
-  /**
-   * Per-parameter description OVERRIDES, same shape as `params`, but these
-   * win even when the `.d.ts` already has `@param` text — the escape hatch
-   * for upstream prose that reads badly rendered raw (an unescaped
-   * object-literal example breaking a table row, a lint rule, etc). Keep
-   * this small: only entries that genuinely need to win over real upstream
-   * documentation belong here, not a blanket copy of `params`.
-   */
-  paramsOverride?: Record<string, Record<string, string>>;
   /**
    * Return-value descriptions, keyed by member key/name. The `.d.ts` always
    * carries the return *type*, but never a `@returns` comment (no upstream
@@ -103,15 +92,6 @@ export interface Layout {
    * page only.
    */
   extraMembers?: Array<{ after: string; body: string }>;
-  /**
-   * Exact-text fixes to the blocks that come from the upstream README: the
-   * Usage block (`in: 'usage'`) and the extra sections the research dossier
-   * carries (`in` is the section's heading). For what the README gets wrong or
-   * leaves out. `from` must occur in that block exactly once, or the render
-   * fails: a fix upstream has since made is noticed and dropped, not left
-   * silently doing nothing.
-   */
-  patch?: Array<{ in: string; from: string; to: string }>;
   /**
    * Extra "See also" bullets (ready-to-render Markdown, e.g.
    * "[`bare-stream`](/reference/bare/modules/bare-stream) — the returned streams.").

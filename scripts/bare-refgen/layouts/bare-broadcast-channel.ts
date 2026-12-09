@@ -32,9 +32,6 @@ const layout: Layout = {
     'Port.write': 'Whether the write flushed.',
     'Port.writeSync': 'Whether the write flushed.',
   },
-  introNotes: [
-    "Unlike [`bare-channel`](/bare/reference/bare/modules/bare-channel), which is single-producer / single-consumer over a fixed port pair, any number of ports (up to `BroadcastChannel.MAX_PORTS`) can connect to the same channel; each write is broadcast to every other connected port, and a port never receives the messages it wrote itself."
-  ],
 };
 
 export default layout;

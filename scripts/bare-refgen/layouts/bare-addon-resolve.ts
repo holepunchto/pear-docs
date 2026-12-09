@@ -31,7 +31,7 @@ const layout: Layout = {
     'resolve.addon': {
       specifier: 'The addon specifier to resolve.',
       parentURL: 'The URL to resolve `specifier` relative to.',
-      opts: 'Options; see [`ResolveOptions`](#resolveoptions). If `opts.resolutions` is set, it is checked first and a matching entry short-circuits the rest of the algorithm.',
+      opts: 'Options; see [`ResolveOptions`](#resolveoptions).',
     },
     'resolve.url': {
       specifier: 'An absolute URL specifier.',

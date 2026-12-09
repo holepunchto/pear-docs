@@ -74,17 +74,14 @@ export function extractModule(entryDts: string, moduleName?: string): BareExport
 }
 
 /**
- * Top-level API symbols. For a named-export module that's just its exports,
- * plus any locally-reachable siblings (see below). For `export = X` it's X
- * itself plus any DISTINCT classes/interfaces X's namespace re-exports (e.g.
- * bare-stream's Readable/Writable) promoted to siblings — `exclude` then
- * keeps those from also rendering as members of X. Static helper
- * functions/vars stay as members of X. Both branches also promote local
- * classes/interfaces that are never exported at all but are reachable from an
- * already-included symbol's own signatures or heritage clauses — e.g.
- * bare-broadcast-channel's `connect(): Port<T>`, where `Port` has no export
- * of its own, or bare-timers' `Timeout extends Task`, where `Task` is a
- * non-exported base interface — see `reachableLocalSiblings`.
+ * Top-level API symbols. For a named-export module that's just its exports. For
+ * `export = X` it's X itself plus any DISTINCT classes/interfaces X's namespace
+ * re-exports (e.g. bare-stream's Readable/Writable) promoted to siblings —
+ * `exclude` then keeps those from also rendering as members of X. Static
+ * helper functions/vars stay as members of X. Also promotes local classes/
+ * interfaces that are never exported at all but are reachable from X's own
+ * signatures (e.g. bare-broadcast-channel's `connect(): Port<T>`, where `Port`
+ * has no export of its own) — see `reachableLocalSiblings`.
  */
 function moduleApiSymbols(
   checker: ts.TypeChecker,
@@ -93,11 +90,7 @@ function moduleApiSymbols(
 ): { symbols: ts.Symbol[]; exclude: Set<ts.Symbol> } {
   const exportEquals = moduleSymbol.exports?.get(ts.InternalSymbolName.ExportEquals);
   if (!exportEquals) {
-    const named = checker.getExportsOfModule(moduleSymbol);
-    const exclude = new Set<ts.Symbol>();
-    const extra = reachableLocalSiblings(checker, sf, named);
-    for (const r of extra) exclude.add(r);
-    return { symbols: [...named, ...extra], exclude };
+    return { symbols: checker.getExportsOfModule(moduleSymbol), exclude: new Set() };
   }
   const target = resolveAlias(checker, exportEquals);
   const siblings: ts.Symbol[] = [];
@@ -295,37 +288,11 @@ function interfaceShapeText(checker: ts.TypeChecker, decl: ts.InterfaceDeclarati
   if (!sym || !type) return stripKeywords(decl.getText());
 
   const lines: string[] = [];
-  // Call, construct and index signatures are not properties, so
-  // `getPropertiesOfType` never sees them: `interface Cache { [href: string]: Module }`
-  // would render empty, and a callback type like `{ (url: URL): Buffer | null }` would
-  // lose its only member.
-  const signatureLine = (d: ts.Node | undefined) =>
-    d ? `  ${stripKeywords(d.getText()).replace(/[;,]$/, '')}` : null;
-  for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
-    for (const signature of checker.getSignaturesOfType(type, kind)) {
-      const line = signatureLine(signature.declaration);
-      if (line) lines.push(line);
-    }
-  }
-  for (const info of checker.getIndexInfosOfType(type)) {
-    const line = signatureLine(info.declaration);
-    if (line) lines.push(line);
-  }
   for (const prop of checker.getPropertiesOfType(type)) {
     const name = prop.getName();
     if (name.startsWith('__')) continue; // well-known symbols (Symbol.iterator, …)
     if (inheritedFromBase(prop)) continue;
     const d = prop.declarations?.[0];
-    // Keyed by a symbol: skip the well-known ones (`[Symbol.iterator]`), but keep one
-    // keyed by a symbol the module exports (`[ipcHandle]`), which is a member of the
-    // interface's contract. Left out, a protocol interface renders as `{}`.
-    const exportedSymbolKey =
-      !!d && !!(d as ts.PropertySignature).name && ts.isComputedPropertyName((d as ts.PropertySignature).name) &&
-      ts.isIdentifier(((d as ts.PropertySignature).name as ts.ComputedPropertyName).expression);
-    if (name.startsWith('__') && !exportedSymbolKey) continue;
-    // What an EventEmitter or stream base class brings is documented on its own page, and
-    // which members it brings depends on the version of that package the install resolved.
-    if (prop.declarations?.length && prop.declarations.every(isBaseClassMember)) continue;
     if (d && (ts.isPropertySignature(d) || ts.isPropertyDeclaration(d) || ts.isMethodSignature(d))) {
       lines.push(`  ${stripKeywords(d.getText()).replace(/[;,]$/, '')}`);
     } else {

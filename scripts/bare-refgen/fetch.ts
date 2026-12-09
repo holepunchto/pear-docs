@@ -30,8 +30,6 @@ export interface FetchedPackage {
   subpaths: { name: string; dts: string }[];
   /** This package's own `bare-*` dependencies, from `package.json`, sorted. */
   bareDependencies: string[];
-  /** Highest tier actually used to source declaration prose (see `overlayDeclaration`). */
-  proseSource: ProseSource;
   /** Call to delete the temp checkout when done. */
   cleanup: () => Promise<void>;
 }
@@ -138,54 +136,6 @@ function repoUrlOf(pkg: Pkg): string | null {
 
 const TSDOC_FORK_OWNER = 'lucas-tortora';
 const TSDOC_BRANCH = 'chore/ts-doc';
-const TSDOC_PRS_JSON = join(import.meta.dirname, 'tsdoc-prs.json');
-
-/** How a module's declaration prose was ultimately sourced. */
-export type ProseSource = 'upstream' | 'fork' | 'npm';
-
-interface TsDocPrState {
-  state: 'open' | 'merged' | 'closed';
-  pr: number;
-  mergedAt?: string;
-}
-
-let tsdocPrsCache: Record<string, TsDocPrState> | null = null;
-
-/** Loaded once per process from the committed tsdoc-prs.json (see npm run bare-refs:poll-tsdoc). */
-function tsdocPrState(npmName: string): TsDocPrState | null {
-  if (tsdocPrsCache === null) {
-    try {
-      const raw = JSON.parse(readFileSync(TSDOC_PRS_JSON, 'utf8')) as { modules: Record<string, TsDocPrState> };
-      tsdocPrsCache = raw.modules;
-    } catch {
-      tsdocPrsCache = {}; // missing/corrupt file → treat every module as if it had no PR
-    }
-  }
-  return tsdocPrsCache[npmName] ?? null;
-}
-
-const defaultBranchCache = new Map<string, Promise<string | null>>();
-
-/** GitHub's default branch for `ownerRepo`, memoized per run. Never assumes `main`. */
-function resolveDefaultBranch(ownerRepo: string): Promise<string | null> {
-  let pending = defaultBranchCache.get(ownerRepo);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const headers: Record<string, string> = { 'User-Agent': 'pear-docs-bare-refgen' };
-        if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-        const res = await fetch(`https://api.github.com/repos/${ownerRepo}`, { headers });
-        if (!res.ok) return null;
-        const info = (await res.json()) as { default_branch?: string };
-        return info.default_branch ?? null;
-      } catch {
-        return null;
-      }
-    })();
-    defaultBranchCache.set(ownerRepo, pending);
-  }
-  return pending;
-}
 
 function repoNameOf(pkg: Pkg): string | null {
   const url = repoUrlOf(pkg);
@@ -450,7 +400,7 @@ export async function fetchPackage(name: string, version?: string): Promise<Fetc
     await tsDocBranchFallback(pkgDir, pkg, entryDts, subpaths.map((sp) => sp.dts));
 
     return {
-      name: npmName,
+      name: pkg.name ?? name,
       version: pkg.version ?? '0.0.0',
       description: pkg.description ?? null,
       repoUrl: repoUrlOf(pkg),
@@ -460,7 +410,6 @@ export async function fetchPackage(name: string, version?: string): Promise<Fetc
       entryDts,
       subpaths,
       bareDependencies: bareDepsOf(pkg),
-      proseSource: summarizeProseSource(tiers),
       cleanup,
     };
   } catch (err) {

@@ -7,18 +7,6 @@
 import type { Layout } from '../layout';
 
 const layout: Layout = {
-  patch: [
-    {
-      in: 'IPC handle passing',
-      from: "in arrival order, before the corresponding `'data'` event.\n\nSender:",
-      to: "in arrival order, before the corresponding `'data'` event.\n\nHandle passing needs a bidirectional socket on both ends, so the descriptors must come from a socket pair, such as `bare-tcp`'s `socketpair()`. The descriptors from `Pipe.pipe()` are a unidirectional pipe and cannot carry handles.\n\nSender:",
-    },
-    {
-      in: 'IPC handle passing',
-      from: "`Pipe`, `bare-tcp`'s `Socket`, and any compatible package",
-      to: "`Pipe`, `bare-tcp`'s `Socket`, `bare-dgram`'s `Socket`, and any compatible package",
-    },
-  ],
   seeAlso: [
     '[`bare-subprocess`](/bare/reference/bare/modules/bare-subprocess) — uses pipes for child-process stdio.',
   ],

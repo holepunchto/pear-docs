@@ -163,7 +163,7 @@ test('a description\'s dangling same-page anchor is repaired to the real one, or
     deprecated: null, params: [], returns: null, throws: [], members: [],
   };
   const model: BareModel = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: [iface, fn, noSuchType], subpaths: [], generatedAt: null,
   };
@@ -174,7 +174,7 @@ test('a description\'s dangling same-page anchor is repaired to the real one, or
 
 test('See also states what the module builds on, from its own bare-* dependencies', () => {
   const base: Omit<BareModel, 'dependencies'> = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
     npmUrl: '', minBare: null, native: false, usage: null, extraSections: [],
     exports: [], subpaths: [], generatedAt: null,
   };
@@ -193,7 +193,7 @@ test('See also states what the module builds on, from its own bare-* dependencie
 
 test('house-style fixes (no "e.g."/"i.e."/optional plurals) apply to describe text, usage blocks, and seeAlso', () => {
   const base: BareModel = {
-    name: 'thing', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
+    name: 'thing', version: '1.0.0', description: null, repoUrl: null,
     npmUrl: '', minBare: null, native: false, dependencies: [], extraSections: [],
     exports: [], subpaths: [], generatedAt: null,
     usage: 'Accepts a flag (e.g. `--verbose`).',
@@ -209,7 +209,7 @@ test('house-style fixes (no "e.g."/"i.e."/optional plurals) apply to describe te
 test('thin property-only class renders as a shape block, not expanded methods', () => {
   const ex = extract('thin.d.ts');
   const model: BareModel = {
-    name: 'thin', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
+    name: 'thin', version: '1.0.0', description: null, repoUrl: null,
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: ex, subpaths: [], generatedAt: null,
   };
@@ -222,7 +222,7 @@ test('thin property-only class renders as a shape block, not expanded methods', 
 test('a thin class shape block also renders a layout describe override (was silently dropped)', () => {
   const ex = extract('thin.d.ts');
   const model: BareModel = {
-    name: 'thin', version: '1.0.0', description: null, repoUrl: null, proseSource: 'npm',
+    name: 'thin', version: '1.0.0', description: null, repoUrl: null,
     npmUrl: '', minBare: null, native: false, dependencies: [], usage: null, extraSections: [],
     exports: ex, subpaths: [], generatedAt: null,
   };
@@ -468,100 +468,4 @@ test('layout description replaces the package.json one, and patch can target See
   assert.match(mdx, /^description: "Scans for things"$/m);
   assert.match(mdx, /— Scans for things\./);
   assert.match(mdx, /^- Builds on \[`bare-events`\]/m);
-});
-
-const pageOf = (over: Partial<BareModel> = {}, layout: Parameters<typeof renderPage>[1] = null): string =>
-  renderPage(
-    {
-      name: 'bare-fs', version: '1.0.0', description: 'bare-fs', repoUrl: null, npmUrl: '', minBare: null,
-      native: false, dependencies: [], usage: null, extraSections: [], exports: [], subpaths: [], generatedAt: null,
-      ...over,
-    },
-    layout,
-  ).mdx;
-
-test('soft-wrapped lines of a paragraph are joined; lists, fences and blank lines are kept', () => {
-  const mdx = documentedPage({
-    describe: {
-      Plain: 'First line of a paragraph,\nwrapped onto a second.\n\n- an item,\n  wrapped too\n- another item\n\n```js\nkeep\nthese lines\n```',
-    },
-  });
-  const plain = mdx.slice(mdx.indexOf('#### `Plain`'));
-  assert.match(plain, /First line of a paragraph, wrapped onto a second\.\n\n/);
-  assert.match(plain, /- an item, wrapped too\n- another item\n/);
-  assert.match(plain, /```js\nkeep\nthese lines\n```/);
-});
-
-test('a heading is qualified with as little of its scope as keeps it unique', () => {
-  const headingsOf = (subpaths: BareModel['subpaths']) =>
-    [...pageOf({ exports: extract('scoped.d.ts'), subpaths }).matchAll(/^#### `([^`]*json[^`]*)`/gm)].map((m) => m[1]);
-
-  // The class name is enough.
-  assert.deepEqual(headingsOf([{ name: 'bare-fs/stream', exports: extract('reader.d.ts') }]), [
-    'Body.json(): string',
-    'Other.json(): string',
-    'Reader.json(): string',
-  ]);
-
-  // A subpath that has a `Body` of its own: the class name no longer tells them apart, so the subpath joins it.
-  const headings = headingsOf([{ name: 'bare-fs/web', exports: extract('scoped.d.ts') }]);
-  assert.deepEqual(headings, ['Body.json(): string', 'Other.json(): string', 'web.Body.json(): string', 'web.Other.json(): string']);
-  assert.equal(new Set(headings).size, headings.length, 'no heading repeats, so no anchor does');
-
-  // Each entry takes only the qualifier it needs: `Reader` is unique by its class name alone.
-  assert.deepEqual(
-    headingsOf([
-      { name: 'bare-fs/web', exports: extract('scoped.d.ts') },
-      { name: 'bare-fs/stream', exports: extract('reader.d.ts') },
-    ]),
-    ['Body.json(): string', 'Other.json(): string', 'web.Body.json(): string', 'web.Other.json(): string', 'Reader.json(): string'],
-  );
-});
-
-test('a layout description replaces the package one in the frontmatter and the intro', () => {
-  const mdx = pageOf({}, { description: 'File system access for Bare' });
-  assert.match(mdx, /^description: "File system access for Bare"$/m);
-  assert.match(mdx, /— File system access for Bare\./);
-});
-
-test('a parity note continues the Node.js sentence', () => {
-  assert.match(
-    pageOf({}, { parityNote: 'it adds `watch()` and drops callbacks.' }),
-    /Mirrors the Node\.js \[`fs`\]\(https:\/\/nodejs\.org\/api\/fs\.html\) module: it adds `watch\(\)` and drops callbacks\.\n/,
-  );
-  assert.match(pageOf(), /module\.\n/, 'no note, no colon');
-});
-
-test('a layout patch edits the usage block and a README section, and must hit exactly once', () => {
-  const base = { usage: '```js\nfs.read(10)\nfs.read(20)\n```', extraSections: [{ heading: 'CLI', body: 'Run `fs-cli`.' }] };
-  const mdx = pageOf(base, {
-    patch: [
-      { in: 'usage', from: 'fs.read(10)', to: 'fs.read({ size: 10 })' },
-      { in: 'CLI', from: 'Run `fs-cli`.', to: 'Run `fs-cli --help`.' },
-    ],
-  });
-  assert.match(mdx, /fs\.read\(\{ size: 10 \}\)/);
-  assert.match(mdx, /Run `fs-cli --help`\./);
-  assert.throws(() => pageOf(base, { patch: [{ in: 'usage', from: 'not there', to: 'x' }] }), /matches 0 times/);
-  assert.throws(() => pageOf(base, { patch: [{ in: 'usage', from: 'fs.read(', to: 'x' }] }), /matches 2 times/);
-  assert.throws(() => pageOf(base, { patch: [{ in: 'Elsewhere', from: 'a', to: 'b' }] }), /no block for/);
-});
-
-test('an interface keyed by an exported symbol keeps that member; a well-known symbol is left out', () => {
-  const protocol = byName(extract('symbolkeys.d.ts'), 'Protocol');
-  const shape = protocol?.signatures[0] ?? '';
-  assert.match(shape, /readonly \[handle\]: unknown/);
-  assert.match(shape, /\[accept\]\?\(\): void/);
-  assert.match(shape, /size: number/);
-  assert.doesNotMatch(shape, /Symbol\.iterator/);
-});
-
-test('an autolink becomes a Markdown link: an org repository by its name, any other URL as itself', () => {
-  const mdx = documentedPage({
-    describe: { Plain: 'Built with <https://github.com/holepunchto/bare-build> and described at <https://example.com/a_b>; `<https://kept.example>` stays in code.' },
-  });
-  const plain = mdx.slice(mdx.indexOf('#### `Plain`'));
-  assert.match(plain, /Built with \[`bare-build`\]\(https:\/\/github\.com\/holepunchto\/bare-build\) and/);
-  assert.match(plain, /described at \[https:\/\/example\.com\/a_b\]\(https:\/\/example\.com\/a_b\);/);
-  assert.match(plain, /`<https:\/\/kept\.example>` stays in code/);
 });

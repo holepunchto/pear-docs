@@ -27,10 +27,6 @@ const layout: Layout = {
     'Registry.setDefaultLabels': {
       labels: "Name/value pairs, for example `{ defaultLabel: 'value', anotherLabel: 'value 2' }`.",
     },
-    'Pushgateway.constructor': {
-      options:
-        'Extra options, merged directly into the underlying `http`/`https` request — for example `timeout` or a keep-alive `agent`. `requireJobName` (default `true`) controls whether `push()`/`pushAdd()`/`delete()` require a `jobName`; set it to `false` for gateways that don\'t group by job name, such as the [Gravel Gateway](https://github.com/sinkingpoint/prometheus-gravel-gateway).',
-    },
   },
   returns: {
     'Registry.getMetricsAsArray': 'All registered metrics as plain objects.',

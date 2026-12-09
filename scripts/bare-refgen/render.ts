@@ -34,10 +34,6 @@ interface Ctx {
   typeAnchors: Map<string, string>;
   /** 'mdx' for the docs page; 'readme' for a plain-markdown upstream README. */
   target: 'mdx' | 'readme';
-  /** Anchors of the page's extra sections, which API prose may link to. */
-  sectionAnchors?: Set<string>;
-  /** Class name → its description, shown under the class's group heading when the class is listed member by member. */
-  classIntros: Map<string, string>;
 }
 
 interface Entry {
@@ -56,13 +52,7 @@ interface Entry {
 
 // ---- small helpers -------------------------------------------------------
 
-/** An inline code span. Content with backticks of its own (a template literal type) needs a longer fence, or what follows spills out of the span. */
-const code = (s: string) => {
-  const runs = s.match(/`+/g);
-  if (!runs) return `\`${s}\``;
-  const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1);
-  return `${fence} ${s} ${fence}`;
-};
+const code = (s: string) => `\`${s}\``;
 
 /**
  * House-style fixes for prose that flows through verbatim from upstream
@@ -76,50 +66,6 @@ function houseStyle(text: string): string {
     .replace(/\be\.g\.\s*/gi, 'for example ')
     .replace(/\bi\.e\.\s*/gi, 'that is ')
     .replace(/\b(\w+)\(s\)/g, '$1s');
-}
-
-/**
- * `<https://…>` is a link in CommonMark but starts a JSX element in MDX, so it
- * becomes a Markdown link. A repository of the org reads as its name rather
- * than as its address.
- */
-function autolinks(text: string): string {
-  return text.replace(/<(https?:\/\/[^\s>]+)>/g, (_m, url: string) => {
-    const repo = url.match(/^https:\/\/github\.com\/holepunchto\/([\w.-]+)\/?$/)?.[1];
-    return repo ? `[${code(repo)}](${url})` : `[${url}](${url})`;
-  });
-}
-
-/** A line that starts a block of its own, so the line before it ends a paragraph. */
-const BLOCK_START = /^\s*(?:[-*+]\s|\d+[.)]\s|>|\||#{1,6}\s|```|<)/;
-
-/**
- * Join the soft-wrapped lines of each paragraph. Upstream TSDoc is wrapped at a
- * fixed width for source readability, and that width moves from release to
- * release; it says nothing about the paragraphs. Blank lines, list items, table
- * rows, fences, hard breaks and everything inside a fence stay as written.
- */
-function reflow(text: string): string {
-  const out: string[] = [];
-  let fenced = false;
-  for (const line of text.split('\n')) {
-    const prev = out.length - 1;
-    const isFence = /^\s*```/.test(line);
-    const joins =
-      !fenced &&
-      !isFence &&
-      prev >= 0 &&
-      out[prev].trim() !== '' &&
-      !out[prev].endsWith('  ') &&
-      !out[prev].endsWith('\\') &&
-      !/^\s*```/.test(out[prev]) &&
-      line.trim() !== '' &&
-      !BLOCK_START.test(line);
-    if (joins) out[prev] = `${out[prev].trimEnd()} ${line.trim()}`;
-    else out.push(line);
-    if (isFence) fenced = !fenced;
-  }
-  return out.join('\n');
 }
 
 /**
@@ -162,7 +108,7 @@ function mdxProse(text: string, ctx: Ctx): string {
   if (ctx.target === 'readme') return text;
   return fixAnchorLinks(reflow(text), ctx)
     .split(/(`[^`]*`)/)
-    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(autolinks(seg)).replace(/[{}<]/g, (c) => `\\${c}`)))
+    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(seg).replace(/[{}<]/g, (c) => `\\${c}`)))
     .join('');
 }
 
@@ -181,7 +127,7 @@ function mdxProse(text: string, ctx: Ctx): string {
 function fixAnchorLinks(text: string, ctx: Ctx): string {
   const knownAnchors = new Set(ctx.typeAnchors.values());
   return text.replace(/\[(`[^`]+`|[^\]]+)\]\(#([^)]+)\)/g, (match, label: string, anchor: string) => {
-    if (knownAnchors.has(anchor) || ctx.sectionAnchors?.has(anchor)) return match;
+    if (knownAnchors.has(anchor)) return match;
     const bare = label.replace(/^`|`$/g, '');
     const known = ctx.typeAnchors.get(bare);
     // anything else stays for renderPage, which drops it only if no heading on the page has that anchor
@@ -201,7 +147,7 @@ function fixAnchorLinks(text: string, ctx: Ctx): string {
 function mdxSafeReadmeBlock(text: string): string {
   return text
     .split(/(^```[\s\S]*?^```$)/m)
-    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(autolinks(seg))))
+    .map((seg, i) => (i % 2 === 1 ? seg : houseStyle(seg.replace(/<(https?:\/\/[^\s>]+)>/g, '[$1]($1)'))))
     .join('');
 }
 
@@ -270,9 +216,8 @@ export function collapseType(type: string): string {
 function linkType(type: string, ctx: Ctx): string {
   const base = collapseType(type);
   if (ctx.target === 'readme') return code(base);
-  // Only split simple unions of atoms; leave anything with structure intact. A
-  // `[` that does not open `[]` starts a tuple, whose `|` must not split it.
-  if (/[{}()<>]|\[(?!\])/.test(base) || !base.includes('|')) return linkAtom(base, ctx);
+  // Only split simple unions of atoms; leave anything with structure intact.
+  if (/[{}()<>]/.test(base) || !base.includes('|')) return linkAtom(base, ctx);
   return base
     .split('|')
     .map((part) => linkAtom(part, ctx))
@@ -291,22 +236,15 @@ const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
  * (TS-native, machine-parseable), Default `—` when none. Reads better than
  * bullets for both humans and machines at any parameter count.
  */
-function paramTable(
-  params: BareParam[],
-  ctx: Ctx,
-  pd: Record<string, string>,
-  pdOverride: Record<string, string>,
-): string[] {
+function paramTable(params: BareParam[], ctx: Ctx, pd: Record<string, string>): string[] {
   const rows = params.map((p) => {
     const name = code(p.name + (p.optional && !p.default ? '?' : ''));
     const type = cell(linkType(p.type, ctx));
     const def = p.default ? cell(code(p.default)) : '—';
-    // `.d.ts` @param prose wins by default, same as describe/returns/throws —
-    // a manifest `params` entry only fills a gap the .d.ts left silent. An
-    // explicit `paramsOverride` entry still wins unconditionally: the escape
+    // A manifest entry wins even when the model already has text — the escape
     // hatch for upstream JSDoc prose that reads badly rendered raw, such as
     // an unescaped object-literal example breaking a table row or a lint rule.
-    const text = own(pdOverride, p.name) ?? p.description ?? own(pd, p.name) ?? '';
+    const text = own(pd, p.name) ?? p.description ?? '';
     const desc = text ? cell(mdxProse(text, ctx)) : '—';
     return `| ${name} | ${type} | ${def} | ${desc} |`;
   });
@@ -315,10 +253,6 @@ function paramTable(
 
 function paramDescs(ctx: Ctx, e: BareExport): Record<string, string> {
   return own(ctx.layout?.params, e.key, e.name) ?? {};
-}
-
-function paramDescOverrides(ctx: Ctx, e: BareExport): Record<string, string> {
-  return own(ctx.layout?.paramsOverride, e.key, e.name) ?? {};
 }
 
 /** The text shown inside the `####` heading (a signature, or a bare name). */
@@ -338,39 +272,6 @@ function headingText(e: BareExport, prefix: string): string {
   return keep.length ? `${keep.join('.')}.${text}` : text;
 }
 
-/**
- * The documented members of an interface or class-shaped type as a table.
- *
- * The shape block above lists names and types only: TSDoc on a property (an
- * option's default, what an event carries) is not part of a declaration's text,
- * so without this it never reaches the page. A row for each member that has a
- * description, from the model or from the layout, and no table when none does.
- */
-function propertyTable(e: BareExport, ctx: Ctx): string[] {
-  if (ctx.target !== 'mdx') return [];
-  const members = e.members.filter((m) => m.kind === 'property' || m.kind === 'method');
-  // By full key only: a bare name such as `open` would also pick up the text written for a method of that name.
-  const textOf = (m: BareExport) => m.description ?? own(ctx.layout?.describe, m.key) ?? null;
-  // The shape block above lists every member; a row here is for one that has something to say.
-  const documented = members.filter((m) => textOf(m));
-  if (documented.length === 0) return [];
-  const shape = e.signatures[0] ?? '';
-  // Declaration order, as in the shape block above; the model lists members alphabetically.
-  const at = (name: string) => {
-    const i = shape.search(new RegExp(`(^|\\n)\\s*(readonly\\s+)?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\??\\s*[:(]`));
-    return i === -1 ? Infinity : i;
-  };
-  const rows = documented.sort((a, b) => at(a.name) - at(b.name)).map((m) => {
-    const optional = new RegExp(`(^|\\n)\\s*(readonly\\s+)?${m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\?\\s*:`).test(shape);
-    const sig = m.signatures[0] ?? m.name;
-    const type =
-      m.kind === 'property' ? linkType(sig.replace(/^[^:]*:\s*/, ''), ctx) : code(collapseType(sig));
-    const text = textOf(m);
-    return `| ${code(m.name + (optional ? '?' : ''))} | ${cell(type)} | ${cell(mdxProse(text!, ctx))} |`;
-  });
-  return ['**Properties**', '', '| Property | Type | Description |', '| --- | --- | --- |', ...rows, ''];
-}
-
 // ---- rendering one exported symbol --------------------------------------
 
 function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, prefix = ''): string {
@@ -383,10 +284,7 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
   const heading = headingText(e, prefix);
   if (isType || longOrMultiline) {
     lines.push(`#### ${code(heading)}`, '');
-    // A long signature is shown in a fence instead of the heading; every
-    // overload goes in it, or all but the first would silently vanish.
-    const shown = callable && e.signatures.length > 1 ? e.signatures : [sig];
-    lines.push('```ts', ...shown, '```', '');
+    lines.push('```ts', sig, '```', '');
   } else {
     lines.push(`#### ${code(heading)}`, '');
   }
@@ -395,8 +293,6 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
 
   const desc = describe(ctx, e);
   if (desc) lines.push(mdxProse(desc, ctx), '');
-
-  if (e.kind === 'interface') lines.push(...propertyTable(e, ctx));
 
   if (callable && e.signatures.length > 1 && !longOrMultiline) {
     lines.push('Overloads:', '', '```ts', ...e.signatures, '```', '');
@@ -408,8 +304,7 @@ function renderSymbol(e: BareExport, ctx: Ctx, syncSibling: BareExport | null, p
 
   if (callable && e.params.length > 0) {
     const pd = paramDescs(ctx, e);
-    const pdOverride = paramDescOverrides(ctx, e);
-    lines.push('**Parameters**', '', ...paramTable(e.params, ctx, pd, pdOverride), '');
+    lines.push('**Parameters**', '', ...paramTable(e.params, ctx, pd), '');
   }
   const returnsDesc = callable ? returnsFor(ctx, e) : null;
   if (returnsDesc && e.returns) {
@@ -448,8 +343,6 @@ function renderClassShape(e: BareExport, ctx: Ctx): string {
   ];
   const desc = describe(ctx, e);
   if (desc) lines.push('', mdxProse(desc, ctx));
-  const table = propertyTable(e, ctx);
-  if (table.length > 0) lines.push('', ...table);
   return lines.join('\n');
 }
 
@@ -481,10 +374,6 @@ function buildEntries(exportsList: BareExport[], ctx: Ctx, defaultScope = ''): E
     switch (e.kind) {
       case 'class':
         if (shouldExpandClass(e)) {
-          // Skipped when the constructor entry below already says the same thing.
-          const intro = describe(ctx, e);
-          const ctor = e.members.find((m) => m.kind === 'constructor');
-          if (intro && !(ctor && describe(ctx, ctor)?.trim() === intro.trim())) ctx.classIntros.set(e.name, intro);
           for (const m of e.members) add(m, e.name, null, scopeIn(e.name));
         } else {
           entries.push({ key: e.key, name: e.name, group: 'Classes', scope: defaultScope, sync: null, ex: e, heading: e.name, mdx: renderClassShape(e, ctx) });
@@ -638,12 +527,10 @@ function groupByKind(entries: Entry[]): RenderedGroup[] {
   return ordered.map((title) => ({ title, entries: byGroup.get(title)! }));
 }
 
-function renderGroups(groups: RenderedGroup[], ctx: Ctx): string[] {
+function renderGroups(groups: RenderedGroup[]): string[] {
   const out: string[] = [];
   for (const g of groups) {
     out.push(`### ${g.title}`, '');
-    const intro = ctx.target === 'mdx' ? ctx.classIntros.get(g.title) : undefined;
-    if (intro) out.push(mdxProse(intro, ctx), '');
     for (const e of g.entries) out.push(e.mdx, '');
   }
   return out;
@@ -694,10 +581,8 @@ function intro(model: BareModel, layout: Layout | null): string {
   const out = [line];
   const node = nodeParityUrl(model.name);
   if (node) {
-    const note = layout?.parityNote?.trim();
-    out.push('', `Mirrors the Node.js [${code(nodeModuleName(model.name, node))}](${node}) module${note ? `: ${note}` : '.'}`);
+    out.push('', `Mirrors the Node.js [${code(nodeModuleName(model.name, node))}](${node}) module.`);
   }
-  for (const note of layout?.introNotes ?? []) out.push('', note.trim());
   out.push('', '```sh', `npm i ${model.name}`, '```');
   return out.join('\n');
 }
@@ -707,8 +592,8 @@ function nodeModuleName(name: string, url: string): string {
 }
 
 /** The `## API` heading, grouped body, and subpath sections — shared by both targets. */
-function collectEntries(ctx: Ctx) {
-  const { model } = ctx;
+function apiSection(ctx: Ctx): { lines: string[]; orphans: string[] } {
+  const { model, layout } = ctx;
   const mainEntries = buildEntries(model.exports, ctx);
   const subSections = model.subpaths
     .map((sub) => ({ sub, entries: buildEntries(sub.exports, ctx, subpathScope(sub.name)) }))
@@ -728,12 +613,12 @@ function collectEntries(ctx: Ctx) {
   if (mainEntries.length === 0) {
     lines.push('_This module ships no documented public exports in its type declarations._', '');
   }
-  lines.push(...renderGroups(groups, ctx));
+  lines.push(...renderGroups(groups));
 
   // Additional published entry points (bare-fs/promises, bare-stream/web, …).
   for (const { sub, entries } of subSections) {
     lines.push(`## \`${sub.name}\``, '');
-    lines.push(...renderGroups(groupByKind(entries), ctx));
+    lines.push(...renderGroups(groupByKind(entries)));
   }
   return { lines, orphans };
 }
@@ -821,6 +706,6 @@ export function renderPage(model: BareModel, layout: Layout | null): { mdx: stri
  * upstream README. No frontmatter, MDX components, or on-page cross-links.
  */
 export function renderReadmeApi(model: BareModel, layout: Layout | null): string {
-  const ctx: Ctx = { model, layout, typeAnchors: new Map(), target: 'readme', classIntros: new Map() };
+  const ctx: Ctx = { model, layout, typeAnchors: new Map(), target: 'readme' };
   return tidy(apiSection(ctx).lines.join('\n'));
 }
