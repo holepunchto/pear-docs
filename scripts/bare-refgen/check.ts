@@ -10,6 +10,7 @@
 // Run: npm run check:bare-refs   (reads generated/bare-refs/*/api-model.json)
 
 import { readFile, readdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { OUT_DIR } from './config';
 import { loadLayout, type Layout } from './layout';
@@ -114,6 +115,11 @@ async function compilesAsMdx(mdx: string): Promise<string | null> {
 }
 
 async function main(): Promise<void> {
+  if (!existsSync(OUT_DIR)) {
+    // The family has no generated output yet (e.g. pear, whose versions file is empty); nothing to validate.
+    console.log(`ℹ no generated refs at ${OUT_DIR}; nothing to check`);
+    return;
+  }
   const dirs = (await readdir(OUT_DIR, { withFileTypes: true }))
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
