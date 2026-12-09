@@ -16,11 +16,13 @@ npm i bare-stow
 ```
 
 <Callout type="warn">
-**Upgrading from 0.3.x.** Version 0.4.0 changed the arguments of an entry's `start()` and how `stow()` finds providers, and 0.4.2 changed what the package holding the entry depends on. Check these when you upgrade.
+**Upgrading from 0.3.x.** Version 0.4.0 changed the arguments of an entry's `start()`, how `stow()` and `link()` find providers, and what a provider looks like. Versions 0.4.2 and 0.4.3 changed what the package holding the entry depends on. Check these when you upgrade.
 
 - Without a `server`, `start()` receives `{ ipc }`, where 0.3.x passed the IPC stream itself, so `start(ipc, ready)` becomes `start({ ipc }, ready)`. When you boot an entry by hand, `ipc.run(fn, { ipc })` takes the same object. See [Usage](#usage).
 - `stow()` and `link()` no longer take `resolveTarget`, `resolveLanguage`, `resolveRPC` or `resolveTransform`. Pass the name of a built-in provider or a provider object, such as one you load yourself. The `bare-stow` command still loads a provider by name from a `bare-stow-<kind>-<name>` package. See [Providers](#providers).
-- From 0.4.2, `bare-stow` brings along `bare-stow-runtime`, `bare-rpc` and `compact-encoding`, so the package that holds the entry no longer needs to depend on them. Another RPC library still must be a dependency of that package.
+- `link()` takes an array of entries and throws for a single one, so `link(entry, target, out)` becomes `link([entry], target, out)`.
+- A provider of your own needs changes too. In the context that a target or an RPC library receives, `options` now holds the options of the target and `languageOptions` those of the language, where 0.3.x passed `targetOptions` and `options`, and `resources` is now `assets`. A `TargetLanguage` pins `languageOptions` instead of `options`. A target gives the parts of its profile that depend on the language or the options through `resolve()` instead of `Resolvable` values, `linking` merged into `linked`, which takes `false`, `'package'` or `'app'`, and `encoding` and `extension` are gone, because `format` is also the extension. See [Providers](#providers).
+- From 0.4.2, `bare-stow` brings along `bare-stow-runtime` and `bare-rpc`, and from 0.4.3 `compact-encoding`, so the package that holds the entry no longer needs to depend on them. Another RPC library still must be a dependency of that package.
 </Callout>
 
 ## Usage
@@ -139,7 +141,7 @@ Bundle the module graph rooted at `entry` for `target`, writing a harness packag
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `entry` | `URL` \| `string` | — | The entry module to bundle, as a URL, a `file:` URL string, or a path. |
-| `target` | `Target<any> \| TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
 | `out` | `URL` \| `string` | — | The directory to write the harness package to, as a URL, a `file:` URL string, or a path. |
 | `opts?` | [`StowOptions`](#stowoptions) | — | Options; see [`StowOptions`](#stowoptions). |
 
@@ -168,7 +170,7 @@ Bundle the module graph rooted at `entry` as `stow()` would for `target`, packed
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `entry` | `URL` \| `string` | — | The entry module to bundle, as a URL, a `file:` URL string, or a path. |
-| `target` | `Target<any> \| TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The bundling target: a `Target` object, or the name of a built-in target. |
 | `opts?` | [`BundleOptions`](#bundleoptions) | — | Options; see [`BundleOptions`](#bundleoptions). |
 
 **Throws**
@@ -189,9 +191,9 @@ Link the addons and assets of the graphs rooted at `entries` into a package at `
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `entries` | `(URL \| string)[]` | — | The entry modules of the graphs, each as a URL, a `file:` URL string, or a path. |
-| `target` | `Target<any> \| TargetName` | — | The target the graphs are stowed for, or the name of a built-in target. |
+| `target` | [`Target<any>`](#target) \| `TargetName` | — | The target the graphs are stowed for, or the name of a built-in target. |
 | `out` | `URL` \| `string` | — | The directory to write the package to, as a URL, a `file:` URL string, or a path. |
-| `opts?` | `LinkOptions` | — | Options; see `LinkOptions`. Pass the same as to `stow()` for each graph. |
+| `opts?` | [`LinkOptions`](#stowlinkoptions) | — | Options; see [`LinkOptions`](#stowlinkoptions). Pass the same as to `stow()` for each graph. |
 
 **Returns** `AsyncGenerator<StowArtifact>` — An async generator that yields each linked addon and asset, and then the module and manifest of the package.
 
@@ -242,7 +244,7 @@ type LanguageName = 'javascript' | 'kotlin' | 'python' | 'swift'
 type LanguageOptions = Record<string, unknown>
 ```
 
-Options resolved by a language from those given and passed to every provider generating code in that language. A target may pin some of them through `TargetLanguage.options`.
+Options resolved by a language from those given and passed to every provider generating code in that language. A target may pin some of them through `TargetLanguage.languageOptions`.
 
 #### `stow.LinkOptions`
 
@@ -376,18 +378,18 @@ interface Target<T extends object = TargetOptions> {
   languages: Record<string, TargetLanguage<T, any>>
   options?(given: TargetOptions): T
   resolve?(context: TargetResolveContext<T>): Partial<TargetProfile>
-  isolation: 'process' | 'thread'
+  isolation?: 'process' | 'thread'
   packing?: 'package' | 'app'
   linked?: false | 'package' | 'app'
   offload?: boolean | { addons?: boolean; assets?: boolean }
   format?: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'
   syntax?: CompressTarget
   modules?: LowerFormat
-  hosts: string[]
+  hosts?: string[]
 }
 ```
 
-A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package a bundle and boot it from a host in each of the languages it supports.
+A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package a bundle and boot it from a host in each of the languages it supports. The members of its profile are optional here, because `resolve()` may supply the parts that depend on the language or the options, but the merged profile must provide `isolation` and `hosts`.
 
 #### `TargetContext`
 
@@ -659,11 +661,15 @@ An artifact written by `stow()` or `stow.link()`, yielded once its file has been
 
 #### `javascript.language: Language<any>`
 
+The module exports the `javascript` language itself, not an object with a `language` property, so `require('bare-stow/language/javascript')` is the `Language`. `stow()` accepts it in place of its name.
+
 ## `bare-stow/language/kotlin`
 
 ### Constants and variables
 
 #### `kotlin.language: Language<any>`
+
+The module exports the `kotlin` language itself, not an object with a `language` property, so `require('bare-stow/language/kotlin')` is the `Language`. `stow()` accepts it in place of its name.
 
 ## `bare-stow/language/python`
 
@@ -671,11 +677,15 @@ An artifact written by `stow()` or `stow.link()`, yielded once its file has been
 
 #### `python.language: Language<any>`
 
+The module exports the `python` language itself, not an object with a `language` property, so `require('bare-stow/language/python')` is the `Language`. `stow()` accepts it in place of its name.
+
 ## `bare-stow/language/swift`
 
 ### Constants and variables
 
 #### `swift.language: Language<any>`
+
+The module exports the `swift` language itself, not an object with a `language` property, so `require('bare-stow/language/swift')` is the `Language`. `stow()` accepts it in place of its name.
 
 ## `bare-stow/target/bare-kit`
 
@@ -683,11 +693,15 @@ An artifact written by `stow()` or `stow.link()`, yielded once its file has been
 
 #### `bare-kit.target: Target<any>`
 
+The module exports the `bare-kit` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-kit')` is the `Target`. `stow()` and `link()` accept it in place of its name.
+
 ## `bare-stow/target/bare-sidecar`
 
 ### Constants and variables
 
 #### `bare-sidecar.target: Target<any>`
+
+The module exports the `bare-sidecar` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-sidecar')` is the `Target`. `stow()` and `link()` accept it in place of its name.
 
 ## `bare-stow/target/bare-worker`
 
@@ -695,17 +709,23 @@ An artifact written by `stow()` or `stow.link()`, yielded once its file has been
 
 #### `bare-worker.target: Target<any>`
 
+The module exports the `bare-worker` target itself, not an object with a `target` property, so `require('bare-stow/target/bare-worker')` is the `Target`. `stow()` and `link()` accept it in place of its name.
+
 ## `bare-stow/rpc/bare-rpc`
 
 ### Constants and variables
 
 #### `bare-rpc.rpc: RPC<any>`
 
+The module exports the `bare-rpc` RPC library itself, not an object with an `rpc` property, so `require('bare-stow/rpc/bare-rpc').languages` holds its generators for each language, as [Providers](#providers) shows. `stow()` accepts it in place of its name.
+
 ## `bare-stow/rpc/bare-rpc-schema`
 
 ### Constants and variables
 
 #### `bare-rpc-schema.rpc: RPC<any>`
+
+The module exports the `bare-rpc-schema` RPC library itself, not an object with an `rpc` property, so `require('bare-stow/rpc/bare-rpc-schema').languages` holds its generators for each language, as [Providers](#providers) shows. `stow()` accepts it in place of its name.
 
 ## Bundling
 
@@ -763,7 +783,7 @@ for await (const artifact of stow.link(entries, 'bare-kit', './ios/BareKitAddons
 }
 ```
 
-The language lays out the package and the target adds what loads the addons. For `bare-kit`, that's `bare-kit-swift` or `bare-kit-kotlin`. Changed in v0.3.8: it links bare-kit-swift `from: "2.4.0"`, which needs Xcode 16.3 or later, with the `JavaScriptCore` trait when `engine` is `'javascriptcore'`, and the latest 0.2.x release of bare-kit-kotlin, or of `bare-kit-kotlin-quickjs` when `engine` is `'quickjs'`. v0.3.7 linked bare-kit-swift `from: "2.3.0"` and bare-kit-kotlin `v0.2.+`. Earlier releases linked bare-kit-swift with a `from:` requirement, which also resolves to the latest 2.x release, and an exact bare-kit-kotlin release, usually `v0.2.2`, which builds Bare Kit 3.0.1. See [Bundled Bare version](/bare/reference/bare/bare-kit#bundled-bare-version). The assets go in a folder named by `stow.resources`, listed in a file of the same name with the `.assets` extension, which a Swift application copies into its bundle. `link()` takes the same options as `stow()`, except `client`, `base`, and `compress`.
+The language lays out the package and the target adds what loads the addons. For `bare-kit`, that's `bare-kit-swift` or `bare-kit-kotlin`. Changed in v0.4.2: it links bare-kit-swift `from: "2.6.0"`, which needs Xcode 16.3 or later, with the `JavaScriptCore` trait when `engine` is `'javascriptcore'`, and the latest 0.2.x release of bare-kit-kotlin, or of `bare-kit-kotlin-quickjs` when `engine` is `'quickjs'`. v0.3.13 to v0.4.1 linked bare-kit-swift `from: "2.5.0"`, v0.3.8 to v0.3.12 `from: "2.4.0"`, and v0.3.7 `from: "2.3.0"`, all with bare-kit-kotlin `v0.2.+`. Earlier releases linked bare-kit-swift with a `from:` requirement, which also resolves to the latest 2.x release, and an exact bare-kit-kotlin release, usually `v0.2.2`, which builds Bare Kit 3.0.1. See [Bundled Bare version](/bare/reference/bare/bare-kit#bundled-bare-version). The assets go in a folder named by `stow.resources`, listed in a file of the same name with the `.assets` extension, which a Swift application copies into its bundle. `link()` takes the same options as `stow()`, except `client`, `base`, and `compress`.
 
 ## Languages
 
@@ -791,7 +811,7 @@ asyncio.run(main())
 
 With an RPC client, `start()` takes the handlers for the requests and events of the bundle, so that they are registered before the bundle can send any.
 
-Changed in v0.3.6: the generated code depends on the releases of `bare-rpc` that support cancellation: `bare-rpc` 2.x and `bare-abort-controller` in the bundle and in a JavaScript harness, and `bare-rpc-swift` 3.x, `bare-rpc-kotlin` 0.6.x, or `bare-rpc` 0.3.x for Python in a harness in those languages. See [Changes in v2.0.0](/bare/reference/bare/modules/bare-rpc#changes-in-v200) on the `bare-rpc` page.
+Changed in v0.3.6: the generated code depends on the releases of `bare-rpc` that support cancellation: `bare-rpc` 2.x in the bundle and in a JavaScript harness, and `bare-rpc-swift` 3.x, `bare-rpc-kotlin` 0.6.x, or `bare-rpc` 0.3.x for Python in a harness in those languages. Versions 0.3.6 to 0.3.12 also depended on `bare-abort-controller` in the bundle and in a JavaScript harness, which v0.3.13 dropped. See [Changes in v2.0.0](/bare/reference/bare/modules/bare-rpc#changes-in-v200) on the `bare-rpc` page.
 
 #### `javascript`
 
