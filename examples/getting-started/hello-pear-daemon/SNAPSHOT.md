@@ -43,8 +43,11 @@ Every file is byte-identical to upstream at the commit above, with two exception
 
 - `bare-build` is `^2.2.0` instead of upstream's `^1.0.1`, and the six `make:*` scripts pass
   `--format executable` where upstream passes `--standalone`, as bare-build 2 requires.
-  `package-lock.json` was regenerated with `npm install --package-lock-only` to match, which moved
-  `bare-build` and its dependencies. bare-build 2 also writes each executable into a folder of its own
+  `package-lock.json` was regenerated with `npm install --package-lock-only` to match. Besides
+  `bare-build` and its own dependencies, that moved runtime packages it shares with the app:
+  `bare-addon-resolve` 1.11.0 to 1.12.0, `bare-bundle` 1.11.0 to 1.12.0, `bare-module-lexer` 1.7.0
+  to 1.9.0, and the new `bare-host-parser` 1.0.0. The executables embed Bare 1.40.0 instead of
+  1.35.0. bare-build 2 also writes each executable into a folder of its own
   inside `--out` (`out/darwin-arm64/darwin/hello-pear-daemon`, `out/linux-x64/linux-x64/hello-pear-daemon`),
   where upstream's 1.x wrote `out/<host>/hello-pear-daemon`. `scripts/make.js` only runs the npm
   scripts, so it needed no change, and the upstream `README.md` is unchanged. Once upstream moves to

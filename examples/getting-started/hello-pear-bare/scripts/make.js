@@ -29,8 +29,7 @@ const isWindows = os.platform() === 'win32'
 const out = path.join('.', 'out', 'make')
 const appName = pkg.productName || pkg.name
 const bin = host.startsWith('win32-') ? appName + '.exe' : appName
-// bare-build writes an executable into a folder of its own: all of macOS in `darwin`,
-// any other host in a folder named after it.
+// bare-build 2 writes macOS executables to `darwin`, others to a folder named after the host.
 const hostDir = host.startsWith('darwin-') ? 'darwin' : host
 const cleanup = []
 

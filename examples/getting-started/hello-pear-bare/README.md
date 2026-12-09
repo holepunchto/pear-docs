@@ -32,8 +32,11 @@ Preserve these when refreshing; they are intentional, not drift:
   `--darwin-hardened-runtime` and `--win32-thumbprint`, and reads the executable from the folder
   that bare-build 2 writes it into (`out/make/darwin/` on macOS, `out/make/<host>/` elsewhere)
   instead of straight from `out/make`. The lockfile was regenerated with
-  `npm install --package-lock-only`, which moved `bare-build` and its dependencies. Keep this when
-  refreshing until upstream moves to bare-build 2, then take upstream's files and drop it.
+  `npm install --package-lock-only`. Besides `bare-build` and its own dependencies, that moved
+  runtime packages it shares with the app: `bare-addon-resolve` 1.11.0 to 1.12.0,
+  `bare-module-lexer` 1.7.0 to 1.9.0, and the new `bare-host-parser` 1.0.0. The executable also
+  embeds Bare 1.40.0 instead of 1.37.1. Keep this when refreshing until upstream moves to
+  bare-build 2, then take upstream's files and drop it.
 - **`workers/main.js` omits upstream's two-line source header.** Upstream inlines the worker (its
   `npm run inline-worker` script runs `inline-worker-module` over the `hello-pear-worker` package),
   so its file starts with `// https://github.com/holepunchto/hello-pear-worker v1.2.0` and a blank

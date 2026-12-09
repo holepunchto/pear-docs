@@ -43,9 +43,13 @@ Preserve these when refreshing; they are intentional, not drift:
 
 - **`bare-build` is on 2.x.** Upstream still depends on `bare-build` `^1.0.2` and passes
   `--standalone`. In this copy `package.json` depends on `^2.2.0` and its six `make:*` scripts pass
-  `--format executable`; `package-lock.json` was regenerated with `npm install --package-lock-only`,
-  which moved `bare-build` and its dependencies; and the comment in `workers/qvac.js` names
-  `bare-build --format executable`. Upstream's `scripts/make.js` is also vendored here, which the
+  `--format executable`; and `package-lock.json` was regenerated with
+  `npm install --package-lock-only`. Besides `bare-build` and its own dependencies, that moved
+  runtime packages: `bare-crypto` 1.15.4 to 1.17.0, which `@qvac/inference` and `@qvac/rag` load,
+  `bare-addon-resolve` 1.11.0 to 1.12.0, `bare-bundle` 1.11.0 to 1.12.0, `bare-module-lexer`
+  1.7.0 to 1.9.0, and the new `bare-host-parser` 1.0.0. The executable also embeds Bare 1.40.0
+  instead of 1.35.0. The built binary starts, but inference in it has not been tested with these
+  versions. Upstream's `scripts/make.js` is also vendored here, which the
   earlier snapshot left out. It differs from upstream in the same way as the `hello-pear-bare`
   snapshot: `--format executable`, the bare-build 2 signing flags (`--win32-thumbprint`,
   `--darwin-hardened-runtime`, `--darwin-application-identity`), and the path of the executable it
