@@ -36,8 +36,7 @@ if (target in targets === false) {
 
 const { hosts, out } = targets[target]
 
-// The iOS device and simulators span more than one operating system, so they are linked into
-// one XCFramework.
+// The iOS device and simulators are different operating systems, so they need an XCFramework.
 for await (const _ of link(worklets, { hosts, out, xcframework: target === 'ios' })) {
   // Nothing to do; the generator does the linking.
 }
