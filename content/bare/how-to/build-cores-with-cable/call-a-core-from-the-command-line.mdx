@@ -1,0 +1,163 @@
+---
+title: "Call a core from the command line"
+description: "Run a core on your machine, send it requests with cable call, read the replies, and pass the fields of a schema as arguments, without building an app."
+docType: how-to
+product: bare
+schemaType: TechArticle
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps'
+
+`cable run` and `cable call` start a core on your machine in a sidecar, so you can try its commands before an app exists. This guide runs a core, sends it requests, and passes the fields of a schema as arguments. It assumes you have [set up Cable in an app](/bare/how-to/build-cores-with-cable/set-up-cable-in-an-app), or created a core of its own.
+
+<include>../../../_snippets/_cable-prerelease-callout.mdx</include>
+
+<Steps>
+
+<Step>
+
+### Send a request to a core without a schema
+
+For a core without a schema, the command is a number, and the data is sent as it is, as one argument. The core from `cable init` answers request `1` with what it was sent:
+
+```console skip="install-instruction"
+npx cable call 1 'Hello there'
+```
+
+```console skip="sample-output"
+Hello there
+```
+
+Replies go to stdout, each value of a stream on a line of its own, and everything else goes to stderr, so that stdout holds only the replies. This makes `cable call` safe to use in a script.
+
+If an app has more than one core, choose one with `--core`, or `-c`:
+
+```console skip="install-instruction"
+npx cable call --core push 1 'Hello there'
+```
+
+</Step>
+
+<Step>
+
+### Send many requests in one run
+
+Without a command, each line read from stdin is a request, as a command followed by its data, with the arguments quoted as in a shell:
+
+```console skip="install-instruction"
+printf '1 one\n1 two\n' | npx cable call
+```
+
+```console skip="sample-output"
+one
+two
+```
+
+</Step>
+
+<Step>
+
+### List the commands of a core with a schema
+
+For a core with a [schema](/bare/reference/bare/cable#cores), the command is its name in the schema, in kebab-case or camelCase. `--list` prints the commands that the core answers and those it sends to the app, as signatures, and the types of the schema, without running the core:
+
+```console skip="install-instruction"
+npx cable call --list
+```
+
+```console skip="sample-output"
+What my-schema answers
+  echo(string): string
+```
+
+</Step>
+
+<Step>
+
+### Call a command by name
+
+Give the data of a `string` or a `buffer` as it is:
+
+```console skip="install-instruction"
+npx cable call echo 'Hello there'
+```
+
+```console skip="sample-output"
+Hello there
+```
+
+The data is checked against the schema before the core starts, so data that doesn't fit fails with a message that says so, such as when none is given:
+
+```console skip="install-instruction"
+npx cable call echo
+```
+
+```console skip="sample-output"
+cable: 'echo' takes string
+```
+
+</Step>
+
+<Step>
+
+### Pass the fields of a struct
+
+The data of a struct, a variant or a record can be given as fields, one argument each, much as with [HTTPie](https://httpie.io/docs/cli/request-items). For a core with a command `add-todo` that takes a struct:
+
+```console skip="snippet-illustration"
+cable call add-todo title="Buy milk" priority=2 tags:='["home"]' author.name=Ada
+```
+
+| Field | Value |
+| :-- | :-- |
+| `name=value` | Text for a field of text, a number for one of numbers, and `true` or `false` for a boolean. |
+| `name:=json` | JSON, for a field of any type, such as an array or an object. |
+| `name=@file` | The text of a file, as for `=`. |
+| `name:=@file` | The JSON of a file. |
+| `a.b=value` | A field of a nested object. |
+
+The data can also be given whole, as one argument: as JSON, or as it is for a `string` or a `buffer`. `@file` reads it from a file and `-` from stdin. A value that starts with `@` is given as it is by starting it with `\@`:
+
+```console skip="snippet-illustration"
+cable call add-todo @todo.json
+```
+
+Data that starts with `-`, other than a negative number or `-` itself, goes after `--`, as it would otherwise be read as a flag.
+
+</Step>
+
+<Step>
+
+### Watch what the core sends
+
+A core can send the app requests and events of its own. `cable call` prints what the core sends to stderr as it arrives, marked with `<-`, and refuses its requests, as there is no app to answer them. After the replies, the core stops. To keep it running to see what it sends later, pass `--wait` and press Ctrl+C to stop it:
+
+```console skip="install-instruction"
+npx cable call --wait echo 'Hello there'
+```
+
+Commands that stream their request can't be sent.
+
+</Step>
+
+</Steps>
+
+## Run a core without sending anything
+
+`cable run` starts a core in a sidecar, through a harness of its own in `.cache/cable`, and prints what it prints until it exits or you press Ctrl+C, which stops it:
+
+```console skip="install-instruction"
+npx cable run
+```
+
+```console skip="sample-output"
+Starting my-core
+Started my-core
+```
+
+The core is the only one, unless you pick one with `--core`.
+
+## See also
+
+- [`cable call`](/bare/reference/bare/cable#cable-call)—its flags and the whole field syntax.
+- [Test a core](/bare/how-to/build-cores-with-cable/test-a-core)—check the same commands in a test.

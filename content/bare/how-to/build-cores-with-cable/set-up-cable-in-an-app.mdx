@@ -1,0 +1,176 @@
+---
+title: "Set up Cable in an app"
+description: "Add Cable to an app, build its core for the platforms you ship to, start the core from the app, and keep the build working after a fresh clone and in CI. Or create a core of its own to share between apps."
+docType: how-to
+product: bare
+schemaType: TechArticle
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps'
+
+This guide adds [Cable](/bare/reference/bare/cable) to an app that has no core yet, builds the core, and starts it from the app. It uses a Node.js app so that you can run every step as written. The steps are the same for the other targets, and what differs is how the app picks up the build, which is in [Wiring](/bare/reference/bare/cable#wiring).
+
+<include>../../../_snippets/_cable-prerelease-callout.mdx</include>
+
+<Steps>
+
+<Step>
+
+### Set up Cable
+
+Run `cable init` in the root of the app. It finds the platform of the app, writes `cable.config.js` with a core in `core.js`, adds `cable` to the development dependencies in `package.json`, and leaves `.cache` out of version control:
+
+```console skip="install-instruction"
+cd my-app
+npx cable init
+```
+
+```console skip="sample-output"
+Set up Cable for Node.js in .
+
+  npm install
+  npx cable build
+```
+
+If Cable can't tell which platforms you ship to, or you ship to more than one, name them with `--target`, once for each. The Android, JVM, React Native and Expo targets also need an identifier for the app, such as `com.example.app`, which names the Kotlin packages of its cores. Cable reads it from the Android project or the Expo config when it can, and otherwise you pass `--identifier`:
+
+```console skip="install-instruction"
+npx cable init --target ios --target android --identifier com.example.app
+```
+
+</Step>
+
+<Step>
+
+### Look at what it wrote
+
+`cable.config.js` lists the core and the targets to build it for. The core is a module that exports `start()`, which receives the IPC stream and an RPC instance bound to it:
+
+```js skip="snippet-illustration"
+// cable.config.js
+module.exports = {
+  cores: { core: './core.js' },
+  targets: {
+    node: { out: 'cable/node' }
+  }
+}
+```
+
+```js skip="snippet-illustration"
+// core.js
+module.exports = function start({ rpc }) {
+  rpc.respond(1, (req, data) => data)
+}
+```
+
+The core answers request `1` by sending back what it was sent. Replace it with your own logic, in this file or in modules it requires.
+
+</Step>
+
+<Step>
+
+### Install and build the core
+
+Install the development dependency that `cable init` added, then build the core:
+
+```console skip="install-instruction"
+npm install
+npx cable build
+```
+
+```console skip="sample-output"
+Building core for Node.js into cable/node/cores/core
+Added core to package.json
+Run npm install to install them
+```
+
+`cable build` writes the core as a package in `cable/node/cores/core`, and for a Node.js app it also adds that package to the dependencies in `package.json`. Install it:
+
+```console skip="install-instruction"
+npm install
+```
+
+</Step>
+
+<Step>
+
+### Start the core from the app
+
+The harness that Cable generated starts the core and gives the app its IPC stream and an RPC client. Import it by the name of the core:
+
+```js skip="snippet-illustration"
+// app.js
+const { start } = require('core')
+
+async function main() {
+  const { rpc, ipc } = await start()
+
+  const req = rpc.request(1)
+  req.send('hello from the app')
+
+  console.log((await req.reply()).toString())
+
+  await ipc.terminate()
+}
+
+main()
+```
+
+```console skip="install-instruction"
+node app.js
+```
+
+```console skip="sample-output"
+hello from the app
+```
+
+For an iOS, Android or React Native app, the build is added to the app in a different way, such as a Swift package or a Gradle include. [Wiring](/bare/reference/bare/cable#wiring) lists what each target needs and what is left for you to do by hand.
+
+</Step>
+
+<Step>
+
+### Commit the build, and rebuild after a clone
+
+Commit what Cable writes to `cable`. It holds the packages that the app depends on, while a `.gitignore` that Cable writes next to them keeps out what `cable build` builds, such as the bundles and the addons. So run `cable build` after a fresh clone, and in CI before the app is built.
+
+`cable doctor` checks what is missing, such as a core that isn't built yet or a dependency that a core imports:
+
+```console skip="install-instruction"
+npx cable doctor
+```
+
+```console skip="sample-output"
+Project
+  ok    cable.config.js loads
+  ok    Core 'core' finds what it imports
+Node.js
+  ok    The cores and their resources are built
+  ok    package.json depends on the cores
+```
+
+</Step>
+
+</Steps>
+
+## Create a core to share between apps
+
+If the core belongs to no app, such as one that several apps share, create it as a package of its own instead of adding Cable to an app:
+
+```console skip="install-instruction"
+npx cable create my-core --target ios --target android
+```
+
+`cable create` builds for `node` unless you name targets. For `android`, the identifier names the Kotlin packages of the core. Without `--identifier`, Cable uses `com.example.<name>` and tells you to change it in `cable.config.js` before you ship.
+
+The package is itself the core, so `cable build` writes the build to `cable/<target>` and wires nothing into an app. Each app adds that build as a dependency in the way its platform expects.
+
+## Declare the commands in a schema
+
+To name and type the commands of a core on both sides, create it with a [`bare-rpc-schema`](https://github.com/holepunchto/bare-rpc-schema) schema. `cable init --schema` and `cable create --schema` start a core with one, and the [Cable reference](/bare/reference/bare/cable#cores) describes how a schema is set and used. See [Call a core from the command line](/bare/how-to/build-cores-with-cable/call-a-core-from-the-command-line) to try one without an app.
+
+## See also
+
+- [Reload a core while you develop](/bare/how-to/build-cores-with-cable/reload-a-core-while-you-develop)—refresh the core in the running app as its files change.
+- [Test a core](/bare/how-to/build-cores-with-cable/test-a-core)—run the commands of the core in Bare, then on the engine of each platform.
+- [Cable reference](/bare/reference/bare/cable)—the commands, the configuration, the targets and their wiring.

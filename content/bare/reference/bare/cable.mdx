@@ -1,0 +1,272 @@
+---
+title: "Cable"
+description: "Reference for Cable, the opinionated frontend over bare-stow: its commands, the cable.config.js options, the targets and how each is wired into an app, and its exported API."
+seoTitle: "Cable Reference: Commands, Config and Targets"
+docType: reference
+product: bare
+schemaType: APIReference
+---
+
+[`cable`](https://github.com/holepunchto/cable) builds the Bare cores of an app with [`bare-stow`](/bare/reference/bare/modules/bare-stow), and wires them into apps written for iOS, macOS, Android, the JVM, React Native, Expo, Pear, Python, Node.js, Electron and Bare. For how it relates to `bare-stow` and the tools beneath it, see [Cable and the Bare tooling ladder](/bare/explanation/cable-and-the-tooling-ladder). For tasks, see [Build cores with Cable](/bare/how-to/build-cores-with-cable).
+
+<include>../../../_snippets/_cable-prerelease-callout.mdx</include>
+
+```sh
+npm i [-g] cable
+```
+
+## Cores
+
+A core is a module that exports a `start()` function, as described by `bare-stow`. It receives `{ ipc, rpc }`, with the IPC stream and a [`bare-rpc`](/bare/reference/bare/modules/bare-rpc) instance bound to it, and may return a `stop()` to run before it exits:
+
+```js
+module.exports = function start({ rpc }) {
+  rpc.respond(1, (req, data) => data)
+}
+```
+
+A core can declare its commands in a [`bare-rpc-schema`](https://github.com/holepunchto/bare-rpc-schema) schema instead, so that they are named and typed in the core and in the app alike. Set the schema in `cable.config.js` as a schema or as the path of a module that exports one. The app takes the first role of the schema and the core takes the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
+
+```js
+const Schema = require('bare-rpc-schema')
+
+const schema = new Schema({ roles: ['host', 'core'] })
+
+schema.request('echo', { server: 'core', request: 'string', response: 'string' })
+
+module.exports = schema
+```
+
+```js
+module.exports = function start({ rpc }) {
+  rpc.handle({
+    echo(text) {
+      return text
+    }
+  })
+}
+```
+
+The harness of the core binds the class of the role of the app in every language, so the app calls `core.rpc.echo("hello")` in Swift, and the equivalent in the other languages. A change to the schema changes the harness, so run `cable build` again, or restart `cable dev`, and build the app again.
+
+## Configuration
+
+The cores of an app are configured in `cable.config.js`, which exports an object or a function that returns one. It is a CommonJS or an ES module, as `package.json` makes `.js` files, which is how `cable init` writes it. The function is called with `{ mode }`, the command the cores are configured for, such as `build`. The type of the config, which lists the modes and the options of every target, is exported from `cable/config`:
+
+```js
+/** @type {import('cable/config').Config} */
+module.exports = ({ mode }) => ({
+  cores: { core: './core.js', push: './push.js' },
+  targets: {
+    ios: { out: './ios/cores', options: { engine: 'javascriptcore' } },
+    android: { out: './android/cores', options: { identifier: 'com.example.app' } }
+  },
+  obfuscate: mode === 'build' && { level: 'high' }
+})
+```
+
+| Option | Default | Description |
+| :-- | :-- | :-- |
+| `cores` | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens. Each is its entry, or `{ entry, schema }`. |
+| `core` | None | The options of the core when there is no `cores`, as `{ entry, schema }`, where `entry` defaults to `main` of `package.json`. |
+| `targets` | None, so at least one must be set | The targets to build the cores for, keyed by their names, each with an `out` directory and `options`. |
+| `obfuscate` | `true` for `build`, otherwise `false` | Whether to obfuscate the cores with [`bare-stow-transform-obfuscate`](https://github.com/holepunchto/bare-stow-transform-obfuscate), or its options. Not for `bare`. |
+| `transforms` | `[]` | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated. Not for `bare`. |
+| `grace` | `5000` | How long a core may take to stop when `cable dev` starts it again, in milliseconds, before it is left behind and the new one starts anyway. |
+
+Without `cores`, the package is a single core, such as a core shared by several apps, and `core` sets its options.
+
+## Targets
+
+Each core is written as a package of its own to `<out>/cores/<core>`, which the app depends on. The cores are kept apart from what Cable writes next to them, so that no name of a core can clash with it. Where the target supports it, cores run in a worklet with [Bare Kit](/bare/reference/bare/bare-kit), and the addons and assets of every core are linked once into a package of resources, which the app also depends on.
+
+| Target | Runs in | Options | Resources |
+| :-- | :-- | :-- | :-- |
+| `ios` | Worklet | `engine`: `'v8'` or `'javascriptcore'` | `<out>/CableResources` |
+| `macos` | Worklet | `engine`: `'v8'` or `'javascriptcore'` | `<out>/CableResources` |
+| `android` | Worklet | `identifier`, required, and `engine`: `'v8'` or `'quickjs'` | `<out>/cable-resources` |
+| `jvm` | Worklet | `identifier`, required | None, as each core brings its own |
+| `react-native` | Worklet | `identifier`, required, `ios.engine` and `android.engine`, as for `ios` and `android` | `<out>/ios/CableResources` and `<out>/android/cable-resources` |
+| `expo` | Worklet | As for `react-native` | As for `react-native` |
+| `pear` | Sidecar | None | None |
+| `python` | Sidecar | None | None |
+| `node` | Sidecar | `module`: `'esm'` or `'cjs'` | None |
+| `electron` | Sidecar | `module`: `'esm'` or `'cjs'` | None |
+| `bare` | Worker | `module`: `'esm'` or `'cjs'` | None |
+
+`identifier` is the identifier of the app, such as `com.example.app`. The Kotlin packages of the cores are named under it, such as `com.example.app.cable.core` for the core `core`, and the resources as `com.example.app.cable`. Cable starts the names of everything it writes for itself with `cable`, so a core can't be named `cable` or start with `cable-`.
+
+The `bare` target runs each core in a worker of [`bare-worker`](https://github.com/holepunchto/bare-worker) and leaves packing the core to the app. The package of the core holds a shim that boots the core from its source rather than a bundle, so the app packs the core along with its own modules and links its addons for every host it is built for. As the app packs the core, `obfuscate` and `transforms` don't apply to it.
+
+## Wiring
+
+`cable build` also wires the cores and the resources into the app, unless the package is itself the core. The app is pointed once at files that Cable writes to `out`, so that adding, renaming or removing a core doesn't change the app again:
+
+| Target | Wiring |
+| :-- | :-- |
+| `node`, `electron`, `bare`, `pear` | Each core is added to the dependencies in `package.json` as `"<core>": "file:<out>/cores/<core>"`, and removed again once it is gone. Run `npm install` after. |
+| `ios`, `macos` | `<out>/Package.swift` is a package with a single `Cable` library, which brings along every core and the resources. Add it to the app once in Xcode, with File > Add Package Dependencies > Add Local, and then `import Cable`. |
+| `android`, `jvm` | `<out>/include.gradle` includes every core and the resources in the Gradle build as `:cable:<name>`, and `<out>/dependencies.gradle` makes the app module depend on them. Cable applies them at the end of `settings.gradle` and the `build.gradle` of the app module. |
+| `react-native` | As for `node`, along with `react-native-bare-kit`, which React Native only links for the direct dependencies of the app. The resources are wired as for `ios` in `<out>/ios` and as for `android` in `<out>/android`. |
+| `expo` | As for `react-native`, though Expo generates the native projects with prebuild, so the config plugin of [`expo-cable`](https://github.com/holepunchto/expo-cable) wires the resources into them. Cable adds `expo-cable` to the plugins in `app.json`. Install it with `npm i -D expo-cable`. |
+| `python` | Left to the app, such as with `pip install -e <out>/cores/<core>`. Each core is installed as the distribution `cable-<core>` and imported as `<core>`. |
+
+What is left to do by hand is printed by `cable build` until it is done, and checked by `cable doctor`. As the cores are added to `package.json` under their own names, only one of the targets that add them can be set at a time. With more than one core, Swift names what they share by the module of the core, such as `CoreA.start()`.
+
+## Commands
+
+### `cable create`
+
+Creates a core of its own in a directory that is empty or doesn't exist yet, such as one shared between apps. It is built for `node`, unless told otherwise. With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+
+```console
+cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>] [--schema]
+```
+
+### `cable init`
+
+Sets Cable up in the app in the current directory. It writes `cable.config.js` with a core in `core.js`, adds `cable` to the development dependencies in `package.json`, creating it if there is none, and leaves `.cache` out of version control. The targets are those of the app, unless told otherwise:
+
+| Target | Found by |
+| :-- | :-- |
+| `expo` | `expo` in the dependencies of `package.json` |
+| `react-native` | `react-native` in the dependencies of `package.json` |
+| `pear` | `pear-runtime` in the dependencies of `package.json`, or a `pear` field |
+| `electron` | `electron` in the dependencies of `package.json` |
+| `node` | Any other `package.json` |
+| `ios`, `macos` | The SDK of an Xcode project, or the platforms of `Package.swift` |
+| `android` | A Gradle build that applies the Android plugin |
+| `jvm` | Any other Gradle build |
+| `python` | `pyproject.toml`, `setup.py` or `requirements.txt` |
+
+The identifier names the Kotlin packages of the cores. Unless told otherwise, it is the `android.package` of an Expo app or the `namespace` or `applicationId` of the Android project. With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+
+```console
+cable init [--target|-t <name>]... [--identifier <id>] [--schema]
+```
+
+### `cable add`
+
+Adds targets to `cable.config.js`, built into `cable/<target>`. The identifier is that of the targets already set, or that of the Android project, unless told otherwise.
+
+```console
+cable add <target>... [--identifier <id>]
+```
+
+### `cable dev`
+
+Builds the cores of every target for development, or only those given, and refreshes them in the running app as their files change. A development build is written where `cable build` writes the cores, so the app runs it without changes, and `cable build` puts the release build back. Press Ctrl+C to stop.
+
+```console
+cable dev [--target|-t <name>]... [--port <port>]
+```
+
+Each core of each target is served on a port of its own, counting up from `--port`, which defaults to 9300. The build reaches it over the loopback address, and for `ios`, `android` and `react-native` also from an Android emulator and over the local network, so a device must be on the same network as the machine.
+
+A development build only runs while `cable dev` serves it, and otherwise waits for it, saying so in the output of the app. It is marked with a `.cable-dev` file in the output of its target, so that `cable doctor` points out one that is left behind. What it builds is kept out of git just as what `cable build` builds is, so it never shows up as a change.
+
+For how reloading works and what a core must do to reload cleanly, see [Reload a core while you develop](/bare/how-to/build-cores-with-cable/reload-a-core-while-you-develop).
+
+### `cable run`
+
+Runs a core on this machine in a sidecar, through a harness of its own in `.cache/cable`, and prints what it prints until it exits or Ctrl+C is pressed, which stops it. The core is the only one, unless told otherwise.
+
+```console
+cable run [--core|-c <name>]
+```
+
+### `cable call`
+
+Runs a core on this machine, sends it a request for `command` with `data`, and prints the reply. Without a command, each line read from stdin is a request, as a command followed by its data. Replies go to stdout, each value of a stream on a line of its own, and everything else goes to stderr, so that stdout holds only the replies. Data that starts with `-`, other than a negative number or `-` itself, goes after `--`, as it would otherwise be read as a flag.
+
+```console
+cable call [--core|-c <name>] [--list|-l] [--wait|-w] [command] [data...]
+```
+
+For a core without a schema, the command is a number, and the data is sent as it is, as one argument. For a core with a schema, the command is its name in the schema, in kebab-case or camelCase. The data of a struct, a variant or a record can be given as fields, one argument each:
+
+| Field | Value |
+| :-- | :-- |
+| `name=value` | Text for a field of text, a number for one of numbers, and `true` or `false` for a boolean. |
+| `name:=json` | JSON, for a field of any type, such as an array or an object. |
+| `name=@file` | The text of a file, as for `=`. |
+| `name:=@file` | The JSON of a file. |
+| `a.b=value` | A field of a nested object. |
+
+The data can also be given whole, as one argument: as JSON, or as it is for a `string` or a `buffer`. `@file` reads it from a file and `-` from stdin. A value that starts with `@` is given as it is by starting it with `\@`. The fields are checked against the schema before the core starts, so a field that is unknown, missing or of the wrong type fails with a message that says so.
+
+`--list` prints the commands that the core answers and those it sends to the app, as signatures, and the types of the schema, without running the core. What the core sends to the app is printed to stderr as it arrives, marked with `<-`, and its requests are refused, as there is no app to answer them. `--wait` keeps the core running after the replies, to show what it sends later, until Ctrl+C is pressed. Commands that stream their request can't be sent.
+
+For examples, see [Call a core from the command line](/bare/how-to/build-cores-with-cable/call-a-core-from-the-command-line).
+
+### `cable build`
+
+Builds every core for every target, or only those given, and wires them into the app as described in [Wiring](#wiring).
+
+```console
+cable build [--target|-t <name>]...
+```
+
+### `cable test`
+
+Runs the tests of the app in Bare on this machine, and exits with their outcome. The tests are read from `test` with any of the extensions of a module, such as `test.js` or `test/index.js`, unless told otherwise. They are bundled as a core is, so they can be written with [`brittle`](https://github.com/holepunchto/brittle) or anything else that runs in Bare. Nothing but what the tests print reaches stdout, such as the TAP of `brittle`.
+
+```console
+cable test [entry] [--engine <name>]
+```
+
+`--engine` lowers the tests as for `javascriptcore` or `quickjs`, which catches syntax and modules that the engine can't load before they reach a device, though the tests still run on V8. For testing the commands of a core, and the core as the app runs it, see [Test a core](/bare/how-to/build-cores-with-cable/test-a-core).
+
+### `cable inspect`
+
+Shows what the bundle of each core holds for each target, or only those given: where it runs, the hosts it is built for, its size, and the addons and assets it brings along. The bundle is built as `cable build` builds it, into `.cache/cable`. `--files` lists every file of the bundle by size, before it is obfuscated and compressed.
+
+```console
+cable inspect [--target|-t <name>]... [--core|-c <name>]... [--files] [--json]
+```
+
+### `cable doctor`
+
+Checks what the app and this machine are missing, such as the dependencies a core imports, the wiring of the cores into the app, the tools that build the app for each target, or JitPack in the Gradle build of an Android app. It also points out cores that aren't built, as in a fresh clone, and a development build left behind.
+
+```console
+cable doctor
+```
+
+### `cable clean`
+
+Removes what Cable has written: the packages of the cores, the resources and the wiring of each target, and `.cache/cable`. The app is left pointing at the wiring, so run `cable build` again after. Anything else in `out` is left alone.
+
+```console
+cable clean
+```
+
+## API
+
+Each command is also exported from `cable/commands/<command>`, such as for other tools to build on. A command takes the options of its flags, prints nothing, and yields what it does as events, which the `cable` command line prints:
+
+```js
+import build from 'cable/commands/build'
+
+for await (const event of build({ base: process.cwd(), targets: ['node'] })) {
+  console.log(event.type)
+}
+```
+
+The events of each command are typed in its declarations. Errors are thrown from the iteration. `dev` and `run` run until the `signal` they are given is aborted, and `call` reads requests from `input`, an iterable of lines, unless given a `command`.
+
+`target(base, name)` from `cable/config` resolves a target of `cable.config.js` to the absolute path of its output, its options with their defaults, and whether `cable dev` left a development build in its output:
+
+```js
+import { target } from 'cable/config'
+
+const { out, options, development } = await target(process.cwd(), 'node')
+```
+
+`start(t, core, { handlers, schema })` from `cable/test` starts a core in the same process and connects an RPC client to it, for tests written with `cable test`. See [Test a core](/bare/how-to/build-cores-with-cable/test-a-core). `cable/hot` exports the hooks for refreshing modules by hand, which do nothing outside a development build:
+
+```js
+const hot = require('cable/hot')
+
+hot.hot(module).accept()
+```
