@@ -1,8 +1,8 @@
 # Handover — prioritize upstream `.d.ts`, regenerate, report regressions
 
 **Branch:** `feat/dts-source-of-truth` (off `origin/published`, in
-`/Users/lucas/Documents/tether/pear-docs-2`)
-**Plan file:** `/Users/lucas/.claude/plans/a-lot-of-bare-cheeky-valley.md` (the
+the `pear-docs-2` checkout)
+**Plan file:** kept outside the repo (the
 approved plan — read it first for full rationale/context; this doc is status +
 what's left)
 **Status:** All code complete, typechecked, unit-tested, regenerated, and the
@@ -334,7 +334,7 @@ Steps 6 and 7 are both done (see TL;DR). What's actually left:
 ## Quick orientation for resuming
 
 ```bash
-cd /Users/lucas/Documents/tether/pear-docs-2
+cd <path-to-pear-docs-2-checkout>
 git status --short          # see everything above, plus generated/ diffs
 git log --oneline -1        # still un-committed — nothing has been committed yet
 ```
