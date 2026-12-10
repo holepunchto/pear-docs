@@ -12,25 +12,14 @@
 //
 // Usage: npx tsx scripts/refgen/extract-grouping.ts <slug>
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApiModel } from './model';
 import { memberKey } from './identity';
 import { primaryName, eventName } from './extract-readme';
+import { findContentPage } from './content-pages';
 
-const CONTENT_ROOT = 'content/reference';
 const REFS = 'generated/refs';
-
-function findPage(slug: string, dir = CONTENT_ROOT): string | null {
-  for (const e of readdirSync(dir)) {
-    const p = join(dir, e);
-    if (statSync(p).isDirectory()) {
-      const hit = findPage(slug, p);
-      if (hit) return hit;
-    } else if (e === `${slug}.mdx`) return p;
-  }
-  return null;
-}
 
 const HEADING = /^####\s+`(.+)`\s*$/;
 const BULLET = /^(\s*)[-*]\s+`([^`]+)`/;
@@ -63,7 +52,7 @@ export function extractGrouping(slug: string): {
   groups: { title: string; members: string[] }[];
   unresolved: string[];
 } {
-  const pagePath = findPage(slug);
+  const pagePath = findContentPage(slug);
   if (!pagePath) throw new Error(`no curated page for ${slug}`);
   const model = JSON.parse(readFileSync(join(REFS, slug, 'api-model.json'), 'utf8')) as ApiModel;
   const className = model.classes[0]?.name;

@@ -1,6 +1,6 @@
 {
   "name": "bare-bluetooth-android",
-  "version": "0.6.0",
+  "version": "0.11.9",
   "description": "Android Bluetooth bindings for Bare",
   "repoUrl": "https://github.com/holepunchto/bare-bluetooth-android",
   "npmUrl": "https://www.npmjs.com/package/bare-bluetooth-android",
@@ -11,7 +11,12 @@
     "bare-stream"
   ],
   "usage": "```js\nconst { Central } = require('bare-bluetooth-android')\n\nconst central = new Central()\n\ncentral.on('stateChange', (state) => {\n  if (state === 'on') {\n    central.startScan(['180D']) // Heart Rate service UUID\n  }\n})\n\ncentral.on('discover', (peripheral) => {\n  console.log('Found:', peripheral.name, peripheral.id)\n  central.stopScan()\n  central.connect(peripheral)\n})\n\ncentral.on('connect', (peripheral) => {\n  peripheral.discoverServices()\n\n  peripheral.on('servicesDiscover', (services) => {\n    // Discover characteristics for each service\n  })\n})\n```",
-  "extraSections": [],
+  "extraSections": [
+    {
+      "heading": "Errors",
+      "body": "Failures arrive three ways:\n\n- **Thrown** - the Android call itself failed. The message carries the Java exception, for example `java.lang.IllegalStateException: BT Adapter is not turned ON`. Wrap the call in `try`/`catch`.\n- **Emitted** - the call went through and the operation failed later. The `error` event carries a `BluetoothError` with a `code` such as `SCAN_FAILED` or `CONNECTION_FAILED`.\n- **Streamed** - an `L2CAPChannel` is a `Duplex`, so a failed write does not throw from the write itself. It destroys the stream with the Java exception, for example `java.io.IOException: Broken pipe` once the peer is gone. Listen for `error` on the channel; an unhandled one still throws."
+    }
+  ],
   "exports": [
     {
       "key": "BluetoothError",
@@ -43,24 +48,50 @@
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "A human-readable error message."
             },
             {
               "name": "fn",
               "type": "Function",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "The function to omit from the captured stack trace (default `BluetoothError`)."
             },
             {
               "name": "code",
               "type": "string",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "The error code; defaults to `fn.name` (for example `SCAN_FAILED`)."
             }
           ],
           "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BluetoothError.ADAPTER_UNAVAILABLE",
+          "name": "BluetoothError.ADAPTER_UNAVAILABLE",
+          "kind": "method",
+          "static": true,
+          "signatures": [
+            "BluetoothError.ADAPTER_UNAVAILABLE(msg: string): BluetoothError"
+          ],
+          "description": "Thrown by the `Central` and `Server` constructors on a device with no Bluetooth adapter.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "msg",
+              "type": "string",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "BluetoothError",
+            "description": null
+          },
           "throws": [],
           "members": []
         },
@@ -158,14 +189,14 @@
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "A human-readable error message."
             },
             {
               "name": "id",
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The id of the peripheral the connection attempt targeted."
             }
           ],
           "returns": {
@@ -191,14 +222,14 @@
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "A human-readable error message."
             },
             {
               "name": "id",
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The id of the peripheral that disconnected."
             }
           ],
           "returns": {
@@ -439,7 +470,7 @@
           "signatures": [
             "id: string"
           ],
-          "description": null,
+          "description": "The id of the peripheral, as passed to `BluetoothError.CONNECTION_FAILED()` or\n`BluetoothError.DISCONNECT()`. Left unset by every other factory.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -454,7 +485,7 @@
           "signatures": [
             "name: 'BluetoothError'"
           ],
-          "description": null,
+          "description": "The name of the error, always `'BluetoothError'`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -493,7 +524,7 @@
               "type": "ArrayBuffer",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The native channel handle backing the stream; supplied internally when a\nchannel opens, not usually passed directly."
             }
           ],
           "returns": null,
@@ -508,7 +539,7 @@
           "signatures": [
             "peer: string | null"
           ],
-          "description": null,
+          "description": "The address of the remote peer, or `null`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -523,7 +554,7 @@
           "signatures": [
             "psm: number"
           ],
-          "description": null,
+          "description": "The Protocol/Service Multiplexer number of the channel.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -562,21 +593,21 @@
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The service's UUID."
             },
             {
               "name": "characteristics",
               "type": "Characteristic[]",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "The characteristics belonging to the service."
             },
             {
               "name": "opts",
               "type": "ServiceOptions",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Options; services are primary unless `primary: false` is set."
             }
           ],
           "returns": null,
@@ -591,7 +622,7 @@
           "signatures": [
             "characteristics: Characteristic[]"
           ],
-          "description": null,
+          "description": "The array of characteristics belonging to the service.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -606,7 +637,7 @@
           "signatures": [
             "primary: boolean"
           ],
-          "description": null,
+          "description": "Whether the service is a primary service.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -621,7 +652,7 @@
           "signatures": [
             "uuid: string"
           ],
-          "description": null,
+          "description": "The UUID of the service.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -691,14 +722,14 @@
               "type": "string",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic's UUID."
             },
             {
               "name": "opts",
               "type": "CharacteristicOptions",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Options selecting the characteristic `properties`, `permissions`, and initial\n`value`."
             }
           ],
           "returns": null,
@@ -713,7 +744,7 @@
           "signatures": [
             "Characteristic.PROPERTY_INDICATE: number"
           ],
-          "description": null,
+          "description": "Characteristic property constants.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -788,7 +819,7 @@
           "signatures": [
             "permissions: number | null"
           ],
-          "description": null,
+          "description": "The permission flags of the characteristic, or `null` if inferred.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -803,7 +834,7 @@
           "signatures": [
             "properties: number"
           ],
-          "description": null,
+          "description": "The property flags of the characteristic.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -818,7 +849,7 @@
           "signatures": [
             "uuid: string"
           ],
-          "description": null,
+          "description": "The UUID of the characteristic.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -833,7 +864,7 @@
           "signatures": [
             "value: Uint8Array | null"
           ],
-          "description": null,
+          "description": "The current value of the characteristic, or `null`. Assigning throws on a\ndiscovered characteristic.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -909,7 +940,7 @@
           "signatures": [
             "read: boolean"
           ],
-          "description": null,
+          "description": "Whether to set the `PROPERTY_READ` flag in the characteristic's `properties`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -939,7 +970,7 @@
           "signatures": [
             "write: boolean"
           ],
-          "description": null,
+          "description": "Whether to set the `PROPERTY_WRITE` flag in the characteristic's `properties`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -985,7 +1016,7 @@
           "signatures": [
             "new Server()"
           ],
-          "description": null,
+          "description": "Create a new BLE peripheral server. Call `open()` once `state` is `'on'` before using it.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1008,9 +1039,27 @@
               "type": "Service",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The `Service` to register with the GATT server."
             }
           ],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Server.close",
+          "name": "close",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "close(): void"
+          ],
+          "description": "Close the GATT server, dropping its services. A no-op if it is not open.",
+          "deprecated": null,
+          "params": [],
           "returns": {
             "type": "void",
             "description": null
@@ -1026,7 +1075,25 @@
           "signatures": [
             "destroy(): void"
           ],
-          "description": null,
+          "description": "Destroy the server, stopping advertising and unpublishing all L2CAP channels.",
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Server.open",
+          "name": "open",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "open(): void"
+          ],
+          "description": "Open the GATT server. Throws unless `state` is `'on'`, and the handle does not\nsurvive the adapter going off, so reopen on every transition back to `'on'`.\nServices do not survive a reopen and have to be added again.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -1052,7 +1119,7 @@
               "type": "ChannelOptions",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Options for the L2CAP channel to publish."
             }
           ],
           "returns": {
@@ -1078,21 +1145,21 @@
               "type": "ReadRequest",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The read or write request to respond to."
             },
             {
               "name": "result",
               "type": "number",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The ATT result code; use the `Server.ATT_*` constants."
             },
             {
               "name": "data",
               "type": "Uint8Array",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "The value to return for a read request; omit for write responses."
             }
           ],
           "returns": {
@@ -1170,7 +1237,7 @@
           "signatures": [
             "Server.ATT_UNLIKELY_ERROR: number"
           ],
-          "description": null,
+          "description": "ATT result codes for use with `server.respondToRequest()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1290,7 +1357,7 @@
           "signatures": [
             "Server.PERMISSION_WRITE_ENCRYPTED: number"
           ],
-          "description": null,
+          "description": "Characteristic permission constants.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1320,7 +1387,7 @@
           "signatures": [
             "Server.PROPERTY_INDICATE: number"
           ],
-          "description": null,
+          "description": "Characteristic property constants.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1463,7 +1530,7 @@
               "type": "AdvertisingOptions",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Advertising options such as the local `name` and the `serviceUUIDs` to advertise."
             }
           ],
           "returns": {
@@ -1481,7 +1548,7 @@
           "signatures": [
             "state: BluetoothState"
           ],
-          "description": null,
+          "description": "The current Bluetooth adapter state. One of `'off'`, `'turningOn'`, `'on'`, or `'turningOff'`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1496,7 +1563,7 @@
           "signatures": [
             "stopAdvertising(): void"
           ],
-          "description": null,
+          "description": "Stop advertising.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -1522,7 +1589,7 @@
               "type": "number",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The PSM of the channel to unpublish, as assigned when it was published."
             }
           ],
           "returns": {
@@ -1548,19 +1615,19 @@
               "type": "Characteristic",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic whose value changed."
             },
             {
               "name": "data",
               "type": "Uint8Array",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The new value to send to subscribed clients."
             }
           ],
           "returns": {
             "type": "boolean",
-            "description": null
+            "description": "Whether the notification was sent to subscribed clients successfully."
           },
           "throws": [],
           "members": []
@@ -1604,7 +1671,7 @@
           "signatures": [
             "name: string"
           ],
-          "description": null,
+          "description": "When set, the adapter's own device name is included in the advertisement; only the presence of\nthe option is used, not the string itself.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1863,7 +1930,7 @@
           "signatures": [
             "new Central()"
           ],
-          "description": null,
+          "description": "Create a new BLE central manager for scanning and connecting to peripherals.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -1938,7 +2005,7 @@
           "signatures": [
             "Central.SCAN_MODE_LOW_LATENCY: number"
           ],
-          "description": null,
+          "description": "Scan mode constants for use with `central.startScan()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2043,7 +2110,7 @@
           "signatures": [
             "connect(peripheral: Peripheral): void"
           ],
-          "description": null,
+          "description": "Connect to a discovered `peripheral`.",
           "deprecated": null,
           "params": [
             {
@@ -2051,7 +2118,7 @@
               "type": "Peripheral",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "A discovered peripheral to connect to."
             }
           ],
           "returns": {
@@ -2069,7 +2136,7 @@
           "signatures": [
             "destroy(): void"
           ],
-          "description": null,
+          "description": "Destroy the central manager, stopping any active scan and destroying every connected\nperipheral.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -2087,7 +2154,7 @@
           "signatures": [
             "disconnect(peripheral: Peripheral): void"
           ],
-          "description": null,
+          "description": "Disconnect from a connected `peripheral`.",
           "deprecated": null,
           "params": [
             {
@@ -2095,7 +2162,7 @@
               "type": "Peripheral",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The connected peripheral to disconnect from."
             }
           ],
           "returns": {
@@ -2103,6 +2170,29 @@
             "description": null
           },
           "throws": [],
+          "members": []
+        },
+        {
+          "key": "Central.getBondedDevices",
+          "name": "getBondedDevices",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "getBondedDevices(): Device[]"
+          ],
+          "description": "The devices bonded with the adapter, mirroring `BluetoothAdapter.getBondedDevices()`. Empty\nunless the adapter is on.",
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "Device[]",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "if `BLUETOOTH_CONNECT` is not granted."
+            }
+          ],
           "members": []
         },
         {
@@ -2121,14 +2211,14 @@
               "type": "string[]",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "The service UUIDs to filter advertisements by; pass `null` to scan for\nall peripherals."
             },
             {
               "name": "opts",
               "type": "{ scanMode?: number; callbackType?: number }",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Options; `scanMode` selects the Android scan mode (one of the\n`Central.SCAN_MODE_*` constants)."
             }
           ],
           "returns": {
@@ -2146,7 +2236,7 @@
           "signatures": [
             "state: BluetoothState"
           ],
-          "description": null,
+          "description": "The current Bluetooth adapter state. One of `'off'`, `'turningOn'`, `'on'`, or `'turningOff'`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2161,7 +2251,7 @@
           "signatures": [
             "stopScan(): void"
           ],
-          "description": null,
+          "description": "Stop scanning for peripherals.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -2203,9 +2293,39 @@
               "type": "PeripheralOptions",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "Options carrying the `ScanResult` or the `Device` this peripheral is derived\nfrom."
             }
           ],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Peripheral.connected",
+          "name": "connected",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "connected: boolean"
+          ],
+          "description": "Whether the peripheral is connected",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Peripheral.connecting",
+          "name": "connecting",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "connecting: boolean"
+          ],
+          "description": "Whether a dial is in flight and has not connected yet",
+          "deprecated": null,
+          "params": [],
           "returns": null,
           "throws": [],
           "members": []
@@ -2218,7 +2338,7 @@
           "signatures": [
             "destroy(): void"
           ],
-          "description": null,
+          "description": "Destroy the peripheral, releasing its underlying resources.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -2244,7 +2364,7 @@
               "type": "Service",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The service to discover characteristics on."
             }
           ],
           "returns": {
@@ -2262,7 +2382,7 @@
           "signatures": [
             "discoverServices(): void"
           ],
-          "description": null,
+          "description": "Discover services offered by the peripheral. Results are emitted via the `'servicesDiscover'`\nevent.",
           "deprecated": null,
           "params": [],
           "returns": {
@@ -2280,7 +2400,7 @@
           "signatures": [
             "id: string"
           ],
-          "description": null,
+          "description": "The unique identifier of the peripheral, equal to the device address.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2295,7 +2415,7 @@
           "signatures": [
             "name: string | null"
           ],
-          "description": null,
+          "description": "The advertised name, or the device's own name once connected. `null` while neither is\navailable yet.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2318,7 +2438,7 @@
               "type": "number",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The PSM (Protocol/Service Multiplexer) of the channel to open."
             }
           ],
           "returns": {
@@ -2336,7 +2456,7 @@
           "signatures": [
             "Peripheral.PROPERTY_INDICATE: number"
           ],
-          "description": null,
+          "description": "Characteristic property constants.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2419,7 +2539,7 @@
               "type": "Characteristic",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic to read."
             }
           ],
           "returns": {
@@ -2445,7 +2565,7 @@
               "type": "number",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The desired ATT MTU size, in bytes."
             }
           ],
           "returns": {
@@ -2461,9 +2581,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "rssi: number"
+            "rssi: number | null"
           ],
-          "description": null,
+          "description": "The signal strength of the most recent advertisement, or `null` without a scan.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2476,9 +2596,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "scanResult: ScanResult"
+            "scanResult: ScanResult | null"
           ],
-          "description": null,
+          "description": "The most recent advertisement, or `null` when the peripheral was built from a `Device`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2493,7 +2613,22 @@
           "signatures": [
             "serviceData: ServiceData | null"
           ],
-          "description": null,
+          "description": "The advertised service data, or `null` when the advertisement carried no scan record or no\nservice data.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Peripheral.serviceUUIDs",
+          "name": "serviceUUIDs",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "serviceUUIDs: string[]"
+          ],
+          "description": "The advertised service UUIDs, empty when the advertisement carried no scan record or no\nservice UUIDs.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2516,7 +2651,7 @@
               "type": "Characteristic",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic to start receiving notifications for."
             }
           ],
           "returns": {
@@ -2542,7 +2677,7 @@
               "type": "Characteristic",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic to stop receiving notifications for."
             }
           ],
           "returns": {
@@ -2568,21 +2703,21 @@
               "type": "Characteristic",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The characteristic to write to."
             },
             {
               "name": "data",
               "type": "Uint8Array",
               "optional": false,
               "default": null,
-              "description": null
+              "description": "The bytes to write."
             },
             {
               "name": "withResponse",
               "type": "boolean",
               "optional": true,
               "default": null,
-              "description": null
+              "description": "Whether a write confirmation is requested (default `true`)."
             }
           ],
           "returns": {
@@ -2600,7 +2735,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface PeripheralOptions {\n  scanResult: ScanResult\n}"
+        "interface PeripheralOptions {\n  scanResult?: ScanResult\n  device?: Device\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -2609,6 +2744,21 @@
       "throws": [],
       "members": [
         {
+          "key": "PeripheralOptions.device",
+          "name": "device",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "device: Device"
+          ],
+          "description": "A device to dial without a scan, such as one from `central.getBondedDevices()`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
           "key": "PeripheralOptions.scanResult",
           "name": "scanResult",
           "kind": "property",
@@ -2616,7 +2766,7 @@
           "signatures": [
             "scanResult: ScanResult"
           ],
-          "description": null,
+          "description": "The `ScanResult` from the most recent advertisement for this peripheral.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2647,7 +2797,7 @@
           "signatures": [
             "device: Device"
           ],
-          "description": null,
+          "description": "The `Device` the advertisement came from, mirroring Android's `ScanResult.getDevice()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2662,7 +2812,7 @@
           "signatures": [
             "rssi: number"
           ],
-          "description": null,
+          "description": "The signal strength of the advertisement, mirroring Android's `ScanResult.getRssi()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2677,7 +2827,7 @@
           "signatures": [
             "scanRecord: ScanRecord | null"
           ],
-          "description": null,
+          "description": "The `ScanRecord` parsed from the advertisement, or `null` when the advertisement carried no\nscan record. Mirrors `ScanResult.getScanRecord()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2708,7 +2858,22 @@
           "signatures": [
             "serviceData: ServiceData | null"
           ],
-          "description": null,
+          "description": "The advertised service data, or `null` when the scan record carried no service data.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScanRecord.serviceUUIDs",
+          "name": "serviceUUIDs",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "serviceUUIDs: string[]"
+          ],
+          "description": "The advertised service UUIDs, empty when the scan record carried none.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2754,6 +2919,66 @@
           "signatures": [
             "address: string"
           ],
+          "description": "The hardware address of the device, mirroring `BluetoothDevice.getAddress()`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Device.DEVICE_TYPE_CLASSIC",
+          "name": "Device.DEVICE_TYPE_CLASSIC",
+          "kind": "property",
+          "static": true,
+          "signatures": [
+            "Device.DEVICE_TYPE_CLASSIC: number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Device.DEVICE_TYPE_DUAL",
+          "name": "Device.DEVICE_TYPE_DUAL",
+          "kind": "property",
+          "static": true,
+          "signatures": [
+            "Device.DEVICE_TYPE_DUAL: number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Device.DEVICE_TYPE_LE",
+          "name": "Device.DEVICE_TYPE_LE",
+          "kind": "property",
+          "static": true,
+          "signatures": [
+            "Device.DEVICE_TYPE_LE: number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Device.DEVICE_TYPE_UNKNOWN",
+          "name": "Device.DEVICE_TYPE_UNKNOWN",
+          "kind": "property",
+          "static": true,
+          "signatures": [
+            "Device.DEVICE_TYPE_UNKNOWN: number"
+          ],
           "description": null,
           "deprecated": null,
           "params": [],
@@ -2769,7 +2994,22 @@
           "signatures": [
             "name: string | null"
           ],
-          "description": null,
+          "description": "The advertised name of the device, or `null` if unavailable.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Device.type",
+          "name": "type",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "type: number | null"
+          ],
+          "description": "One of the `Device.DEVICE_TYPE_*` constants, mirroring `BluetoothDevice.getType()`, or `null`\nwhen the device came from a scan.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -2780,5 +3020,5 @@
     }
   ],
   "subpaths": [],
-  "generatedAt": "2026-08-06T18:23:53.585Z"
+  "generatedAt": "2026-11-23T15:04:16.888Z"
 }

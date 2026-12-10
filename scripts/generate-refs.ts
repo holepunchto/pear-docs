@@ -2,7 +2,7 @@
 //
 // Generate reference API models from upstream source.
 //
-// These reference pages (content/reference/{building-blocks,helpers}/<slug>.mdx)
+// These reference pages (content/p2p/reference/{building-blocks,helpers}/<slug>.mdx)
 // are hand-authored today. This generator extracts the API surface directly from
 // each upstream repo at its latest stable release and emits a structured,
 // tool-agnostic model (out/refs/<slug>/api-model.json) plus a completeness/drift
@@ -149,7 +149,10 @@ function generate(slug: string, cfg: RepoConfig, args: Args): 'generated' | 'ski
       writeFileSync(parity.mdxPath, sync.content);
       console.log(`  synced ${sync.updatedLinks} source link(s) in ${parity.mdxPath}`);
     } else {
-      console.log(`  sync: source links already current in ${parity.mdxPath}`);
+      console.log(`  sync: no source links changed in ${parity.mdxPath}`);
+    }
+    if (sync.stale.length) {
+      console.log(`  sync: ${sync.stale.length} outdated link(s) left to check by hand: ${sync.stale.join('; ')}`);
     }
     if (sync.additions.length) {
       console.log(`  sync: ${sync.additions.length} documented upstream member(s) not on the page: ${sync.additions.join(', ')}`);

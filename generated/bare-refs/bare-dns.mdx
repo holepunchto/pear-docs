@@ -2,13 +2,14 @@
 title: "bare-dns"
 description: "Domain name resolution for JavaScript"
 docType: reference
+product: bare
 schemaType: APIReference
-upstreamVersion: "2.2.0"
+upstreamVersion: "2.3.5"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
 
-[`bare-dns`](https://github.com/holepunchto/bare-dns) — Domain name resolution for JavaScript. It is a native addon and requires Bare `>=1.7.0`.
+[`bare-dns`](https://github.com/holepunchto/bare-dns) — Domain name resolution for JavaScript. It is a native addon and requires Bare `>=1.33.0`. A Bare older than that refuses to load it with an `UNSUPPORTED_ENGINE` error on every platform, not only Android. v2.2.1 required `>=1.7.0`.
 
 Mirrors the Node.js [`dns`](https://nodejs.org/api/dns.html) module.
 
@@ -25,6 +26,14 @@ dns.lookup('github.com', (err, address, family) => {
   console.log(address, family)
 })
 ```
+
+## Android
+
+Added in v2.3.0. `bare-dns` sends its DNS protocol queries with c-ares. The c-ares documentation says that on Android 8 and newer, the system's DNS servers can only be read through the application's `ConnectivityManager`, and that the application needs the `ACCESS_NETWORK_STATE` permission. The `ConnectivityManager` has to come from the host application, so the addon asks the host for it.
+
+When the addon first loads in the operating system process, it reads two keys from the [embedder context](/bare/reference/bare/embedder-context): [`bare.android.jvm.v1`](/bare/reference/bare/embedder-context#bareandroidjvmv1) and [`bare.android.context.v1`](/bare/reference/bare/embedder-context#bareandroidcontextv1). It calls `getSystemService("connectivity")` on the application context, then passes the JVM and the `ConnectivityManager` to c-ares. The host must publish both keys before the first addon loads. The thread that loads the addon must be attached to the JVM, because the addon calls `GetEnv()` on it and asserts that the call succeeds. [Bare Kit](/bare/reference/bare/bare-kit) 2.x publishes `bare.android.jvm.v1` but not `bare.android.context.v1`, so an application that embeds Bare through it skips this step unless something else publishes that key. From bare-kit 3.0.0, Bare Kit also publishes `bare.android.context.v1` when the host gives the worklet an application context, as `bare-kit-kotlin` does on Android.
+
+If either key is not published, or the `ConnectivityManager` cannot be obtained, the addon skips this step without an error. c-ares then has no manager, and its documentation says DNS resolution does not work on Android 8 or newer without one when the application targets API level 26 or higher. `dns.lookup()` uses the operating system's `getaddrinfo()` and does not depend on any of this.
 
 ## API
 
@@ -170,6 +179,8 @@ Use the DNS protocol to resolve TXT records for `hostname`, on the global resolv
 
 ### DNSResolver
 
+The module exports this class as `dns.Resolver`, so create one with `new dns.Resolver()`. `DNSResolver` is its name in the type declarations, and `dns.DNSResolver` does not exist.
+
 #### `new DNSResolver(opts?: DNSResolverOptions)`
 
 An independent resolver for DNS queries over the DNS protocol, with its own servers and local address. Each instance keeps its own set of outstanding queries, which `cancel()` aborts and `destroy()` releases.
@@ -182,14 +193,11 @@ An independent resolver for DNS queries over the DNS protocol, with its own serv
 
 #### `DNSResolver.cancel(): void`
 
-Aborts every query outstanding on this resolver. Each pending callback is
-invoked with `ECANCELLED`.
+Aborts every query outstanding on this resolver. Each pending callback is invoked with `ECANCELLED`.
 
 #### `DNSResolver.destroy(): void`
 
-Cancels every query outstanding on this resolver, so that none is left
-without an answer, and releases the resources it holds. A query made after
-this throws.
+Cancels every query outstanding on this resolver, so that none is left without an answer, and releases the resources it holds. A query made after this throws.
 
 #### `DNSResolver.global: DNSResolver`
 
@@ -358,9 +366,7 @@ Use the DNS protocol to resolve TXT records for `hostname`. The callback receive
 
 Resolves the pointer records for `ip`.
 
-This queries the reverse zone for the address only. Unlike Node.js, the
-hosts file is not consulted first, so an address that is only named there
-does not resolve.
+This queries the reverse zone for the address only. Unlike Node.js, the hosts file is not consulted first, so an address that is only named there does not resolve.
 
 **Parameters**
 
@@ -388,9 +394,11 @@ does not resolve.
 
 ### DNSError
 
+The module exports this class as `dns.errors`, which is the same class as `require('bare-dns/errors')`.
+
 #### `DNSError.code: string`
 
-#### `DNSError.DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+#### `DNSError.INVALID_HOSTNAME(msg?: string): DNSError`
 
 **Parameters**
 
@@ -398,7 +406,15 @@ does not resolve.
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
+#### `DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `msg?` | `string` | — | — |
+
+#### `DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
 
 **Parameters**
 
@@ -408,7 +424,7 @@ does not resolve.
 | `syscall` | `string` | — | — |
 | `hostname?` | `string` \| `null` | — | — |
 
-#### `DNSError.DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
+#### `DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
 
 **Parameters**
 
@@ -416,7 +432,7 @@ does not resolve.
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
+#### `DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
 
 **Parameters**
 
@@ -649,6 +665,8 @@ promises.lookup(hostname: string, opts?: LookupOptions & { all?: false }): Promi
 
 ### DNSPromiseResolver
 
+The module exports this class as `promises.Resolver`, so create one with `new promises.Resolver()`. `DNSPromiseResolver` is its name in the type declarations, and `promises.DNSPromiseResolver` does not exist.
+
 #### `new DNSPromiseResolver(opts?: DNSResolverOptions)`
 
 **Parameters**
@@ -659,14 +677,11 @@ promises.lookup(hostname: string, opts?: LookupOptions & { all?: false }): Promi
 
 #### `DNSPromiseResolver.cancel(): void`
 
-Aborts every query outstanding on this resolver. Each pending promise is
-rejected with `ECANCELLED`.
+Aborts every query outstanding on this resolver. Each pending promise is rejected with `ECANCELLED`.
 
 #### `DNSPromiseResolver.destroy(): void`
 
-Cancels every query outstanding on this resolver, so that none is left
-without an answer, and releases the resources it holds. A query made after
-this rejects.
+Cancels every query outstanding on this resolver, so that none is left without an answer, and releases the resources it holds. A query made after this rejects.
 
 #### `DNSPromiseResolver.global: DNSPromiseResolver`
 
@@ -819,9 +834,7 @@ resolve6(hostname: string, opts: { ttl: true }): Promise<RecordWithTTL[]>
 
 Resolves the pointer records for `ip`.
 
-This queries the reverse zone for the address only. Unlike Node.js, the
-hosts file is not consulted first, so an address that is only named there
-does not resolve.
+This queries the reverse zone for the address only. Unlike Node.js, the hosts file is not consulted first, so an address that is only named there does not resolve.
 
 **Parameters**
 
@@ -848,9 +861,9 @@ does not resolve.
 
 ### DNSError
 
-#### `DNSError.code: string`
+#### `promises.DNSError.code: string`
 
-#### `DNSError.DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+#### `promises.DNSError.INVALID_HOSTNAME(msg?: string): DNSError`
 
 **Parameters**
 
@@ -858,7 +871,15 @@ does not resolve.
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
+#### `promises.DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `msg?` | `string` | — | — |
+
+#### `promises.DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
 
 **Parameters**
 
@@ -868,7 +889,7 @@ does not resolve.
 | `syscall` | `string` | — | — |
 | `hostname?` | `string` \| `null` | — | — |
 
-#### `DNSError.DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
+#### `promises.DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
 
 **Parameters**
 
@@ -876,7 +897,7 @@ does not resolve.
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
+#### `promises.DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
 
 **Parameters**
 
@@ -884,13 +905,13 @@ does not resolve.
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.hostname: string`
+#### `promises.DNSError.hostname: string`
 
 Present on errors created by `DNSError.query()` for a named host.
 
-#### `DNSError.name: 'DNSError'`
+#### `promises.DNSError.name: 'DNSError'`
 
-#### `DNSError.syscall: string`
+#### `promises.DNSError.syscall: string`
 
 Present on errors created by `DNSError.query()`.
 
@@ -1032,9 +1053,11 @@ constants: {
 
 ### DNSError
 
-#### `DNSError.code: string`
+`require('bare-dns/errors')` is the `DNSError` class itself, so its static methods are called as `errors.query()`, not `errors.DNSError.query()`. The headings below name them with the class prefix to match the type declarations.
 
-#### `DNSError.DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+#### `errors.DNSError.code: string`
+
+#### `errors.DNSError.INVALID_HOSTNAME(msg?: string): DNSError`
 
 **Parameters**
 
@@ -1042,7 +1065,15 @@ constants: {
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
+#### `errors.DNSError.INVALID_IP_ADDRESS(msg?: string): DNSError`
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `msg?` | `string` | — | — |
+
+#### `errors.DNSError.query(status: number, syscall: string, hostname?: string | null): DNSError`
 
 **Parameters**
 
@@ -1052,7 +1083,7 @@ constants: {
 | `syscall` | `string` | — | — |
 | `hostname?` | `string` \| `null` | — | — |
 
-#### `DNSError.DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
+#### `errors.DNSError.RESOLVER_DESTROYED(msg?: string): DNSError`
 
 **Parameters**
 
@@ -1060,7 +1091,7 @@ constants: {
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
+#### `errors.DNSError.UNKNOWN_RECORD_TYPE(msg?: string): DNSError`
 
 **Parameters**
 
@@ -1068,17 +1099,17 @@ constants: {
 | --- | --- | --- | --- |
 | `msg?` | `string` | — | — |
 
-#### `DNSError.hostname: string`
+#### `errors.DNSError.hostname: string`
 
 Present on errors created by `DNSError.query()` for a named host.
 
-#### `DNSError.name: 'DNSError'`
+#### `errors.DNSError.name: 'DNSError'`
 
-#### `DNSError.syscall: string`
+#### `errors.DNSError.syscall: string`
 
 Present on errors created by `DNSError.query()`.
 
 ## See also
 
-- [Bare modules](/reference/modules/bare-modules) — the full `bare-*` catalog.
-- [Bare runtime API](/reference/bare/runtime) — the runtime these modules extend.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

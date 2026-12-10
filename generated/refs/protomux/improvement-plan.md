@@ -1,36 +1,22 @@
 # Reference generation improvement plan — protomux
-Generated from `holepunchto/protomux` at **v3.11.0** (`0dc481994f`) on 2026-06-11T12:37:03.361Z.
-**Doc-completeness: 50%** — 7 of 14 source methods fully documented (description + documented params). Return values and examples are reported separately as enhancement signals.
+Generated from `holepunchto/protomux` at **v3.13.0** (`30a595e292`) on 2026-10-27T15:06:00.957Z.
+**Doc-completeness: 47%** — 8 of 17 source methods fully documented (description + documented params). Return values and examples are reported separately as enhancement signals.
 > This replaces OpenAPI/ratemyopenapi scoring, which does not apply to JS library APIs. The score grades the upstream README against the source surface extracted by the AST pass.
 ## Parity vs curated page
-**100%** of the hand-authored page is reproduced — 34 of 34 documented symbols (`content/reference/helpers/protomux.mdx`).
-### Extra in generated model (2)
-_Found in source but absent from the curated page — candidate additions (or internal symbols to filter)._
-- `corked`
-- `destroy`
+_No existing MDX page found for this slug._
 ## Completeness gaps
-### Undocumented parameters (7)
+### Undocumented parameters (9)
 
 _Cause: parameter present in the signature but not described — README gap or extractor name-mismatch._
 
-- `mux = new Protomux(stream, [options])` → { alloc }
 - `mux = Protomux.from(stream | muxer, [options])` → opts
-- `mux.pair({ protocol, id }, callback)` → { protocol, id = null }
-- `mux.unpair({ protocol, id })` → { protocol, id = null }
-- `const opened = mux.opened({ protocol, id })` → { protocol, id = null }
-- `const channel = mux.createChannel(opts)` → {
-    userData = null,
-    protocol,
-    aliases = [],
-    id = null,
-    unique = true,
-    handshake = null,
-    messages = [],
-    onopen = noop,
-    onclose = noop,
-    ondestroy = noop,
-    ondrain = noop
-  }
+- `mux.pair({ protocol, id = null }, callback)` → options, notify
+- `mux.unpair({ protocol, id = null })` → options
+- `mux.watch({ protocol, id = null }, callback)` → options
+- `mux.unwatch({ protocol, id = null }, callback)` → options
+- `mux.unwatchAll({ protocol, id = null })` → options
+- `const opened = mux.opened({ protocol, id })` → options
+- `const channel = mux.createChannel(opts)` → options
 - `channel.open([handshake])` → handshake
 
 ## Enhancements
@@ -42,7 +28,7 @@ _Cause: signature captures a scalar return but no prose/shape explains it — cl
 - `const channel = mux.createChannel(opts)`
 - `const m = channel.addMessage(opts)`
 
-### No example (11)
+### No example (14)
 
 _Cause: no code fence under the README entry — add a usage snippet._
 
@@ -50,8 +36,11 @@ _Cause: no code fence under the README entry — add a usage snippet._
 - `mux.isIdle()`
 - `mux.cork()`
 - `mux.uncork()`
-- `mux.pair({ protocol, id }, callback)`
-- `mux.unpair({ protocol, id })`
+- `mux.pair({ protocol, id = null }, callback)`
+- `mux.unpair({ protocol, id = null })`
+- `mux.watch({ protocol, id = null }, callback)`
+- `mux.unwatch({ protocol, id = null }, callback)`
+- `mux.unwatchAll({ protocol, id = null })`
 - `const opened = mux.opened({ protocol, id })`
 - `channel.open([handshake])`
 - `channel.cork()`
@@ -59,12 +48,12 @@ _Cause: no code fence under the README entry — add a usage snippet._
 - `channel.close()`
 
 ## Drift
-### Undocumented in README (in source) (24)
+### Undocumented in README (in source) (25)
 
 _Cause: public method in source with no README entry — add upstream docs, or confirm it is internal._
 
 - `Protomux.isProtomux(mux)`
-- `mux.getLastChannel({ protocol, id = null })`
+- `mux.getLastChannel(options)`
 - `mux.destroy(err)`
 - `mux.isProtomux`
 - `mux.stream`
@@ -87,6 +76,7 @@ _Cause: public method in source with no README entry — add upstream docs, or c
 - `channel.onclose`
 - `channel.ondestroy`
 - `channel.ondrain`
+- `channel.on('warning', err)`
 
 ### Stale README (not found in source) (4)
 

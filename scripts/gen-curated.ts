@@ -24,16 +24,16 @@
 //
 // Prereq: models exist under generated/refs/<slug>/api-model.json (run refs:gen).
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApiModel } from './refgen/model';
 import type { Augmentation } from './refgen/augment';
 import { loadLayout } from './refgen/layout';
+import { findContentPage } from './refgen/content-pages';
 import { renderCuratedPage } from './refgen/render-curated';
 
 const LAYOUTS_DIR = 'scripts/refgen/layouts';
 const REFS_DIR = 'generated/refs';
-const CONTENT_ROOT = 'content/reference';
 
 /** Slugs that have a layout manifest. */
 function manifestSlugs(): string[] {
@@ -41,20 +41,6 @@ function manifestSlugs(): string[] {
     .filter((f) => f.endsWith('.ts'))
     .map((f) => f.replace(/\.ts$/, ''))
     .sort();
-}
-
-/** Locate <slug>.mdx under content/reference (for --write). */
-function findContentPage(slug: string, dir = CONTENT_ROOT): string | null {
-  for (const e of readdirSync(dir)) {
-    const p = join(dir, e);
-    if (statSync(p).isDirectory()) {
-      const hit = findContentPage(slug, p);
-      if (hit) return hit;
-    } else if (e === `${slug}.mdx`) {
-      return p;
-    }
-  }
-  return null;
 }
 
 interface RepoResult {

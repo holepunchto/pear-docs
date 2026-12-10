@@ -14,8 +14,13 @@ A Pear app is one of two shapes, both built around embedding the
   view with no P2P modules loaded directly. See the
   `hello-pear-electron` template.
 - **Terminal** — a standalone Bare binary with no Electron and no HTML/CSS/JS
-  UI at all: CLIs, REPLs, TUIs, daemons. The Pear CLI itself is built this
-  way. See the `hello-pear-bare` template.
+  UI at all: CLIs, REPLs, TUIs, services. The Pear CLI itself is built this
+  way. See the `hello-pear-bare` template, `hello-pear-bare-tui` for the same
+  shape with a full-screen terminal interface, the `hello-pear-daemon` sibling
+  for short-lived CLI commands that shouldn't block on an update check, or
+  `hello-pear-qvac-tui` for a terminal app that runs a language model on the
+  user's machine. From Pear 3.7.0, `pear make --name <name>` builds the
+  binary for one host, not signed for distribution.
 
 In `package.json`, `pear-runtime` reads the top-level `version` field (bump
 it before every OTA update) and `upgrade` (a `pear://` link to the seeded
@@ -23,11 +28,19 @@ app to update from). The `pear.stage.*` block (`entrypoints`, `ignore`,
 `only`, `purge`) controls what `pear stage` syncs — there is no `pear.type`
 or `permissions` field.
 
-Getting-started path: https://docs.pears.com/getting-started/
+Getting-started path: https://docs.pears.com/p2p/getting-started/
 Full walkthrough (build a P2P chat app end to end):
-https://docs.pears.com/getting-started/build-a-peer-to-peer-chat/build-a-peer-to-peer-chat/
+https://docs.pears.com/p2p/getting-started/build-a-peer-to-peer-chat/build-a-peer-to-peer-chat/
 Desktop architecture (main/renderer/worker split):
-https://docs.pears.com/explanation/pear-desktop-architecture/
+https://docs.pears.com/pear/explanation/pear-desktop-architecture/
 Terminal template (hello-pear-bare):
-https://docs.pears.com/getting-started/from-a-template/start-from-hello-pear-bare/
-Configuration reference: https://docs.pears.com/reference/pear/configuration/
+https://docs.pears.com/p2p/getting-started/from-a-template/start-from-hello-pear-bare/
+Terminal UI template (hello-pear-bare-tui):
+https://docs.pears.com/p2p/getting-started/from-a-template/start-from-hello-pear-bare-tui/
+Short-lived CLI template (hello-pear-daemon):
+https://docs.pears.com/p2p/getting-started/from-a-template/start-from-hello-pear-daemon/
+On-device AI terminal template (hello-pear-qvac-tui):
+https://docs.pears.com/p2p/getting-started/from-a-template/start-from-hello-pear-qvac-tui/
+Standalone CLI executable with `pear make` (Pear 3.7.0 and later):
+https://docs.pears.com/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable/
+Configuration reference: https://docs.pears.com/pear/reference/pear/configuration/

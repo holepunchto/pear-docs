@@ -58,11 +58,11 @@ const FAMILIES: Record<FamilyKey, FamilyConfig> = {
     researchJson: 'docs/bare-modules-research.json',
     versionsJson: 'scripts/bare-refgen/versions.json',
     downloadsJson: 'scripts/bare-refgen/downloads.json',
-    catalogMdx: 'content/reference/modules/bare-modules.mdx',
-    catalogRoute: '/reference/modules/bare-modules',
-    extraSeeAlso: '[Bare runtime API](/reference/bare/runtime) — the runtime these modules extend.',
+    catalogMdx: 'content/bare/reference/bare/modules/index.mdx',
+    catalogRoute: '/bare/reference/bare/modules',
+    extraSeeAlso: '[Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.',
     outDir: 'generated/bare-refs',
-    contentDir: 'content/reference/bare/modules',
+    contentDir: 'content/bare/reference/bare/modules',
     layoutsDir: 'scripts/bare-refgen/layouts',
   },
   pear: {
@@ -70,11 +70,11 @@ const FAMILIES: Record<FamilyKey, FamilyConfig> = {
     researchJson: null,
     versionsJson: 'scripts/bare-refgen/versions-pear.json',
     downloadsJson: 'scripts/bare-refgen/downloads-pear.json',
-    catalogMdx: 'content/reference/modules/pear-modules.mdx',
-    catalogRoute: '/reference/modules/pear-modules',
-    extraSeeAlso: '[Pear API](/reference/pear/api) — the `Pear` global these modules build on.',
+    catalogMdx: 'content/pear/reference/modules/pear-modules.mdx',
+    catalogRoute: '/pear/reference/modules/pear-modules',
+    extraSeeAlso: '[Pear API](/pear/reference/pear/api) — the `Pear` global these modules build on.',
     outDir: 'generated/pear-refs',
-    contentDir: 'content/reference/pear/modules',
+    contentDir: 'content/pear/reference/pear/modules',
     layoutsDir: 'scripts/bare-refgen/layouts-pear',
   },
 };
@@ -119,6 +119,17 @@ export const STABILITY_COLORS: Record<Stability, string> = {
  */
 export const STABILITY: Record<string, Stability> = {
   'pear-gunk': 'unstable',
+  // README (main, 2026-09-17) opens with "Experimental — Claude generated
+  // prototype"; not yet reflected in either catalog table.
+  'bare-mdns-discovery': 'experimental',
+  // README opens "This module is experimental. The API is subject to change and may break at any time."
+  'bare-bluetooth-linux': 'experimental',
+  // WebAssembly addon stack, first published 2026-10-07 to 10-14 at 0.1.x
+  // alongside Bare 1.36.0's `host`/`wasi` import attributes.
+  'bare-wasi': 'experimental',
+  'bare-directory': 'experimental',
+  'bare-wasm': 'experimental',
+  'bare-wasm-abi': 'experimental',
 };
 
 export function stabilityOf(name: string): Stability {

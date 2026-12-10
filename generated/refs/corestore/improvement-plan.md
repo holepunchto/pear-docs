@@ -1,34 +1,9 @@
 # Reference generation improvement plan — corestore
-Generated from `holepunchto/corestore` at **v7.12.0** (`afc087f35a`) on 2026-08-11T14:23:33.205Z.
+Generated from `holepunchto/corestore` at **v7.16.1** (`95598ed10a`) on 2026-10-27T14:56:05.310Z.
 **Doc-completeness: 50%** — 7 of 14 source methods fully documented (description + documented params). Return values and examples are reported separately as enhancement signals.
 > This replaces OpenAPI/ratemyopenapi scoring, which does not apply to JS library APIs. The score grades the upstream README against the source surface extracted by the AST pass.
 ## Parity vs curated page
-**100%** of the hand-authored page is reproduced — 28 of 28 documented symbols (`content/reference/helpers/corestore.mdx`).
-### Extra in generated model (23)
-_Found in source but absent from the curated page — candidate additions (or internal symbols to filter)._
-- `add`
-- `cores`
-- `corestores`
-- `count`
-- `dec`
-- `destroyed`
-- `emit`
-- `globalCache`
-- `inc`
-- `index`
-- `ns`
-- `off`
-- `on`
-- `once`
-- `opened`
-- `pending`
-- `root`
-- `sessions`
-- `shouldSuspend`
-- `streamTracker`
-- `updates`
-- `watchIndex`
-- `watchers`
+_No existing MDX page found for this slug._
 ## Completeness gaps
 ### Undocumented parameters (7)
 
@@ -70,14 +45,15 @@ _Cause: no code fence under the README entry — add a usage snippet._
 - `handle.destroy()`
 
 ## Drift
-### Undocumented in README (in source) (41)
+### Undocumented in README (in source) (43)
 
 _Cause: public method in source with no README entry — add upstream docs, or confirm it is internal._
 
 - `store.findingPeers()`
 - `store.audit(opts = {})`
 - `store.getAuth(discoveryKey)`
-- `await store.staticify(core, opts)`
+- `await store.purge(keys, options = {})`
+- `await store.staticify(core, opts = {})`
 - `await store.ready()`
 - `store.opened`
 - `store.closed`
@@ -98,6 +74,7 @@ _Cause: public method in source with no README entry — add upstream docs, or c
 - `store.manifestVersion`
 - `store.shouldSuspend`
 - `store.active`
+- `store.alwaysLatestBlock`
 - `store.watchers`
 - `store.watchIndex`
 - `new GroupNotifyHandle(store, topic)`

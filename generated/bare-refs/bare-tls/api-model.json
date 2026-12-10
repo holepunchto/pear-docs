@@ -1,6 +1,6 @@
 {
   "name": "bare-tls",
-  "version": "3.1.9",
+  "version": "4.2.0",
   "description": "Transport Layer Security (TLS) streams for JavaScript",
   "repoUrl": "https://github.com/holepunchto/bare-tls",
   "npmUrl": "https://www.npmjs.com/package/bare-tls",
@@ -19,24 +19,25 @@
       "kind": "function",
       "static": false,
       "signatures": [
-        "createServer(opts?: TLSSocketOptions, onconnection?: (socket: TLSSocket) => void): TLSNetServer"
+        "createServer(opts?: Omit<TLSSocketOptions, 'eagerOpen'>, onsecureconnection?: (socket: TLSNetSocket) => void): TLSNetServer",
+        "createServer(onsecureconnection?: (socket: TLSNetSocket) => void): TLSNetServer"
       ],
-      "description": "Creates a TLS server that listens for TCP connections and wraps them with TLS. Incoming\nconnections are emitted as `'connection'` events with a `tls.Socket` instance. Options are the\nsame as `tls.Socket`, plus any options supported by <https://github.com/holepunchto/bare-net>.",
+      "description": "Creates a TLS server that listens for TCP connections and wraps them with TLS. Incoming\nconnections are emitted as `'secureConnection'` events with a `tls.Socket` instance once the\nhandshake completes. Options are the same as `tls.Socket`, plus any options supported by\n<https://github.com/holepunchto/bare-net>.",
       "deprecated": null,
       "params": [
         {
           "name": "opts",
-          "type": "TLSSocketOptions",
+          "type": "Omit<TLSSocketOptions, 'eagerOpen'>",
           "optional": true,
           "default": null,
-          "description": "Options applied to each incoming socket; the same as `TLSSocket`, plus any options\nsupported by `bare-net`."
+          "description": "Options applied to each incoming socket; the same as `TLSSocket`, except\n`eagerOpen`, plus any options supported by `bare-net`."
         },
         {
-          "name": "onconnection",
-          "type": "(socket: TLSSocket) => void",
+          "name": "onsecureconnection",
+          "type": "(socket: TLSNetSocket) => void",
           "optional": true,
           "default": null,
-          "description": "Called on each `'connection'` event."
+          "description": "Called on each `'secureConnection'` event."
         }
       ],
       "returns": {
@@ -52,8 +53,8 @@
       "kind": "function",
       "static": false,
       "signatures": [
-        "createConnection(opts: TLSSocketOptions & { port: number; host?: string }, onconnect?: () => void): TLSSocket",
-        "createConnection(port: number, host?: string, onconnect?: () => void): TLSSocket"
+        "createConnection(opts: TLSSocketOptions & { port: number; host?: string }, onconnect?: () => void): TLSNetSocket",
+        "createConnection(port: number, host?: string, onconnect?: () => void): TLSNetSocket"
       ],
       "description": "Creates a TCP connection and wraps it with TLS. `opts` are passed to both the underlying TCP\nsocket and `TLSSocket`. At minimum, `port` must be specified.",
       "deprecated": null,
@@ -70,11 +71,11 @@
           "type": "() => void",
           "optional": true,
           "default": null,
-          "description": "Called when the connection is established."
+          "description": "Called once the TLS handshake has completed (the socket's `'secureConnect'`\nevent)."
         }
       ],
       "returns": {
-        "type": "TLSSocket",
+        "type": "TLSNetSocket",
         "description": null
       },
       "throws": [],
@@ -110,6 +111,47 @@
       "throws": [],
       "members": [
         {
+          "key": "errors.code",
+          "name": "code",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "code: string"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "errors.CONNECTION_RESET",
+          "name": "errors.CONNECTION_RESET",
+          "kind": "method",
+          "static": true,
+          "signatures": [
+            "errors.CONNECTION_RESET(msg: string): TLSError"
+          ],
+          "description": "The underlying socket disconnected before the TLS handshake completed.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "msg",
+              "type": "string",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "TLSError",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
           "key": "errors.from",
           "name": "errors.from",
           "kind": "method",
@@ -143,7 +185,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface TLSSocketEvents {\n  connect: []\n  data: [data: unknown]\n  end: []\n  readable: []\n  piping: [dest: Writable]\n  close: []\n  error: [err: Error]\n  drain: []\n  finish: []\n  pipe: [src: Readable]\n}"
+        "interface TLSSocketEvents {\n  secureConnect: []\n  data: [data: unknown]\n  end: []\n  readable: []\n  piping: [dest: Writable]\n  close: []\n  error: [err: Error]\n  drain: []\n  finish: []\n  pipe: [src: Readable]\n}"
       ],
       "description": "Events emitted by a `TLSSocket`.",
       "deprecated": null,
@@ -152,12 +194,147 @@
       "throws": [],
       "members": [
         {
-          "key": "TLSSocketEvents.connect",
-          "name": "connect",
+          "key": "TLSSocketEvents.close",
+          "name": "close",
           "kind": "property",
           "static": false,
           "signatures": [
-            "connect: []"
+            "close: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.data",
+          "name": "data",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "data: [data: unknown]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.drain",
+          "name": "drain",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "drain: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.end",
+          "name": "end",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "end: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.error",
+          "name": "error",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "error: [err: Error]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.finish",
+          "name": "finish",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "finish: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.pipe",
+          "name": "pipe",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "pipe: [src: Readable]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.piping",
+          "name": "piping",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "piping: [dest: Writable]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.readable",
+          "name": "readable",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "readable: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSSocketEvents.secureConnect",
+          "name": "secureConnect",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "secureConnect: []"
           ],
           "description": "Emitted when the TLS handshake completes.",
           "deprecated": null,
@@ -340,7 +517,7 @@
       "kind": "class",
       "static": false,
       "signatures": [
-        "interface TLSSocket<M extends TLSSocketEvents = TLSSocketEvents> {\n  readonly socket: Duplex\n  readonly encrypted: true\n  readonly alpnProtocol: string | null\n  _open(cb: StreamCallback): void\n  _predestroy(): void\n  _destroy(err: Error | null, cb: StreamCallback): void\n  readonly readable: boolean\n  readonly writable: boolean\n  readonly destroyed: boolean\n  readonly destroying: boolean\n  destroy(err?: Error | null): void\n  _read(size: number): void\n  readonly closed: boolean\n  readonly errored: Error | null\n  push(data: unknown | null, encoding?: BufferEncoding): boolean\n  unshift(data: unknown | null, encoding?: BufferEncoding): boolean\n  read(): unknown | null\n  resume(): this\n  pause(): this\n  pipe<S extends Writable>(dest: S, cb?: StreamCallback): S\n  setEncoding(encoding: BufferEncoding): void\n  _write(data: unknown, encoding: StreamEncoding, cb: StreamCallback): void\n  _writev(batch: { chunk: unknown; encoding: StreamEncoding }[], cb: StreamCallback): void\n  _final(cb: StreamCallback): void\n  write(data: unknown, encoding?: BufferEncoding, cb?: StreamCallback): boolean\n  end(cb?: StreamCallback): this\n  cork(): void\n  uncork(): void\n}"
+        "interface TLSSocket<M extends TLSSocketEvents = TLSSocketEvents> extends Duplex<M> {\n  readonly socket: Duplex\n  readonly encrypted: true\n  readonly alpnProtocol: string | null\n  readonly negotiatedGroup: string | null\n}"
       ],
       "description": null,
       "deprecated": null,
@@ -409,6 +586,21 @@
           "members": []
         },
         {
+          "key": "TLSSocket.negotiatedGroup",
+          "name": "negotiatedGroup",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "negotiatedGroup: string | null"
+          ],
+          "description": "The key exchange group agreed in the handshake, e.g. `X25519MLKEM768`, or `null` if no group was agreed.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
           "key": "TLSSocket.socket",
           "name": "socket",
           "kind": "property",
@@ -423,7 +615,409 @@
           "throws": [],
           "members": []
         }
+      ],
+      "inheritsBase": true
+    },
+    {
+      "key": "TLSNetSocketEvents",
+      "name": "TLSNetSocketEvents",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TLSNetSocketEvents {\n  connect: []\n  timeout: []\n  secureConnect: []\n  data: [data: unknown]\n  end: []\n  readable: []\n  piping: [dest: Writable]\n  close: []\n  error: [err: Error]\n  drain: []\n  finish: []\n  pipe: [src: Readable]\n}"
+      ],
+      "description": "Events emitted by a `TLSNetSocket`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TLSNetSocketEvents.close",
+          "name": "close",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "close: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.connect",
+          "name": "connect",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "connect: []"
+          ],
+          "description": "Emitted when the underlying TCP connection opens, before the TLS handshake.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.data",
+          "name": "data",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "data: [data: unknown]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.drain",
+          "name": "drain",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "drain: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.end",
+          "name": "end",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "end: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.error",
+          "name": "error",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "error: [err: Error]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.finish",
+          "name": "finish",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "finish: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.pipe",
+          "name": "pipe",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "pipe: [src: Readable]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.piping",
+          "name": "piping",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "piping: [dest: Writable]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.readable",
+          "name": "readable",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "readable: []"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.secureConnect",
+          "name": "secureConnect",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "secureConnect: []"
+          ],
+          "description": "Emitted when the TLS handshake completes.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocketEvents.timeout",
+          "name": "timeout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "timeout: []"
+          ],
+          "description": "Emitted when the underlying socket times out.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
       ]
+    },
+    {
+      "key": "TLSNetSocket",
+      "name": "TLSNetSocket",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TLSNetSocket {\n  setKeepAlive(enable?: boolean, initialDelay?: number): this\n  setNoDelay(noDelay?: boolean): this\n  setTimeout(ms: number, ontimeout?: () => void): this\n  ref(): void\n  unref(): void\n  readonly socket: Duplex\n  readonly encrypted: true\n  readonly alpnProtocol: string | null\n  readonly negotiatedGroup: string | null\n}"
+      ],
+      "description": "A `TLSSocket` over a `bare-net` socket, as returned by `createConnection()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TLSNetSocket.alpnProtocol",
+          "name": "alpnProtocol",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "alpnProtocol: string | null"
+          ],
+          "description": "The negotiated ALPN protocol as a string, or `null` if no protocol was negotiated.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.encrypted",
+          "name": "encrypted",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "encrypted: true"
+          ],
+          "description": "Always `true`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.negotiatedGroup",
+          "name": "negotiatedGroup",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "negotiatedGroup: string | null"
+          ],
+          "description": "The key exchange group agreed in the handshake, e.g. `X25519MLKEM768`, or `null` if no group was agreed.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.ref",
+          "name": "ref",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "ref(): void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.setKeepAlive",
+          "name": "setKeepAlive",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "setKeepAlive(enable?: boolean, initialDelay?: number): this"
+          ],
+          "description": "Forwarded to the underlying `bare-net` socket.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "enable",
+              "type": "boolean",
+              "optional": true,
+              "default": null,
+              "description": null
+            },
+            {
+              "name": "initialDelay",
+              "type": "number",
+              "optional": true,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "this",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.setNoDelay",
+          "name": "setNoDelay",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "setNoDelay(noDelay?: boolean): this"
+          ],
+          "description": "Forwarded to the underlying `bare-net` socket.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "noDelay",
+              "type": "boolean",
+              "optional": true,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "this",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.setTimeout",
+          "name": "setTimeout",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "setTimeout(ms: number, ontimeout?: () => void): this"
+          ],
+          "description": "Forwarded to the underlying `bare-net` socket; its `'timeout'` is re-emitted on this socket.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "ms",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            },
+            {
+              "name": "ontimeout",
+              "type": "() => void",
+              "optional": true,
+              "default": null,
+              "description": "Added as a one-time `'timeout'` listener, or removed when `ms` is `0`."
+            }
+          ],
+          "returns": {
+            "type": "this",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.socket",
+          "name": "socket",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "socket: Duplex"
+          ],
+          "description": "The underlying duplex stream.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetSocket.unref",
+          "name": "unref",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "unref(): void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        }
+      ],
+      "inheritsBase": true
     },
     {
       "key": "TLSNetServerEvents",
@@ -431,7 +1025,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface TLSNetServerEvents {\n  listening: []\n  connection: [socket: TLSSocket]\n  error: [err: Error]\n  close: []\n}"
+        "interface TLSNetServerEvents {\n  listening: []\n  connection: [socket: NetSocket]\n  secureConnection: [socket: TLSNetSocket]\n  tlsClientError: [err: Error, socket: TLSNetSocket]\n  error: [err: Error]\n  close: []\n}"
       ],
       "description": "Events emitted by a TLS server.",
       "deprecated": null,
@@ -460,9 +1054,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "connection: [socket: TLSSocket]"
+            "connection: [socket: NetSocket]"
           ],
-          "description": "Emitted when a new TLS connection is established.",
+          "description": "Emitted when a new TCP connection is accepted, before the TLS handshake.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -498,6 +1092,36 @@
           "returns": null,
           "throws": [],
           "members": []
+        },
+        {
+          "key": "TLSNetServerEvents.secureConnection",
+          "name": "secureConnection",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "secureConnection: [socket: TLSNetSocket]"
+          ],
+          "description": "Emitted when the TLS handshake of a new connection completes.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TLSNetServerEvents.tlsClientError",
+          "name": "tlsClientError",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "tlsClientError: [err: Error, socket: TLSNetSocket]"
+          ],
+          "description": "Emitted when a new connection fails before the TLS handshake completes.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
         }
       ]
     },
@@ -507,9 +1131,9 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface TLSNetServer {\n  readonly listening: boolean\n}"
+        "interface TLSNetServer extends EventEmitter<TLSNetServerEvents> {\n  readonly listening: boolean\n}"
       ],
-      "description": "A TLS server over TCP; incoming connections are wrapped with TLS and emitted as `'connection'`\nevents.",
+      "description": "A TLS server over TCP; incoming connections are wrapped with TLS and emitted as\n`'secureConnection'` events once the handshake completes.",
       "deprecated": null,
       "params": [],
       "returns": null,
@@ -572,6 +1196,47 @@
           "throws": [],
           "members": [
             {
+              "key": "TLSError.code",
+              "name": "code",
+              "kind": "property",
+              "static": false,
+              "signatures": [
+                "code: string"
+              ],
+              "description": null,
+              "deprecated": null,
+              "params": [],
+              "returns": null,
+              "throws": [],
+              "members": []
+            },
+            {
+              "key": "TLSError.CONNECTION_RESET",
+              "name": "TLSError.CONNECTION_RESET",
+              "kind": "method",
+              "static": true,
+              "signatures": [
+                "TLSError.CONNECTION_RESET(msg: string): TLSError"
+              ],
+              "description": "The underlying socket disconnected before the TLS handshake completed.",
+              "deprecated": null,
+              "params": [
+                {
+                  "name": "msg",
+                  "type": "string",
+                  "optional": false,
+                  "default": null,
+                  "description": null
+                }
+              ],
+              "returns": {
+                "type": "TLSError",
+                "description": null
+              },
+              "throws": [],
+              "members": []
+            },
+            {
               "key": "TLSError.from",
               "name": "TLSError.from",
               "kind": "method",
@@ -602,5 +1267,5 @@
       ]
     }
   ],
-  "generatedAt": "2026-08-25T13:30:55.375Z"
+  "generatedAt": "2026-11-30T13:51:47.470Z"
 }

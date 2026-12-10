@@ -14,8 +14,8 @@ const layout: Layout = {
 
   intro:
     '`Mirrordrive` computes diffs between two drive-like APIs and applies them efficiently. ' +
-    'It is the helper that powers sync flows between [Hyperdrive](/reference/building-blocks/hyperdrive) ' +
-    'and [Localdrive](/reference/helpers/localdrive), including the `drive.mirror(...)` shortcut on Hyperdrive. ' +
+    'It is the helper that powers sync flows between [Hyperdrive](/p2p/reference/building-blocks/hyperdrive) ' +
+    'and [Localdrive](/p2p/reference/helpers/localdrive), including the `drive.mirror(...)` shortcut on Hyperdrive. ' +
     'A `MirrorDrive` instance is itself an async iterator, so iterating it with `for await (const diff of mirror)` ' +
     'drives the diff/copy pass and yields one diff object per entry. ' +
     'For source and release notes, see the [mirror-drive repository](https://github.com/holepunchto/mirror-drive).',
@@ -70,7 +70,7 @@ const layout: Layout = {
       title: 'Option patterns',
       body:
         '#### `transformers`\n\n' +
-        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.2/index.js#L88)\n' +
+        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.3/index.js#L88)\n' +
         '- Returns: A copy pipeline hook. Each transformer is a function `(key) => stream | null`; returning `null` skips that transform for the current file.\n' +
         '- Example:\n\n' +
         '```js\n' +
@@ -81,7 +81,7 @@ const layout: Layout = {
         '})\n' +
         '```\n\n' +
         '#### `entries`\n\n' +
-        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.2/index.js#L87)\n' +
+        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.3/index.js#L87)\n' +
         '- Returns: A fixed list of entries to mirror instead of reading them from `src.list(...)`. When this option is used, `prefix` is ignored.\n' +
         '- Example:\n\n' +
         '```js\n' +
@@ -89,7 +89,7 @@ const layout: Layout = {
         'const mirror = new MirrorDrive(src, dst, { entries })\n' +
         '```\n\n' +
         '#### `metadataEquals`\n\n' +
-        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.2/index.js#L85)\n' +
+        '[API definition on GitHub](https://github.com/holepunchto/mirror-drive/blob/v1.14.3/index.js#L85)\n' +
         '- Returns: A predicate used to decide whether metadata changes should count as a diff when both drives support metadata.\n' +
         '- Example:\n\n' +
         '```js\n' +
@@ -133,10 +133,10 @@ const layout: Layout = {
   },
 
   seeAlso: [
-    '[Create a full peer-to-peer filesystem with Hyperdrive](/how-to/stream-and-share-media/create-a-full-peer-to-peer-filesystem-with-hyperdrive)—end-to-end workflow that mirrors between Localdrive and Hyperdrive.',
-    '[Hyperdrive](/reference/building-blocks/hyperdrive)—exposes `drive.mirror(...)` and is the canonical distributed destination/source for Mirrordrive.',
-    '[Localdrive](/reference/helpers/localdrive)—the local filesystem companion API most often paired with Mirrordrive.',
-    '[Drives](/reference/tools/drives)—CLI tool whose `drives mirror` command is powered by the same sync logic.',
+    '[Create a full peer-to-peer filesystem with Hyperdrive](/p2p/how-to/stream-and-share-media/create-a-full-peer-to-peer-filesystem-with-hyperdrive)—end-to-end workflow that mirrors between Localdrive and Hyperdrive.',
+    '[Hyperdrive](/p2p/reference/building-blocks/hyperdrive)—exposes `drive.mirror(...)` and is the canonical distributed destination/source for Mirrordrive.',
+    '[Localdrive](/p2p/reference/helpers/localdrive)—the local filesystem companion API most often paired with Mirrordrive.',
+    '[Drives](/p2p/reference/tools/drives)—CLI tool whose `drives mirror` command is powered by the same sync logic.',
     '[Upstream mirror-drive repository](https://github.com/holepunchto/mirror-drive)—source, releases, and implementation details.',
   ],
 };

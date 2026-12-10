@@ -3,7 +3,7 @@
 // Validation gate for the generated bare references. Re-renders each committed
 // api-model.json and asserts:
 //   1. coverage      — every top-level export appears on the page (no silent drops);
-//   2. layout sanity — every manifest members/describe/throws key matches a real symbol;
+//   2. layout sanity — every manifest members/describe/throws/memberPatch key matches a real symbol;
 //   3. MDX validity  — the page compiles as MDX.
 // Exits non-zero on any failure so CI can gate the regeneration PR.
 //
@@ -58,10 +58,13 @@ function coverageGaps(model: BareModel, mdx: string): string[] {
   return gaps;
 }
 
-/** Manifest refs (group members, describe/params/returns/throws keys) that match no symbol. */
-function layoutGaps(layout: Layout, ids: Set<string>): string[] {
+/** Manifest refs (group members, describe/params/returns/throws keys, memberPatch/extraMembers targets) that match no symbol. */
+function layoutGaps(layout: Layout, ids: Set<string>, headings: Set<string>): string[] {
   const refs = new Set<string>();
   for (const g of layout.groups ?? []) g.members.forEach((m) => refs.add(m));
+  // These two may also name a member by its rendered `####` heading.
+  for (const p of layout.memberPatch ?? []) if (!headings.has(p.member)) refs.add(p.member);
+  for (const x of layout.extraMembers ?? []) if (!headings.has(x.after)) refs.add(x.after);
   Object.keys(layout.describe ?? {}).forEach((k) => refs.add(k));
   Object.keys(layout.throws ?? {}).forEach((k) => refs.add(k));
   Object.keys(layout.params ?? {}).forEach((k) => refs.add(k));
@@ -134,7 +137,8 @@ async function main(): Promise<void> {
     }
     if (layout) {
       const byIdentity = exportsByIdentity(model);
-      for (const ref of layoutGaps(layout, new Set(byIdentity.keys()))) {
+      const headings = new Set([...mdx.matchAll(/^#### `(.+)`$/gm)].map((m) => m[1]));
+      for (const ref of layoutGaps(layout, new Set(byIdentity.keys()), headings)) {
         problems.push({ module: name, kind: 'layout', detail: `manifest ref matches no symbol: ${ref}` });
       }
       for (const ref of paramKeyGaps(layout, byIdentity)) {

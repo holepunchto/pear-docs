@@ -17,18 +17,21 @@ import type { Layout } from '../layout';
 
 const layout: Layout = {
   groups: [],
+  seeAlso: [
+    "Without a `ca` option, peer certificates are verified against the Mozilla root certificates built into the addon, taken from curl's CA bundle: `cacert-2026-11-05.pem` as of v3.2.1, and `cacert-2026-10-20.pem` in v3.2.0.",
+  ],
   params: {
     TLSSocket: {
       socket: 'The duplex stream to wrap; it handles transport while the TLS socket handles encryption and decryption.',
       opts: 'Options; `rejectUnauthorized`, `eagerOpen`, and `allowHalfOpen` default to `true`, and `readBufferSize` to `65536`.',
     },
     createServer: {
-      opts: 'Options applied to each incoming socket; the same as `TLSSocket`, plus any options supported by `bare-net`.',
-      onconnection: "Called on each `'connection'` event.",
+      opts: 'Options applied to each incoming socket; the same as `TLSSocket` except `eagerOpen`, plus any options supported by `bare-net`. From v4.0.0 it can be left out, so that `createServer(onsecureconnection)` takes the defaults.',
+      onsecureconnection: "Called on each `'secureConnection'` event.",
     },
     createConnection: {
       opts: "Options passed to both the underlying TCP socket and `TLSSocket`; `port` is required and `host` defaults to `'localhost'`.",
-      onconnect: 'Called when the connection is established.',
+      onconnect: "Called once the TLS handshake has completed (the socket's `'secureConnect'` event). Before v3.2.0, it was called when the TCP connection opened, before the handshake.",
     },
     'errors.from': {
       err: 'The error to convert.',
@@ -41,6 +44,8 @@ const layout: Layout = {
     TLSSocket: [
       '`TypeError` — `host` is missing for a client socket while `rejectUnauthorized` is `true`.',
       '`RangeError` — an ALPN protocol name is empty or longer than 255 bytes.',
+      '`TypeError` — `host` is set for a client socket, ends in a numeric label, and is not a canonical dotted-decimal IPv4 address, such as `127.1` or `0x7f.0.0.1`. Added in v3.2.0.',
+      '`TypeError` — `host` contains a NUL character. Added in v4.1.2.',
     ],
   },
 };

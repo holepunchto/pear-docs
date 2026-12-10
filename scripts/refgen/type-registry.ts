@@ -9,11 +9,11 @@
 //     page that documents them.
 //   * EXTERNAL — common platform types, linked to MDN / Node docs.
 
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { findContentPage } from './content-pages';
 
 const REFS_DIR = 'generated/refs';
-const CONTENT_ROOT = 'content/reference';
 
 /** Platform / built-in type → external docs URL. Primitives are intentionally omitted. */
 const EXTERNAL: Record<string, string> = {
@@ -35,25 +35,11 @@ const ALIASES: Record<string, string> = {
   NoiseSecretStream: 'SecretStream',
 };
 
-/** Locate `<slug>.mdx` under content/reference and return its site route, or null. */
-function routeForSlug(slug: string, dir = CONTENT_ROOT): string | null {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return null;
-  }
-  for (const e of entries) {
-    const p = join(dir, e);
-    if (statSync(p).isDirectory()) {
-      const hit = routeForSlug(slug, p);
-      if (hit) return hit;
-    } else if (e === `${slug}.mdx`) {
-      // content/reference/building-blocks/hypercore.mdx → /reference/building-blocks/hypercore
-      return '/' + p.replace(/^content\//, '').replace(/\.mdx$/, '');
-    }
-  }
-  return null;
+/** Site route of the reference page for `slug`, or null. */
+function routeForSlug(slug: string): string | null {
+  const page = findContentPage(slug);
+  // content/p2p/reference/building-blocks/hypercore.mdx → /p2p/reference/building-blocks/hypercore
+  return page && '/' + page.replace(/^content\//, '').replace(/\.mdx$/, '');
 }
 
 let cached: Record<string, string> | null = null;

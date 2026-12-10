@@ -2,8 +2,9 @@
 title: "bare-sidecar"
 description: "Start and manage Bare sidecar processes from Node.js and Electron"
 docType: reference
+product: bare
 schemaType: APIReference
-upstreamVersion: "0.5.4"
+upstreamVersion: "1.0.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -13,6 +14,14 @@ upstreamVersion: "0.5.4"
 ```sh
 npm i bare-sidecar
 ```
+
+<Callout type="warn">
+**Upgrading from 0.x.** Version 1.0.0 changes the defaults and the lifecycle of the sidecar. Check these when you upgrade.
+
+- `stdio` defaults to `'inherit'`, where it was `'pipe'`. `stdin`, `stdout`, and `stderr` are `null` on the `Sidecar` unless you pass `stdio: 'pipe'`. See [`SidecarOptions`](#sidecaroptions).
+- The sidecar process exits once `Bare.IPC` closes. A `close` listener that the entry adds to `Bare.IPC` no longer keeps the process running, and `end()` on the `Sidecar` ends the IPC channel.
+- `stdin`, `stdout`, and `stderr` are declared as plain `Writable` and `Readable` streams instead of `Pipe`.
+</Callout>
 
 ## Usage
 
@@ -39,40 +48,69 @@ In the sidecar entry (`entry.js`), the IPC channel is available as a stream on `
 Bare.IPC.on('data', (data) => Bare.IPC.write(data))
 ```
 
+The process exits on its own once `Bare.IPC` closes, which happens when either side ends the connection or the application exits without closing it. As of v1.0.0 that holds even when the entry adds its own `close` listener to `Bare.IPC`, which kept the process running before, and `end()` on the `Sidecar` ends the IPC channel too.
+
+### Standard streams
+
+By default, the sidecar process shares the standard input, output, and error of the host, so `stdin`, `stdout`, and `stderr` are `null` on the `Sidecar`. The `stdio` option, added in v0.5.8, discards the streams instead, or exposes them as pipes on the `Sidecar`. Piped output must be read, or the sidecar blocks once the pipe buffer fills. Before v1.0.0 the default was `'pipe'`.
+
+```js
+// Expose the standard input, output, and error as streams
+const piped = new Sidecar(require.resolve('./entry'), { stdio: 'pipe' })
+
+// Discard the standard input, output, and error
+const quiet = new Sidecar(require.resolve('./entry'), { stdio: 'ignore' })
+
+// Set up each stream on its own, as [stdin, stdout, stderr]
+const mixed = new Sidecar(require.resolve('./entry'), { stdio: ['ignore', 'pipe', 'inherit'] })
+```
+
+A stream that is not piped is `null` on the `Sidecar`. The IPC channel is not affected by `stdio`.
+
+### Versions
+
+`Sidecar.versions` holds the versions of the components bundled with the sidecar, such as the Bare runtime:
+
+```js
+Sidecar.versions.bare
+```
+
+The same versions are available as JSON from `bare-sidecar/versions`.
+
 ## API
 
 ### Sidecar
 
-#### `new Sidecar(entry: string, args?: string[], opts?: SidecarOptions)`
+#### `new Sidecar(entry: string | URL, args?: string[], opts?: SidecarOptions)`
 
-Spawn a bundled Bare runtime running `entry` and return a `Sidecar`. `entry` is the path to the module to run, typically resolved with `require.resolve()`. `args` is an array of additional command line arguments passed to the process. `options` is reserved for future use.
+Spawn a bundled Bare runtime running `entry` and return a `Sidecar`. `entry` is the path to the module to run, typically resolved with `require.resolve()`. `args` is an array of additional command line arguments passed to the process. `opts` controls how the process is spawned, see [`SidecarOptions`](#sidecaroptions).
 
 Overloads:
 
 ```ts
-new Sidecar(entry: string, args?: string[], opts?: SidecarOptions)
-new Sidecar(entry: string, opts?: SidecarOptions)
+new Sidecar(entry: string | URL, args?: string[], opts?: SidecarOptions)
+new Sidecar(entry: string | URL, opts?: SidecarOptions)
 ```
 
 **Parameters**
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `entry` | `string` | — | Path to the module the sidecar process runs, typically resolved with `require.resolve()`. |
+| `entry` | `string` \| `URL` | — | Path to the module the sidecar process runs, typically resolved with `require.resolve()`. |
 | `args?` | `string[]` | — | Additional command-line arguments passed to the process (default `[]`). |
-| `opts?` | [`SidecarOptions`](#sidecaroptions) | — | Reserved for future use. |
+| `opts?` | [`SidecarOptions`](#sidecaroptions) | — | Spawn options: `detached`, and, added in v0.5.8, `stdio`. |
 
-#### `stderr: Pipe | null`
+#### `stderr: Readable | null`
 
-The readable standard error stream of the underlying process.
+The readable standard error stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
-#### `stdin: Pipe | null`
+#### `stdin: Writable | null`
 
-The writable standard input stream of the underlying process.
+The writable standard input stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
-#### `stdout: Pipe | null`
+#### `stdout: Readable | null`
 
-The readable standard output stream of the underlying process.
+The readable standard output stream of the underlying process. It is `null` when `stdio` sets the stream to `'inherit'` or `'ignore'`, which includes the default as of v1.0.0.
 
 ### Types
 
@@ -97,6 +135,49 @@ interface SidecarEvents {
 
 ```ts
 interface SidecarOptions {
+  detached?: boolean
+  stdio?: SidecarStdio | [stdin?: SidecarStdio, stdout?: SidecarStdio, stderr?: SidecarStdio]
+}
+```
+
+Options for `new Sidecar()`.
+
+- `detached`: Let the sidecar process lead its own process group. Added in v0.5.6.
+- `stdio`: How to set up the standard input, output, and error of the sidecar process, either for all three with one `SidecarStdio` value or per stream with an array of `[stdin, stdout, stderr]`. Defaults to `'inherit'`, and so does any array entry that is left out. Changed in v1.0.0: the default was `'pipe'`. Added in v0.5.8.
+
+#### `Sidecar.SidecarStdio`
+
+```ts
+type SidecarStdio = 'pipe' | 'inherit' | 'ignore'
+```
+
+How one standard stream of the sidecar process is set up. `'pipe'` exposes the stream on the `Sidecar`, and a piped output stream must be read, or the sidecar blocks once the pipe buffer fills. `'inherit'` connects the stream to the matching stream of the host. `'ignore'` discards it. Added in v0.5.8. The default is `'inherit'` as of v1.0.0, and was `'pipe'` before.
+
+### Sidecar
+
+#### `kill(signal?: string | number): boolean`
+
+Send `signal` to the underlying process, such as `'SIGKILL'` to force down a sidecar that `destroy()` is still waiting on. The sidecar closes once the process has exited.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `signal?` | `string` \| `number` | — | The signal to send, by name or number (default `'SIGTERM'`). |
+
+**Returns** `boolean` — Whether the signal was sent.
+
+#### `Sidecar.versions: SidecarVersions`
+
+The versions of the components bundled with the sidecar, such as the Bare runtime.
+
+### Types
+
+#### `SidecarVersions`
+
+```ts
+interface SidecarVersions {
+  readonly bare: string
 }
 ```
 
@@ -105,7 +186,8 @@ interface SidecarOptions {
 - Builds on `bare-fs`, `bare-module`, `bare-path`, `bare-pipe`, `bare-stream`, `bare-subprocess`, and `bare-url`.
 - The instance extends a duplex stream: writing to it sends data to the sidecar over its IPC channel, data received from the sidecar is emitted as `'data'` events, and destroying the stream kills the sidecar process.
 - The `'close'` event is emitted after the sidecar process has exited and its underlying stream has been destroyed.
-- [`bare-subprocess`](/reference/bare/modules/bare-subprocess) — the lower-level process API.
-- [One core, many platforms](/explanation/bare-on-native) — running a Bare core beside a host.
-- [Bare modules](/reference/modules/bare-modules) — the full `bare-*` catalog.
-- [Bare runtime API](/reference/bare/runtime) — the runtime these modules extend.
+- The sidecar runs the Bare runtime that ships inside the package, which `Sidecar.versions.bare` reports: v1.39.0 as of v0.5.18 and v1.0.0, v1.38.0 in v0.5.17, v1.37.1 in v0.5.16, and v1.36.2 in v0.5.15.
+- [`bare-subprocess`](/bare/reference/bare/modules/bare-subprocess) — the lower-level process API.
+- [One core, many platforms](/bare/explanation/bare-on-native) — running a Bare core beside a host.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

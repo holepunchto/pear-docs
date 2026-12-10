@@ -26,7 +26,7 @@ const resolverParams = {
 
 const layout: Layout = {
   seeAlso: [
-    "It's the engine behind [`bare-pack`](/reference/modules/bare-modules) — a low-level building block; use `bare-pack` to produce a bundle, and reach for this directly only when building tooling on top of the graph.",
+    "It's the engine behind [`bare-pack`](/bare/reference/bare/modules) — a low-level building block; use `bare-pack` to produce a bundle, and reach for this directly only when building tooling on top of the graph.",
     'The step generators exposed on `traverse` (`traverse.module`, `traverse.package`, `traverse.preresolved`, `traverse.imports`, `traverse.addons`, and `traverse.assets`) are subject to change between minor releases; if using them directly, specify a tilde range (for example `~1.2.3`) when declaring the dependency. See the [repository README](https://github.com/holepunchto/bare-module-traverse) for each step generator.',
   ],
   params: {
@@ -34,8 +34,6 @@ const layout: Layout = {
       entry: 'The WHATWG `URL` of the entry module to root the graph at.',
       readModule:
         'Called with the `URL` of each module to read; returns its source as a `Buffer` or `string`, or `null` if it does not exist. Returning a promise disables synchronous iteration.',
-      listPrefix:
-        'Called with the `URL` of each prefix to list; must yield the `URL`s that have it as a prefix. If omitted, prefixes are not traversed.',
       probeModule:
         'Called with the `URL` of each module to probe for existence; returns a boolean, or `undefined` to fall back to `readModule`.',
       resolveModule:

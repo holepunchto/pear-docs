@@ -7,7 +7,7 @@
 
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -116,18 +116,19 @@ function repoUrlOf(pkg: Pkg): string | null {
     .replace(/\.git$/, '');
 }
 
-// ---- upstream TSDoc PR branch preference ----------------------------------
+// ---- upstream TSDoc PR branch fallback ------------------------------------
 //
-// scripts/bare-refgen/emit-tsdoc.ts splices real TSDoc onto each module's
-// shipped .d.ts and pushes it to an open `holepunchto/<repo>` PR from the
-// user's `lucas-tortora/<repo>` fork, branch `chore/ts-doc` (see
-// docs/plans/bare-refs/handover-2026-08-05.md and the "Descriptions →
-// upstream TSDoc" section of this directory's README). Prefer that content
-// over the published tarball's bare .d.ts when a PR branch exists for this
-// repo — same API surface, richer descriptions. Metadata (version,
-// description, dependencies, …) still comes from the published tarball:
-// these PRs don't ship a release, only prose, so the version number a
-// reader would actually install stays accurate.
+// scripts/bare-refgen/emit-tsdoc.ts splices TSDoc onto each module's shipped
+// .d.ts and commits it on a `chore/ts-doc` branch, pushed to the user's
+// `lucas-tortora/<repo>` fork for an upstream PR (see the "Descriptions →
+// upstream TSDoc" section of this directory's README). Upstream has since
+// merged and released most of those PRs, and the branches were never updated
+// after, so a release's own TSDoc is newer than the branch: bare-subprocess's
+// branch still says `kill(): void` where the release says `boolean`. So the
+// branch is only a fallback, for a `.d.ts` file the tarball ships without any
+// TSDoc (a module whose PR is still open, or a pinned version older than the
+// release that merged it). Metadata (version, description, dependencies, …)
+// always comes from the tarball.
 //
 // The repo name is derived from `package.json`'s own `repository` field, not
 // assumed to match the npm package name — some bare-* packages' repo name
@@ -159,10 +160,12 @@ async function fetchRawFile(ownerRepo: string, branch: string, path: string): Pr
  * resolution). A coverage floor, not a full structural diff: cheap enough to
  * run on every candidate swap, and exactly what's needed to catch a PR
  * branch that's silently missing something the published `.d.ts` has.
+ * `typeNames`: interface/type-alias names only, not their members.
  */
-function declaredNames(sourceText: string): Set<string> {
+function declaredNames(sourceText: string): { names: Set<string>; typeNames: Set<string> } {
   const sf = ts.createSourceFile('coverage-check.d.ts', sourceText, ts.ScriptTarget.ESNext, true);
   const names = new Set<string>();
+  const typeNames = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (
       (ts.isFunctionDeclaration(node) ||
@@ -179,6 +182,9 @@ function declaredNames(sourceText: string): Set<string> {
       node.name
     ) {
       names.add(node.name.getText());
+      if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+        typeNames.add(node.name.getText());
+      }
     } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       names.add(node.name.getText());
     } else if (ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause)) {
@@ -191,39 +197,87 @@ function declaredNames(sourceText: string): Set<string> {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return names;
+  return { names, typeNames };
 }
 
-/** Whether `candidate` declares at least every name `baseline` does. */
-export function coversBaseline(baseline: string, candidate: string): boolean {
-  const base = declaredNames(baseline);
-  const cand = declaredNames(candidate);
-  for (const name of base) if (!cand.has(name)) return false;
-  return true;
+/** Whether a `.d.ts` carries any TSDoc (a `/** … *\/` block attached to a declaration). */
+export function hasTsDoc(sourceText: string): boolean {
+  const sf = ts.createSourceFile('tsdoc-check.d.ts', sourceText, ts.ScriptTarget.ESNext, true);
+  const visit = (node: ts.Node): boolean =>
+    ts.getJSDocCommentsAndTags(node).length > 0 || (ts.forEachChild(node, visit) ?? false);
+  return ts.forEachChild(sf, visit) ?? false;
 }
 
 /**
- * Overwrite `absPath` (a file already extracted from the npm tarball, under
- * `pkgDir`) with the same relative path's content from the user's
- * `chore/ts-doc` fork branch, when that branch exists for this repo, ships
- * the file, AND doesn't drop any name the published `.d.ts` declares — a PR
- * branch can go stale relative to a package that's since shipped new API
- * surface (confirmed: bare-fetch's fork branch is missing `Response.error`/
- * `json`/`redirect`/`type`, added upstream after the branch was forked).
- * Falls back to the tarball's own content otherwise — most modules don't
- * have an open PR yet, some (e.g. `bare-dgram`) were explicitly excluded
- * from the emit-tsdoc run, and a stale branch must never win over a fresher
- * published one.
+ * How `candidate` compares to the published `baseline`: `phantom` if it adds a
+ * name that is neither a type nor implemented by `runtime`, `missing` if it
+ * drops a published name, `ok` otherwise.
  */
-async function preferTsDocBranch(pkgDir: string, pkg: Pkg, absPath: string): Promise<void> {
+export function coverage(baseline: string, candidate: string, runtime = ''): 'ok' | 'missing' | 'phantom' {
+  const base = declaredNames(baseline);
+  const cand = declaredNames(candidate);
+  for (const name of cand.names) {
+    if (base.names.has(name) || cand.typeNames.has(name)) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`\\b${escaped}\\b`).test(runtime)) return 'phantom';
+  }
+  for (const name of base.names) if (!cand.names.has(name)) return 'missing';
+  return 'ok';
+}
+
+/** Whether `candidate` can stand in for `baseline` without adding or dropping API. */
+export function coversBaseline(baseline: string, candidate: string, runtime = ''): boolean {
+  return coverage(baseline, candidate, runtime) === 'ok';
+}
+
+/**
+ * Overwrite the entry and subpath `.d.ts` files (already extracted from the
+ * npm tarball, under `pkgDir`) with the same relative paths' content from the
+ * user's `chore/ts-doc` fork branch, but only a file the tarball ships without
+ * TSDoc, and only when the branch ships that file AND doesn't drop any name
+ * the published `.d.ts` declares (bare-fetch's branch lacks
+ * `Response.error`/`json`/`redirect`/`type`, added upstream after it was
+ * forked). A file with TSDoc of its own, or with no usable branch, is left as
+ * published: a stale branch must never win over a fresher release.
+ */
+async function tsDocBranchFallback(
+  pkgDir: string,
+  pkg: Pkg,
+  entryDts: string | null,
+  subpathDts: string[],
+): Promise<void> {
   const repo = repoNameOf(pkg);
   if (!repo) return;
-  const relPath = relative(pkgDir, absPath);
-  const content = await fetchRawFile(`${TSDOC_FORK_OWNER}/${repo}`, TSDOC_BRANCH, relPath);
-  if (content === null) return;
-  const existing = await readFile(absPath, 'utf8');
-  if (!coversBaseline(existing, content)) return;
-  await writeFile(absPath, content);
+  const runtime = await runtimeSource(pkgDir);
+  const swap = async (absPath: string): Promise<'ok' | 'missing' | 'phantom' | null> => {
+    const published = await readFile(absPath, 'utf8');
+    if (hasTsDoc(published)) return null;
+    const content = await fetchRawFile(`${TSDOC_FORK_OWNER}/${repo}`, TSDOC_BRANCH, relative(pkgDir, absPath));
+    if (content === null) return null;
+    const result = coverage(published, content, runtime);
+    if (result === 'ok') await writeFile(absPath, content);
+    return result;
+  };
+  // an entry carrying unpublished API means the branch is ahead of or diverged from this release
+  if (entryDts && (await swap(entryDts)) === 'phantom') return;
+  for (const dts of subpathDts) await swap(dts);
+}
+
+/** Every published `.js`/`.cjs`/`.mjs` file under `pkgDir`, concatenated. */
+async function runtimeSource(pkgDir: string): Promise<string> {
+  const out: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules') await walk(abs);
+      } else if (/\.(c|m)?js$/.test(entry.name)) {
+        out.push(await readFile(abs, 'utf8'));
+      }
+    }
+  };
+  await walk(pkgDir);
+  return out.join('\n');
 }
 
 // ---- dependency vendoring -------------------------------------------------
@@ -323,13 +377,14 @@ async function linkBareDeps(pkgDir: string, pkg: Pkg): Promise<void> {
   }
 }
 
-export async function fetchPackage(name: string): Promise<FetchedPackage> {
+/** `version` pins the tarball (`name@version`); omitted, npm `latest`. */
+export async function fetchPackage(name: string, version?: string): Promise<FetchedPackage> {
   const dir = await mkdtemp(join(tmpdir(), `bare-refgen-${name}-`));
   const cleanup = () => rm(dir, { recursive: true, force: true });
   try {
     const { stdout } = await execFile(
       'npm',
-      ['pack', name, '--json', '--pack-destination', dir],
+      ['pack', version ? `${name}@${version}` : name, '--json', '--pack-destination', dir],
       { maxBuffer: 64 * 1024 * 1024 },
     );
     const meta = JSON.parse(stdout) as Array<{ filename: string }>;
@@ -342,8 +397,7 @@ export async function fetchPackage(name: string): Promise<FetchedPackage> {
 
     const entryDts = resolveEntryDts(pkgDir, pkg);
     const subpaths = resolveSubpaths(pkgDir, pkg, pkg.name ?? name);
-    if (entryDts) await preferTsDocBranch(pkgDir, pkg, entryDts);
-    for (const sp of subpaths) await preferTsDocBranch(pkgDir, pkg, sp.dts);
+    await tsDocBranchFallback(pkgDir, pkg, entryDts, subpaths.map((sp) => sp.dts));
 
     return {
       name: pkg.name ?? name,

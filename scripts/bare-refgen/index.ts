@@ -38,6 +38,9 @@ import { loadLayout } from './layout';
 import { renderPage } from './render';
 import type { BareModel } from './model';
 
+/** Docs route for an individual module page, derived from CONTENT_DIR so it can't drift from where `--write` actually lands. */
+const MODULE_ROUTE = CONTENT_DIR.replace(/^content/, '');
+
 /** README `## Usage` body, captured verbatim by the family's research dossier. */
 async function usageFromResearch(name: string): Promise<string | null> {
   if (!RESEARCH_JSON) return null; // family has no dossier (pear) — omit Usage
@@ -67,6 +70,19 @@ function parseOnly(): string[] | null {
   const i = process.argv.indexOf('--only');
   if (i === -1) return null;
   return (process.argv[i + 1] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/** `name@version` → `{ name, version }`; a bare name leaves `version` unset (npm `latest`). */
+export function parseSpec(spec: string): { name: string; version?: string } {
+  const at = spec.lastIndexOf('@');
+  return at > 0 ? { name: spec.slice(0, at), version: spec.slice(at + 1) } : { name: spec };
+}
+
+/** The `upstreamVersion` a module's live page is pinned to, or undefined if it has none. */
+async function pinnedVersion(name: string): Promise<string | undefined> {
+  const page = join(CONTENT_DIR, `${name}.mdx`);
+  if (!existsSync(page)) return undefined;
+  return (await readFile(page, 'utf8')).match(/^upstreamVersion:\s*"([^"]+)"/m)?.[1];
 }
 
 function parseTop(): number {
@@ -129,7 +145,7 @@ async function syncCatalog(names: string[], descriptions: Record<string, string 
     const name = names.find((n) => cells[1].includes(`[${n}]`));
     if (!name) continue;
     matched.add(name);
-    const refLink = `/reference/bare/modules/${name}`;
+    const refLink = `${MODULE_ROUTE}/${name}`;
     if (!cells[2].includes(refLink)) {
       cells[2] = `${cells[2].trimEnd()} — [reference](${refLink}) `;
       changed = true;
@@ -169,7 +185,7 @@ async function syncCatalog(names: string[], descriptions: Record<string, string 
       }
       for (const name of missing) {
         const desc = descriptions[name]?.trim() || '(no package.json description)';
-        const row = `| [${name}](https://github.com/${ORG}/${name}) | ${desc} — [reference](/reference/bare/modules/${name}) |`;
+        const row = `| [${name}](https://github.com/${ORG}/${name}) | ${desc} — [reference](${MODULE_ROUTE}/${name}) |`;
         lines.splice(insertAt, 0, row);
         insertAt++;
         added.push(name);
@@ -187,8 +203,9 @@ async function generateOne(
   generatedAt: string,
   write: boolean,
   skipped: string[],
+  version?: string,
 ): Promise<{ orphans: string[]; version: string; description: string | null } | null> {
-  const pkg = await fetchPackage(name);
+  const pkg = await fetchPackage(name, version);
   try {
     if (!pkg.entryDts) {
       console.warn(`  ⚠ ${name}: no .d.ts shipped in the published package — skipping.`);
@@ -248,11 +265,17 @@ async function generateOne(
 
 async function main(): Promise<void> {
   const write = process.argv.includes('--write');
+  const pinned = process.argv.includes('--pinned');
   const only = parseOnly();
   let names: string[];
+  const versionOf = new Map<string, string>();
   if (only) {
-    names = only;
-    console.log(`📘 Generating bare refs for: ${names.join(', ')}\n`);
+    names = only.map((spec) => {
+      const { name, version } = parseSpec(spec);
+      if (version) versionOf.set(name, version);
+      return name;
+    });
+    console.log(`📘 Generating bare refs for: ${only.join(', ')}\n`);
   } else {
     const top = parseTop();
     console.log(`📘 Selecting bare-* modules with type declarations (top ${top} by downloads + allowlist)...\n`);
@@ -262,6 +285,12 @@ async function main(): Promise<void> {
     );
     console.log('');
     names = selection.map((s) => s.name);
+  }
+  if (pinned) {
+    for (const name of names) {
+      const v = versionOf.get(name) ?? (await pinnedVersion(name));
+      if (v) versionOf.set(name, v);
+    }
   }
 
   await mkdir(OUT_DIR, { recursive: true });
@@ -274,7 +303,7 @@ async function main(): Promise<void> {
   try {
     for (const name of names) {
       try {
-        const res = await generateOne(name, generatedAt, write, skipped);
+        const res = await generateOne(name, generatedAt, write, skipped, versionOf.get(name));
         if (res) {
           ok++;
           versions[name] = res.version;

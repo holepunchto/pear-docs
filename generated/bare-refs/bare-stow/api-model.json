@@ -1,31 +1,64 @@
 {
   "name": "bare-stow",
-  "version": "0.1.5",
+  "version": "0.4.4",
   "description": "Module bundling and harness generation for Bare",
   "repoUrl": "https://github.com/holepunchto/bare-stow",
   "npmUrl": "https://www.npmjs.com/package/bare-stow",
   "minBare": null,
   "native": false,
   "dependencies": [
+    "bare-addon-resolve",
     "bare-bundle",
+    "bare-bundle-compress",
     "bare-bundle-id",
+    "bare-bundle-lower",
     "bare-fs",
-    "bare-module-lexer",
+    "bare-link",
     "bare-module-traverse",
     "bare-pack",
     "bare-path",
-    "bare-stream",
-    "bare-type-stripper"
+    "bare-rpc",
+    "bare-rpc-schema",
+    "bare-rpc-schema-kotlin",
+    "bare-rpc-schema-python",
+    "bare-rpc-schema-swift",
+    "bare-stow-runtime",
+    "bare-type-stripper",
+    "bare-unpack"
   ],
-  "usage": "Given an entry module `core.js` that exports a `start` function receiving the IPC stream and an optional `ready` callback. The function may optionally return (or resolve to) a function that runs before the bundle exits:\n\n```js\nmodule.exports = async function start(ipc, ready) {\n  ipc.on('data', (data) => {\n    // Handle messages from the host.\n  })\n\n  // Optionally call `ready()` to signal readiness early. Otherwise it is\n  // signaled automatically when `start()` resolves.\n  ready()\n\n  return async function stop() {\n    // Clean up before the bundle exits.\n  }\n}\n```\n\nThe `ipc` argument is a duplex byte stream. Anything written to it is delivered to the host, and `'data'` events fire when the host writes back.\n\nStow it for the `bare-sidecar` target:\n\n```js\nconst stow = require('bare-stow')\n\nconst entry = new URL('file:///app/core.js')\nconst out = new URL('file:///app/out/index.js')\n\nfor await (const artifact of stow(entry, 'bare-sidecar', out)) {\n  console.log(artifact.url.href)\n}\n```\n\nOr equivalently from the command line:\n\n```console\n$ bare-stow --target bare-sidecar --out ./out/index.js ./core.js\n```\n\nThis writes the harness to `out` and the bundle alongside it. The harness can then be required from the host and booted with `start()`. The harness awaits the worker's `ready` signal before resolving, so by the time `start()` returns the bundle is up:\n\n```js\nconst harness = require('/app/out/index.js')\n\nconst { ipc } = await harness.start()\n\nipc.write(Buffer.from('hello from the host'))\n\nipc.on('exit', (code) => {\n  console.log('bundle exited with', code)\n})\n\n// Request a graceful shutdown.\nipc.destroy()\n```",
+  "usage": "The entry module exports a `start()` function that receives `{ ipc }`, with the IPC stream, and an optional `ready` callback. It may return a function to run before the bundle exits:\n\n```js\nmodule.exports = async function start({ ipc }, ready) {\n  ipc.on('data', (data) => {\n    // Handle messages from the host.\n  })\n\n  // Signal readiness early. Otherwise, it's signaled when `start()` resolves.\n  ready()\n\n  return async function stop() {\n    // Clean up before the bundle exits.\n  }\n}\n```\n\nIf a `server` is requested, `start()` also receives `rpc`, bound to the IPC stream. Its handlers are registered in `start()`, before the bundle signals ready:\n\n```js\nmodule.exports = function start({ rpc }) {\n  rpc.respond(1, (req, data) => data)\n}\n```\n\nStow it for a target:\n\n```js\nconst stow = require('bare-stow')\n\nfor await (const artifact of stow('./core.js', 'bare-sidecar', './core-harness')) {\n  console.log(artifact.type, artifact.url.href)\n}\n```\n\nOr from the command line:\n\n```console\n$ bare-stow pack --target bare-sidecar --out ./core-harness ./core.js\n```\n\nThe entry and `out` are paths, `file:` URL strings, or URLs. This writes a package to `out` with the harness, the bundle, and a manifest declaring the dependencies of the harness. `stow()` yields each file once written, with its `type`, such as `'harness'` or `'bundle'`, and the bundle along with its `base`, the directory that its modules are named relative to. It's the `base` option if given, and otherwise the closest directory containing every module. Add the package as a dependency of the host and boot the bundle with `start()`, which resolves once the bundle is ready:\n\n```js\nimport * as harness from 'core-harness'\n\nconst { ipc } = await harness.start()\n\nipc.write(Buffer.from('hello from the host'))\n\n// Request a graceful shutdown, which resolves with the exit code.\nconst code = await ipc.terminate()\n```\n\nThe bundle imports `bare-stow-runtime`, and the RPC library if a `server` is requested. `bare-stow` brings along `bare-stow-runtime`, `bare-rpc` and `compact-encoding`, so the package containing the entry needn't depend on them. Another RPC library must be a dependency of that package. Wherever `bare-stow` is installed, the modules it brings along appear in the bundle in `node_modules/.bare-stow` next to the entry, so that the bundle holds no paths from outside the app. `bare-rpc` gives handlers the `signal` that aborts when the peer cancels a request.\n\n`start()` accepts `timeout`, how long to wait in milliseconds for the bundle to signal ready, and `grace`, how long a terminating bundle gets to run `stop()` and exit before it's killed. `timeout` defaults to waiting indefinitely and `grace` to 5 seconds. If the host goes away without terminating a sidecar, the sidecar exits as soon as its IPC closes, without waiting for `stop()`. Only the part of `stop()` that runs before its first `await` is sure to finish, so a sidecar can't be left running without a host. On Windows, a sidecar is killed along with its host, so `stop()` only runs when the host terminates it.\n\nFor `bare-sidecar` and `bare-worker`, the harness also exports `connect()`, which takes a sidecar or worker that the host started itself, such as one running a development entry with arguments, and resolves like `start()`. It accepts the same options, except those of the sidecar or worker. As the entry doesn't go through `stow()`, it attaches to the IPC itself, as described in <https://github.com/holepunchto/bare-stow-runtime>:\n\n```js\nconst runtime = require('bare-stow-runtime/process')\n\nconst ipc = runtime.attach(Bare.IPC)\n\nipc.run(() => require('./core.js'), { ipc })\n```\n\n```js\nconst sidecar = new Sidecar('./dev.js', ['--verbose'])\n\nconst { ipc } = await harness.connect(sidecar)\n```\n\nThe modules of the bundle are compressed with <https://github.com/holepunchto/bare-bundle-compress>. Pass `compress: false`, or `--no-compress` on the command line, to leave them as written. For targets whose JavaScript engine doesn't support the newest syntax or ES modules, such as `bare-kit` with an engine other than V8, they're also lowered with <https://github.com/holepunchto/bare-bundle-lower>, which converts ES modules to CommonJS for engines without them. A converted `import()` in a CommonJS module loads the same module as before, so stowing fails if the module also loads the same specifier with `require()` and the two resolve to different modules, such as the ES module and CommonJS builds of a package. Load the package one way in that module to fix it.\n\nTo transform the bundle in other ways, pass `transforms`, or `--transform` on the command line. A transform is an object with a `name` and a `transform(bundle, context)` function, which returns the transformed bundle or a promise of it. The transforms run in order, after the module graph is packed and before its modules are lowered and compressed, so whatever they write is lowered and compressed too. The modules are still named by their absolute URLs. `context` holds the names of the `target` and `language`, the resolved `languageOptions` and `targetOptions`, the `hosts` of the bundle, and the `options` of the transform. Options for transforms are given as `transformOptions`, keyed by the name of each transform, such as `{ banner: { text: 'hello' } }`. A transform resolves them with its `options(given)` function, and without one it accepts no options. Linked addons and assets are those that the transformed bundle loads, so pass `link()` the same transforms as `stow()`.\n\n```js\nconst transform = {\n  name: 'banner',\n  transform(bundle, context) {\n    for (const key of bundle.keys()) {\n      bundle.write(key, `// Stowed for ${context.target}\\n` + bundle.read(key))\n    }\n\n    return bundle\n  }\n}\n\nfor await (const artifact of stow(entry, 'bare-sidecar', out, { transforms: [transform] })) {\n  // ...\n}\n```\n\n`stow()` and `link()` read the module graph from disk by default. To read it from elsewhere, such as modules that aren't written to disk, pass `readModule`, `listPrefix`, and `resolveModule`. Generated files are still written to disk. A `readModule` that changes the type of a module also passes `aliases`, as for <https://github.com/holepunchto/bare-pack>, such as `{ '.mjs': '.js' }` to have ES modules converted to CommonJS loaded as such. They're merged over the aliases that `bare-stow` uses for TypeScript. Of the other options of `bare-pack`, `stow()` and `link()` take `builtins`, `imports`, and `defer`.",
   "extraSections": [
     {
+      "heading": "Bundling",
+      "body": "`stow.bundle()` bundles the module graph as `stow()` would for a target, packed, transformed, lowered, and compressed alike, but without the shim that boots it and without writing anything. It's meant for hosts that run the bundle in place of a stowed one, such as a development build that refreshes it as its modules change. It resolves with the `bundle`, whose `main` is the entry itself, its `base`, and the `files` that it loads from next to it, such as the addons of a target that offloads them, each with a `path` relative to the directory of the bundle:\n\n```js\nconst { bundle, files } = await stow.bundle('./core.js', 'bare-sidecar', { compress: false })\n```\n\nIt takes the options of `stow()`, except `client`, and `name`, the name of the bundle without its extension, which names the directories of its files and defaults to `'index'`."
+    },
+    {
+      "heading": "Targets",
+      "body": "The bundle runs in one of these targets, selected with `target` and configured with `targetOptions`.\n\n#### `bare-sidecar`\n\nRuns the bundle in a separate process using <https://github.com/holepunchto/bare-sidecar>, with the `javascript`, `python`, and `swift` languages on desktop. In JavaScript and Python, `start()` also accepts the options of `bare-sidecar`.\n\n#### `bare-worker`\n\nRuns the bundle in a thread of a Bare host using <https://github.com/holepunchto/bare-worker>, with the `javascript` language.\n\nA host that packs its own modules, such as an app built with <https://github.com/holepunchto/bark>, can pack the entry along with them instead. With the target option `packing` set to `'app'`, `stow()` writes no bundle. The harness package holds a shim in its place, `main.cjs`, which boots the entry in the worker, and the RPC server in `server.cjs` if one is requested, both of which load the entry and the modules they need from where they are. The host then packs the entry with the rest of its modules and links its addons for whatever hosts it's built for, including iOS and Android. The shims import `bare-stow-runtime` and the RPC library as dependencies of the package rather than copies that `bare-stow` brings along, and transforms aren't accepted, as there is no bundle to pass through them:\n\n```console\n$ bare-stow pack --target bare-worker --target-option packing=app --out ./my-core ./core.js\n```\n\n#### `bare-kit`\n\nRuns the bundle in a worklet using <https://github.com/holepunchto/bare-kit>, with the `swift` language on macOS and iOS and the `kotlin` language on Android and the JVM. `start()` also accepts the options of the worklet and returns it alongside `ipc`, and on Android takes the `Context` first.\n\nNative addons are linked with <https://github.com/holepunchto/bare-link> and declared in the manifest, and assets are written next to the bundle. With the target option `linking` set to `'app'`, both are left to `link()` instead. Both `stow()` and `link()` first remove what an earlier run wrote into the folders they write addons, assets and offloaded files to, so that an addon or asset that a bundle no longer loads isn't left behind. On the JVM, addons and assets are written next to the bundle as files, which `start()` extracts along with the bundle to a temporary directory, so `linking` must be `'package'`.\n\nThe target option `engine` selects the JavaScript engine of the worklet, either `'v8'`, the default, or a smaller one: `'javascriptcore'` in Swift and `'quickjs'` in Kotlin. Stow every bundle of an application, and link its addons, with the same engine, as an application can only include one. For the smaller engines, the syntax of the bundle is lowered to ES2021 for JavaScriptCore and ES2024 for QuickJS, and its ES modules are converted to CommonJS."
+    },
+    {
+      "heading": "Linking",
+      "body": "A target may leave addons and assets to the application, so that bundles sharing them don't each bring a copy. For `bare-kit`, stow each bundle with the target option `linking` set to `'app'`:\n\n```console\n$ bare-stow pack --target bare-kit --target-option linking=app --language swift --out ./ios/Core ./core.js\n```\n\n`link()` then links the addons and assets of all bundles once, into a package the application depends on:\n\n```js\nconst entries = ['./core.js', './push.js']\n\nfor await (const artifact of stow.link(entries, 'bare-kit', './ios/BareKitAddons', {\n  language: 'swift'\n})) {\n  console.log(artifact.type, artifact.url.href)\n}\n```\n\nThe language lays out the package and the target adds what loads the addons. For `bare-kit`, that's `bare-kit-swift` or `bare-kit-kotlin`. The assets go in a folder named by `stow.resources`, listed in a file of the same name with the `.assets` extension, which a Swift application copies into its bundle. `link()` takes the same options as `stow()`, except `client`, `base`, and `compress`."
+    },
+    {
+      "heading": "Languages",
+      "body": "The harness is generated in one of these languages, selected with `language` and configured with `languageOptions`. For example, with an RPC client and server:\n\n```console\n$ bare-stow pack --target bare-sidecar --language python --client bare-rpc --server bare-rpc --out ./my-core ./core.js\n```\n\n```python\nimport asyncio\n\nimport my_core\n\n\nasync def main():\n    ipc, rpc = await my_core.start(\n        handlers=lambda router: router.on_request(2, lambda req: b\"hello\")\n    )\n\n    await rpc.request(1, b\"ping\")\n    await ipc.terminate()\n\n\nasyncio.run(main())\n```\n\nWith an RPC client, `start()` takes the handlers for the requests and events of the bundle, so that they are registered before the bundle can send any.\n\n#### `javascript`\n\nWrites an npm package. The `module` option is either `'esm'`, the default, or `'cjs'`.\n\n#### `kotlin`\n\nWrites a Gradle module. The `package` option names the package of the generated code and is required. The `platform` option is either `'android'`, the default, for an Android library module, or `'jvm'` for a Kotlin/JVM library module on Linux, macOS, and Windows.\n\nThe dependencies are published to JitPack (<https://jitpack.io>), so add it to the repositories of the application.\n\n#### `python`\n\nWrites a Python package. The `distribution` option names the distribution that installs it, such as `my-app-core`, and defaults to the name of the package.\n\n#### `swift`\n\nWrites a Swift package."
+    },
+    {
+      "heading": "RPC libraries",
+      "body": "The harness and the bundle talk over RPC when a `client` and a `server` are requested, using one of these RPC libraries, configured with `rpcOptions`.\n\n#### `bare-rpc`\n\nBinds a `bare-rpc` instance, whose requests and events are numbered and carry bytes. It takes no options.\n\n#### `bare-rpc-schema`\n\nBinds the classes that <https://github.com/holepunchto/bare-rpc-schema> generates from a schema, so that the commands are typed methods and handlers. The `schema` option is the schema, or the path of a module exporting one:\n\n```js\nconst Schema = require('bare-rpc-schema')\n\nconst schema = new Schema({ roles: ['host', 'bundle'] })\n\nschema.request('greet', { server: 'bundle', request: 'string', response: 'string' })\nschema.request('whoami', { server: 'host', response: 'string' })\n\nmodule.exports = schema\n```\n\n```console\n$ bare-stow pack --target bare-worker --client bare-rpc-schema --server bare-rpc-schema --rpc-option schema=./schema.js --out ./my-core ./core.js\n```\n\nIn the bundle, `rpc` is the class of the role of the bundle, and its handlers are given to `rpc.handle()` in `start()`:\n\n```js\nmodule.exports = function start({ rpc }) {\n  rpc.handle({\n    async greet(name) {\n      return `Hello, ${name}`\n    }\n  })\n}\n```\n\nIn the harness, `rpc` is the class of the role of the harness, and `start()` takes its handlers:\n\n```js\nconst { ipc, rpc } = await harness.start({\n  handlers: {\n    whoami() {\n      return 'Ada'\n    }\n  }\n})\n\nconsole.log(await rpc.greet('Ada')) // Hello, Ada\n```\n\nIn a `swift` harness, generated with <https://github.com/holepunchto/bare-rpc-schema-swift>, `rpc` is of the type `Client`, the class of the role of the harness, and `start()` takes its handlers too:\n\n```swift\nlet started = try await start(handlers: HostHandlers(whoami: { _ in \"Ada\" }))\n\nprint(try await started.rpc.greet(\"Ada\")) // Hello, Ada\n```\n\nThe Swift source shares its module with the harness, so a schema may not declare `Client`, `Handlers`, `Started`, `Bundle`, `BundleFinder`, `ProcessInfo` or `URL` in Swift. Only the class of the role of the harness is declared, so a role named `bundle` is fine.\n\nIn a `kotlin` harness, generated with <https://github.com/holepunchto/bare-rpc-schema-kotlin>, `rpc` is of the type `Client` and `start()` takes handlers of the type `Handlers`, both aliases of the types of the role of the harness:\n\n```kotlin\nval started =\n  start(\n    context,\n    handlers =\n      object : Handlers {\n        override suspend fun whoami(request: IncomingRequest): String = \"Ada\"\n      },\n  )\n\nprintln(started.rpc.greet(\"Ada\")) // Hello, Ada\n```\n\nThe Kotlin source shares its package with the harness, so a schema may not declare `Client`, `Handlers` or `Started` in Kotlin.\n\nIn a `python` harness, generated with <https://github.com/holepunchto/bare-rpc-schema-python>, `rpc` is of the type `Client` and `start()` takes handlers of the type `Handlers`, both aliases of the classes of the role of the harness:\n\n```python\nfrom my_core import start\nfrom my_core.client import Handlers\n\n\nclass Host(Handlers):\n    async def whoami(self, request):\n        return \"Ada\"\n\n\nstarted = await start(handlers=Host())\n\nprint(await started.rpc.greet(\"Ada\"))  # Hello, Ada\n```\n\nThe harness imports `Client` and `Handlers` from the module of the Python source, so a schema may not declare them in Python.\n\nThe `client` and `server` options name the roles of the harness and the bundle, and default to the first and the second role of the schema. Harnesses in `javascript`, `kotlin`, `python` and `swift` are supported."
+    },
+    {
       "heading": "Protocol",
-      "body": "The harness multiplexes a control channel and a user data channel over the underlying binary duplex stream. The `ipc` returned from `start()` is itself a duplex stream carrying the user data; control frames ride alongside it on the same handle. RPC libraries (such as `bare-rpc`) bind to `ipc` just like a raw stream.\n\nControl frames signal lifecycle events:\n\n| Direction      | Type        | Payload              |\n| :------------- | :---------- | :------------------- |\n| Worker -> Host | `ready`     | -                    |\n| Worker -> Host | `exit`      | `{ code }`           |\n| Worker -> Host | `error`     | `{ message, stack }` |\n| Host -> Worker | `terminate` | -                    |\n\nAn incoming `error` frame destroys the local `ipc` with the carried error, surfacing it as a normal stream `error` event. Other control frames emit a regular event named after the type.\n\nThe `ipc` handle exposes the lifecycle as events and methods on the same duplex:\n\n- `ipc.ready`: A promise that resolves once the worker has signaled ready. Rejects if the worker errors before ready.\n- `ipc.on('exit', code)`: Emitted when the worker signals exit. `code` carries the exit code.\n- `ipc.on('error', err)`: Emitted when the worker reports a fault, or when the underlying transport errors. Either way the `ipc` is destroyed.\n- `ipc.on('close')`: Emitted when the underlying transport closes.\n- `ipc.destroy()`: Standard stream destroy. Sends a `terminate` control frame to the worker and waits for the underlying transport to close.\n- `ipc.terminate()`: Like `destroy()` but resolves with the worker's exit code.\n\nThe framing layer is also exported directly for embedders that bring their own transport:\n\n```js\nconst protocol = require('bare-stow/protocol')\n\nconst ipc = protocol.attach(stream) // Any duplex byte stream\nipc.write(Buffer.from('payload')) // User data\nipc.send('ready') // Control frame\nipc.on('exit', () => {\n  /* ... */\n})\n```\n\nThe host helper layers the lifecycle promise and `terminate` method on top of the protocol:\n\n```js\nconst { wrap } = require('bare-stow/host')\n\nconst ipc = wrap(stream) // Any duplex byte stream\nawait ipc.ready\n```"
+      "body": "The harness and the bundle multiplex a control channel and the user data over a single duplex stream. The `ipc` returned from `start()` is a duplex stream of the user data, so RPC libraries such as `bare-rpc` bind to it like any other stream. Embedders bringing their own transport can use the protocol directly:\n\n- <https://github.com/holepunchto/bare-stow-protocol> implements the framing.\n- <https://github.com/holepunchto/bare-stow-host> implements the host side and documents `ipc`, with <https://github.com/holepunchto/bare-stow-host-kotlin>, <https://github.com/holepunchto/bare-stow-host-python>, and <https://github.com/holepunchto/bare-stow-host-swift> for the other languages.\n- <https://github.com/holepunchto/bare-stow-runtime> implements the bundle side."
+    },
+    {
+      "heading": "Providers",
+      "body": "Languages, targets, RPC libraries, and transforms are providers that may live outside `bare-stow`. `stow()` and `link()` take the name of a built-in provider or a provider object, such as one loaded from <https://github.com/holepunchto/bare-stow-target-react-native>, a target for React Native. There are no built-in transforms. Targets and RPC libraries generate code for each language they list under `languages`, and providers without an entry for the language of the harness are rejected. Targets may also take options, given as `targetOptions`, and resolve the parts of their profile that depend on the language or the options with `resolve()`. Each provider receives its own options as `options` and those of the language as `languageOptions`. The server side of an RPC library is always generated as JavaScript, as the bundle runs in Bare. See `index.d.ts` for the interfaces.\n\nThe built-in providers are exported as `bare-stow/<kind>/<name>`, such as `bare-stow/rpc/bare-rpc` or `bare-stow/target/bare-kit`, so a provider may build on one:\n\n```js\nconst rpc = require('bare-stow/rpc/bare-rpc')\n\nconst python = {\n  generate(context) {\n    const generated = rpc.languages.python.generate(context)\n\n    return { ...generated, dependencies: { ...generated.dependencies, 'my-lib': '^1.0.0' } }\n  }\n}\n\nstow(entry, 'bare-sidecar', out, {\n  language: 'python',\n  client: { ...rpc, languages: { ...rpc.languages, python } }\n})\n```"
     },
     {
       "heading": "CLI",
-      "body": "#### `bare-stow [flags] <entry>`\n\nStow the module graph rooted at `<entry>`, writing the harness and bundle to the path given by `--out`.\n\n```console\n--version|-v\n--target <name>\n--client <name>\n--server <name>\n--base <path>\n--out|-o <path>\n--builtins <path>\n--imports <path>\n--defer <specifier>\n--host <name>\n--help|-h\n```\n\n##### `--target <name>`\n\nThe target runtime. Required. The built-in `bare-sidecar` and `bare-worker` are resolved directly; any other `<name>` is loaded from its `bare-stow-target-<name>` package, or from `<name>` itself as a full module specifier, resolved from the working directory.\n\n##### `--client <name>` and `--server <name>`\n\nThe RPC library to wire into the harness (`--client`) or the bundle entry shim (`--server`). The built-in `bare-rpc` is resolved directly; any other `<name>` is loaded from its `bare-stow-rpc-<name>` package, or from `<name>` itself as a full module specifier, resolved from the working directory.\n\n##### `--builtins <path>` and `--imports <path>`\n\nPaths to JavaScript or JSON files exporting a list of builtin module names and a map of global import overrides respectively. Forwarded to `bare-pack`.\n\n##### `--defer <specifier>`\n\nA module specifier whose resolution should be deferred. May be passed multiple times.\n\n##### `--host <name>`\n\nA host triple to build for. Must be a subset of the host triples supported by the target. May be passed multiple times. Defaults to all host triples supported by the target."
+      "body": "#### `bare-stow pack [flags] <entry>`\n\nStow the module graph rooted at `<entry>` into the directory given by `--out`.\n\n```console\n--target <name>\n--target-option <key=value>\n--language <name>\n--language-option <key=value>\n--client <name>\n--server <name>\n--rpc-option <key=value>\n--base <path>\n--out|-o <path>\n--no-compress\n--transform <name>\n--transform-option <name.key=value>\n--builtins <path>\n--imports <path>\n--defer <specifier>\n--host <name>\n--help|-h\n```\n\n#### `bare-stow link [flags] <entry...>`\n\nLink the addons and assets of the module graphs rooted at each `<entry>` into the package given by `--out`.\n\n```console\n--target <name>\n--target-option <key=value>\n--language <name>\n--language-option <key=value>\n--server <name>\n--rpc-option <key=value>\n--out|-o <path>\n--transform <name>\n--transform-option <name.key=value>\n--builtins <path>\n--imports <path>\n--defer <specifier>\n--host <name>\n--help|-h\n```\n\n`--target`, `--language`, `--client`, `--server`, and `--transform` take a built-in name, the name of a `bare-stow-target-<name>`, `bare-stow-language-<name>`, `bare-stow-rpc-<name>`, or `bare-stow-transform-<name>` package, or a module specifier, resolved from the working directory. `--target-option`, `--language-option`, `--transform`, `--transform-option`, `--defer`, and `--host` may be passed multiple times. `--transform-option` takes the name of the transform first, such as `banner.text=hello`. A dotted key of `--target-option` or `--language-option`, such as `ios.engine=javascriptcore`, sets a nested option. `--host` must name hosts the target supports, and defaults to all of them.\n\n`--builtins` and `--imports` are paths to JavaScript or JSON files exporting a list of builtin modules and a map of import overrides, which are forwarded to `bare-pack`."
     }
   ],
   "exports": [
@@ -35,9 +68,9 @@
       "kind": "function",
       "static": false,
       "signatures": [
-        "stow(entry: URL | string, target: Target | TargetName, out: URL | string, opts?: StowOptions): AsyncGenerator<StowArtifact>"
+        "stow(entry: URL | string, target: Target<any> | TargetName, out: URL | string, opts?: StowOptions): AsyncGenerator<StowArtifact>"
       ],
-      "description": "Bundle the module graph rooted at `entry` for `target`, writing a harness plus bundle to `out`.",
+      "description": "Bundle the module graph rooted at `entry` for `target`, writing a harness package plus bundle to\n`out`.",
       "deprecated": null,
       "params": [
         {
@@ -45,21 +78,21 @@
           "type": "URL | string",
           "optional": false,
           "default": null,
-          "description": "The entry module to bundle, as a `file:` URL or path string."
+          "description": "The entry module to bundle, as a URL, a `file:` URL string, or a path."
         },
         {
           "name": "target",
-          "type": "Target | TargetName",
+          "type": "Target<any> | TargetName",
           "optional": false,
           "default": null,
-          "description": "The bundling target: a `Target` object, or a target name resolved to one (the built-in `bare-sidecar` and `bare-worker`, or a `bare-stow-target-<name>` package)."
+          "description": "The bundling target: a `Target` object, or the name of a built-in target."
         },
         {
           "name": "out",
           "type": "URL | string",
           "optional": false,
           "default": null,
-          "description": "The path to write the harness to, as a `file:` URL or path string; the bundle is written alongside it."
+          "description": "The directory to write the harness package to, as a URL, a `file:` URL string, or a\npath."
         },
         {
           "name": "opts",
@@ -71,7 +104,7 @@
       ],
       "returns": {
         "type": "AsyncGenerator<StowArtifact>",
-        "description": "An async generator that yields each written artifact's `url` as it is produced — the harness first, then the bundle, then any offloaded addon or asset files."
+        "description": "An async generator that yields each written artifact as it is produced: any addons\nlinked into the package, the harness and its type declaration, the RPC client and its type\ndeclaration, the package manifest, the bundle along with its `base`, and then any assets of a\nlinked bundle, any offloaded addon or asset files, and the listing of those files."
       },
       "throws": [
         {
@@ -84,19 +117,246 @@
         },
         {
           "type": null,
-          "condition": "A host in `opts.hosts` is not supported by the resolved target."
+          "condition": "A language option is unknown or invalid, or `out` is not valid as a package."
+        },
+        {
+          "type": null,
+          "condition": "The target or an RPC library does not support the language."
+        },
+        {
+          "type": null,
+          "condition": "A transform provides no `transform()` function."
+        },
+        {
+          "type": null,
+          "condition": "Options are given for a transform that isn't applied, or are unknown or invalid."
+        },
+        {
+          "type": null,
+          "condition": "A host in `opts.hosts` is not supported by the resolved target in the language."
         }
       ],
       "members": [
+        {
+          "key": "stow.ArtifactType",
+          "name": "stow.ArtifactType",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type ArtifactType = | 'harness'\n  | 'client'\n  | 'types'\n  | 'manifest'\n  | 'bundle'\n  | 'addon'\n  | 'asset'\n  | 'offloaded'\n  | 'listing'\n  | 'module'\n  | 'shim'"
+          ],
+          "description": "What a written artifact is.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.bundle",
+          "name": "stow.bundle",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "stow.bundle(entry: URL | string, target: Target<any> | TargetName, opts?: BundleOptions): Promise<BundleResult>"
+          ],
+          "description": "Bundle the module graph rooted at `entry` as `stow()` would for `target`, packed, transformed,\nlowered and compressed alike, but without the shim that boots it, so that `main` is `entry`\nitself. Nothing is written: the files the bundle loads from next to it are returned instead,\nfor a host that runs the bundle in place of a stowed one, such as one that refreshes it.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "entry",
+              "type": "URL | string",
+              "optional": false,
+              "default": null,
+              "description": "The entry module to bundle, as a URL, a `file:` URL string, or a path."
+            },
+            {
+              "name": "target",
+              "type": "Target<any> | TargetName",
+              "optional": false,
+              "default": null,
+              "description": "The bundling target: a `Target` object, or the name of a built-in target."
+            },
+            {
+              "name": "opts",
+              "type": "BundleOptions",
+              "optional": true,
+              "default": null,
+              "description": "Options; see [`BundleOptions`](#bundleoptions)."
+            }
+          ],
+          "returns": {
+            "type": "Promise<BundleResult>",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "The `target` argument is missing."
+            },
+            {
+              "type": null,
+              "condition": "A host in `opts.hosts` is not supported by the resolved target in the language."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "stow.LanguageName",
+          "name": "stow.LanguageName",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type LanguageName = 'javascript' | 'kotlin' | 'python' | 'swift'"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.LanguageOptions",
+          "name": "stow.LanguageOptions",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type LanguageOptions = Record<string, unknown>"
+          ],
+          "description": "Options resolved by a language from those given and passed to every provider generating code in\nthat language. A target may pin some of them through `TargetLanguage.options`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.link",
+          "name": "stow.link",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "stow.link(entries: (URL | string)[], target: Target<any> | TargetName, out: URL | string, opts?: LinkOptions): AsyncGenerator<StowArtifact>"
+          ],
+          "description": "Link the addons and assets of the graphs rooted at `entries` into a package at `out`, once for\nan application. The language lays out the package and the target adds what loads the addons.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "entries",
+              "type": "(URL | string)[]",
+              "optional": false,
+              "default": null,
+              "description": "The entry modules of the graphs, each as a URL, a `file:` URL string, or a path."
+            },
+            {
+              "name": "target",
+              "type": "Target<any> | TargetName",
+              "optional": false,
+              "default": null,
+              "description": "The target the graphs are stowed for, or the name of a built-in target."
+            },
+            {
+              "name": "out",
+              "type": "URL | string",
+              "optional": false,
+              "default": null,
+              "description": "The directory to write the package to, as a URL, a `file:` URL string, or a path."
+            },
+            {
+              "name": "opts",
+              "type": "LinkOptions",
+              "optional": true,
+              "default": null,
+              "description": "Options; see [`LinkOptions`](#linkoptions). Pass the same as to `stow()` for each\ngraph."
+            }
+          ],
+          "returns": {
+            "type": "AsyncGenerator<StowArtifact>",
+            "description": "An async generator that yields each linked addon and asset, and then the module and\nmanifest of the package."
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "`entries` is not a non-empty array, or the `target` or `out` argument is missing."
+            },
+            {
+              "type": null,
+              "condition": "The target does not link addons, or does not support linking for the language."
+            },
+            {
+              "type": null,
+              "condition": "The language does not support linked addons or assets."
+            },
+            {
+              "type": null,
+              "condition": "Two different assets would link to the same path."
+            },
+            {
+              "type": null,
+              "condition": "A transform provides no `transform()` function."
+            },
+            {
+              "type": null,
+              "condition": "Options are given for a transform that isn't applied, or are unknown or invalid."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "stow.LinkOptions",
+          "name": "stow.LinkOptions",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type LinkOptions = GraphOptions"
+          ],
+          "description": "Options for `stow.link()`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.resources",
+          "name": "stow.resources",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "stow.resources: string"
+          ],
+          "description": "The name of the folder that `stow.link()` writes the assets of the application to, which a Swift\napplication copies into its bundle.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
         {
           "key": "stow.RPCName",
           "name": "stow.RPCName",
           "kind": "typeAlias",
           "static": true,
           "signatures": [
-            "type RPCName = 'bare-rpc'"
+            "type RPCName = 'bare-rpc' | 'bare-rpc-schema'"
           ],
           "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.RPCOptions",
+          "name": "stow.RPCOptions",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type RPCOptions = Record<string, unknown>"
+          ],
+          "description": "Options resolved by an RPC library from those given.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -109,9 +369,604 @@
           "kind": "typeAlias",
           "static": true,
           "signatures": [
-            "type TargetName = 'bare-sidecar' | 'bare-worker'"
+            "type TargetName = 'bare-kit' | 'bare-sidecar' | 'bare-worker'"
           ],
           "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.TargetOptions",
+          "name": "stow.TargetOptions",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type TargetOptions = Record<string, unknown>"
+          ],
+          "description": "Options resolved by a target from those given.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "stow.TransformOptions",
+          "name": "stow.TransformOptions",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type TransformOptions = Record<string, unknown>"
+          ],
+          "description": "Options resolved by a transform from those given.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "Generated",
+      "name": "Generated",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Generated {\n  source: string\n  types?: string | null\n  dependencies?: Record<string, unknown>\n}"
+      ],
+      "description": "The source of a generated module, together with its type declaration.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Generated.dependencies",
+          "name": "dependencies",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "dependencies: Record<string, unknown>"
+          ],
+          "description": "The packages the module imports, mapped to what the language's manifest needs to declare them,\nsuch as a version range for `javascript` and `python`, a version for `kotlin`, or `{ url, from, products }` for `swift`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Generated.source",
+          "name": "source",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "source: string"
+          ],
+          "description": "The module's source text.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Generated.types",
+          "name": "types",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "types: string | null"
+          ],
+          "description": "The module's type declaration, written next to it under the name chosen by the language, or\nunset when the module has none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "Language",
+      "name": "Language",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Language<O extends object = LanguageOptions> {\n  name: string\n  options(given?: LanguageOptions): O\n  layout(out: URL, options: O): Layout\n  types?(url: URL): URL\n  reference(from: URL, to: URL): string\n  manifest(context: ManifestContext<O>): string\n}"
+      ],
+      "description": "A host language, such as `javascript`, describing how generated modules in that language are laid\nout, named, referenced, and declared.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Language.layout",
+          "name": "layout",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "layout(out: URL, options: O): Layout"
+          ],
+          "description": "Lay the generated files out in the package directory `out`.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "out",
+              "type": "URL",
+              "optional": false,
+              "default": null,
+              "description": "The package directory, as a URL ending in a slash."
+            },
+            {
+              "name": "options",
+              "type": "O",
+              "optional": false,
+              "default": null,
+              "description": "The options resolved by the language, with any pinned by the target applied."
+            }
+          ],
+          "returns": {
+            "type": "Layout",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "`out` is not valid as a package for the language."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "Language.manifest",
+          "name": "manifest",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "manifest(context: ManifestContext<O>): string"
+          ],
+          "description": "Render the manifest named by the layout.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "context",
+              "type": "ManifestContext<O>",
+              "optional": false,
+              "default": null,
+              "description": "The manifest context describing the package to declare."
+            }
+          ],
+          "returns": {
+            "type": "string",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Language.name",
+          "name": "name",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "name: string"
+          ],
+          "description": "The language's name, used to select its entry in a target's or RPC library's `languages`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Language.options",
+          "name": "options",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "options(given?: LanguageOptions): O"
+          ],
+          "description": "Resolve the options for generating code from those given.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "given",
+              "type": "LanguageOptions",
+              "optional": true,
+              "default": null,
+              "description": "The options given through `StowOptions.languageOptions`."
+            }
+          ],
+          "returns": {
+            "type": "O",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "An option is unknown or has an invalid value."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "Language.reference",
+          "name": "reference",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "reference(from: URL, to: URL): string"
+          ],
+          "description": "Render a reference from the module at `from` to the file at `to`, such as a relative specifier.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "from",
+              "type": "URL",
+              "optional": false,
+              "default": null,
+              "description": "The referencing module."
+            },
+            {
+              "name": "to",
+              "type": "URL",
+              "optional": false,
+              "default": null,
+              "description": "The referenced file."
+            }
+          ],
+          "returns": {
+            "type": "string",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Language.types",
+          "name": "types",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "types(url: URL): URL"
+          ],
+          "description": "Name the type declaration of the module at `url`. Required when the language's generators\nreturn separate type declarations.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "url",
+              "type": "URL",
+              "optional": false,
+              "default": null,
+              "description": "The module to name the type declaration of."
+            }
+          ],
+          "returns": {
+            "type": "URL",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "Layout",
+      "name": "Layout",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Layout {\n  harness: URL\n  client?: URL\n  name: string\n  manifest: URL\n  artifacts?: URL\n  addons?: URL\n  resources?: URL\n  listing?: boolean\n}"
+      ],
+      "description": "Where a language writes the harness package.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Layout.addons",
+          "name": "addons",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "addons: URL"
+          ],
+          "description": "The directory the addons of a linked target are linked into, or unset if unsupported.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.artifacts",
+          "name": "artifacts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "artifacts: URL"
+          ],
+          "description": "The directory the bundle is written to, or unset to write it next to the harness.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.client",
+          "name": "client",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "client: URL"
+          ],
+          "description": "The RPC client module, generated next to the harness, or unset if unsupported.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.harness",
+          "name": "harness",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "harness: URL"
+          ],
+          "description": "The harness module.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.listing",
+          "name": "listing",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "listing: boolean"
+          ],
+          "description": "Whether the files written next to the bundle are listed in `<bundle>.files`, one `/<path>` per\nline, for a harness that extracts them along with the bundle.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.manifest",
+          "name": "manifest",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "manifest: URL"
+          ],
+          "description": "The package manifest declaring the dependencies of the generated modules.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.name",
+          "name": "name",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "name: string"
+          ],
+          "description": "The name of the package, written into the manifest.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Layout.resources",
+          "name": "resources",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "resources: URL"
+          ],
+          "description": "The directory the assets of linked bundles are linked into, or unset if unsupported.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ManifestContext",
+      "name": "ManifestContext",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ManifestContext<O extends object = LanguageOptions> {\n  name: string\n  dependencies: Record<string, unknown>\n  options: O\n  hosts: string[]\n  artifacts: string[]\n  addons: string[]\n}"
+      ],
+      "description": "The context passed to a language's `manifest()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ManifestContext.addons",
+          "name": "addons",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "addons: string[]"
+          ],
+          "description": "References from the manifest to the resources linked for the addons of a linked target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ManifestContext.artifacts",
+          "name": "artifacts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "artifacts: string[]"
+          ],
+          "description": "References from the manifest to the bundle and the files written next to it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ManifestContext.dependencies",
+          "name": "dependencies",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "dependencies: Record<string, unknown>"
+          ],
+          "description": "The packages the generated modules import, as declared by their generators.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ManifestContext.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The host triples the bundle is packed for.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ManifestContext.name",
+          "name": "name",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "name: string"
+          ],
+          "description": "The package name, as given by the layout.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ManifestContext.options",
+          "name": "options",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "options: O"
+          ],
+          "description": "The options resolved by the language.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "JavaScriptOptions",
+      "name": "JavaScriptOptions",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface JavaScriptOptions {\n  module: 'esm' | 'cjs'\n}"
+      ],
+      "description": "The options of the built-in `javascript` language.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "JavaScriptOptions.module",
+          "name": "module",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "module: 'esm' | 'cjs'"
+          ],
+          "description": "The module system of the generated code, written as the `type` of the harness package. Either\n`'esm'`, the default, or `'cjs'`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "KotlinOptions",
+      "name": "KotlinOptions",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface KotlinOptions {\n  package: string\n  platform: 'android' | 'jvm'\n}"
+      ],
+      "description": "The options of the built-in `kotlin` language.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "KotlinOptions.package",
+          "name": "package",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "package: string"
+          ],
+          "description": "The package of the generated code, such as `'com.example.core'`, which is also its namespace.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "KotlinOptions.platform",
+          "name": "platform",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "platform: 'android' | 'jvm'"
+          ],
+          "description": "The platform of the module, either `'android'`, the default, or `'jvm'`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -126,44 +981,14 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface Target {\n  name: string\n  linked: boolean\n  offload: boolean | { addons?: boolean; assets?: boolean }\n  format: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'\n  encoding: string | null\n  extension: string\n  module?: 'esm' | 'cjs'\n  hosts: string[]\n  generate(context: TargetContext): Artifact[]\n}"
+        "interface Target<T extends object = TargetOptions> {\n  name: string\n  languages: Record<string, TargetLanguage<T, any>>\n  options?(given: TargetOptions): T\n  resolve?(context: TargetResolveContext<T>): Partial<TargetProfile>\n  isolation: 'process' | 'thread'\n  packing?: 'package' | 'app'\n  linked?: false | 'package' | 'app'\n  offload?: boolean | { addons?: boolean; assets?: boolean }\n  format?: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'\n  syntax?: CompressTarget\n  modules?: LowerFormat\n  hosts: string[]\n}"
       ],
-      "description": "A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package and boot a bundle on a given host runtime.",
+      "description": "A bundling target, such as `bare-sidecar` or `bare-worker`, describing how to package a bundle and\nboot it from a host in each of the languages it supports.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
-        {
-          "key": "Target.encoding",
-          "name": "encoding",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "encoding: string | null"
-          ],
-          "description": "The text encoding used when the bundle format wraps the bundle as a string, or `null` when the bundle is written as raw bytes.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "Target.extension",
-          "name": "extension",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "extension: string"
-          ],
-          "description": "The file extension used for the target's harness artifact.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
         {
           "key": "Target.format",
           "name": "format",
@@ -172,36 +997,10 @@
           "signatures": [
             "format: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'"
           ],
-          "description": "The encoding format of the written bundle artifact.",
+          "description": "The format of the bundle, which is also its extension. Formats other than `'bundle'`, the\ndefault, wrap the bundle as a UTF-8 string in a CommonJS module, an ES module, or JSON.",
           "deprecated": null,
           "params": [],
           "returns": null,
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "Target.generate",
-          "name": "generate",
-          "kind": "method",
-          "static": false,
-          "signatures": [
-            "generate(context: TargetContext): Artifact[]"
-          ],
-          "description": "Generate the harness artifacts for `context`.",
-          "deprecated": null,
-          "params": [
-            {
-              "name": "context",
-              "type": "TargetContext",
-              "optional": false,
-              "default": null,
-              "description": "The target context describing the bundle to embed and the RPC wiring to splice in."
-            }
-          ],
-          "returns": {
-            "type": "Artifact[]",
-            "description": null
-          },
           "throws": [],
           "members": []
         },
@@ -221,14 +1020,14 @@
           "members": []
         },
         {
-          "key": "Target.linked",
-          "name": "linked",
+          "key": "Target.isolation",
+          "name": "isolation",
           "kind": "property",
           "static": false,
           "signatures": [
-            "linked: boolean"
+            "isolation: 'process' | 'thread'"
           ],
-          "description": "Whether the bundle links against its dependencies rather than inlining them.",
+          "description": "Whether the bundle owns its `'process'` or shares one by running in a `'thread'`. Only a bundle\nthat owns its process handles signals.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -236,14 +1035,44 @@
           "members": []
         },
         {
-          "key": "Target.module",
-          "name": "module",
+          "key": "Target.languages",
+          "name": "languages",
           "kind": "property",
           "static": false,
           "signatures": [
-            "module: 'esm' | 'cjs'"
+            "languages: Record<string, TargetLanguage<T, any>>"
           ],
-          "description": "The module system the harness is generated in, `'esm'` or `'cjs'`. When unset, it follows the output path's extension or nearest `package.json` `type`.",
+          "description": "The host languages the target supports, keyed by language name. Each may resolve options of its\nown shape.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Target.linked",
+          "name": "linked",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "linked: false | 'package' | 'app'"
+          ],
+          "description": "Whether the bundle links against its addons rather than inlining them, and if so, whether they\nare linked into the harness `'package'` or left to the `'app'`, which links them with\n`stow.link()`. A linked bundle also leaves its assets out, as files that the runtime loads.\nDefaults to `false`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Target.modules",
+          "name": "modules",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "modules: LowerFormat"
+          ],
+          "description": "The module format that the engine running the bundle supports, either `'esm'`, the default, or\n`'cjs'` for engines without ES modules. With `'cjs'`, ES modules are converted to CommonJS and\n`import()` to `require()`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -273,7 +1102,99 @@
           "signatures": [
             "offload: boolean | { addons?: boolean; assets?: boolean }"
           ],
-          "description": "Whether native addons and/or assets are written out as sibling files instead of being inlined into the bundle.",
+          "description": "Whether native addons and/or assets are written out as files next to the bundle instead of being\ninlined into it. Defaults to `false`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Target.options",
+          "name": "options",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "options(given: TargetOptions): T"
+          ],
+          "description": "Resolve the options of the target from those given. Without it, the target accepts no options.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "given",
+              "type": "TargetOptions",
+              "optional": false,
+              "default": null,
+              "description": "The options given through `StowOptions.targetOptions`."
+            }
+          ],
+          "returns": {
+            "type": "T",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "An option is unknown or has an invalid value."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "Target.packing",
+          "name": "packing",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "packing: 'package' | 'app'"
+          ],
+          "description": "Whether the bundle is packed into the harness `'package'`, the default, or left to the `'app'`,\nwhich packs the entry along with the rest of its modules. A target that leaves packing to the\napp is stowed without a bundle, and the harness boots the entry from a shim instead.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Target.resolve",
+          "name": "resolve",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "resolve(context: TargetResolveContext<T>): Partial<TargetProfile>"
+          ],
+          "description": "Resolve the parts of the profile that depend on the language of the harness or on the options,\nsuch as hosts that differ between languages. They take precedence over those of the target. The\nprofile must end up with an `isolation` and `hosts`.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "context",
+              "type": "TargetResolveContext<T>",
+              "optional": false,
+              "default": null,
+              "description": "The context describing the language and options to resolve for."
+            }
+          ],
+          "returns": {
+            "type": "Partial<TargetProfile>",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "The options can't be used together."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "Target.syntax",
+          "name": "syntax",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "syntax: CompressTarget"
+          ],
+          "description": "The newest ECMAScript syntax that the engine running the bundle supports, from `'es2015'` to\n`'esnext'`, the default. The syntax of the bundle is lowered to it.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -288,23 +1209,38 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface TargetContext {\n  bundleSpecifier: string\n  ipc: string\n  rpc: string\n  module: 'esm' | 'cjs'\n  client: RPCClient | null\n}"
+        "interface TargetContext<T extends object = TargetOptions, L extends object = LanguageOptions> {\n  bundle: string\n  client: string | null\n  assets: string | null\n  options: T\n  languageOptions: L\n}"
       ],
-      "description": "The context passed to a target's `generate()`, describing the bundle to embed and the RPC wiring to splice in.",
+      "description": "The context passed to a target language's `generate()`.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
         {
-          "key": "TargetContext.bundleSpecifier",
-          "name": "bundleSpecifier",
+          "key": "TargetContext.assets",
+          "name": "assets",
           "kind": "property",
           "static": false,
           "signatures": [
-            "bundleSpecifier: string"
+            "assets: string | null"
           ],
-          "description": "The module specifier the harness uses to load the bundle, relative to the harness itself.",
+          "description": "The name that the assets of the bundle are filed under in the application, which then starts\nthe bundle as `<assets>.bundle`, or `null` if the assets are next to the bundle.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetContext.bundle",
+          "name": "bundle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "bundle: string"
+          ],
+          "description": "A reference from the harness to the bundle.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -317,9 +1253,9 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "client: RPCClient | null"
+            "client: string | null"
           ],
-          "description": "The resolved client RPC wiring to splice into the harness, or `null` when no client RPC was requested.",
+          "description": "A reference from the harness to the generated RPC client module, or `null` when no client was\nrequested. The module exposes `attach(ipc, handlers)`, which binds the client to the IPC handle\nonce it has registered the handlers of the client, and the `Handlers` type. The harness passes\n`handlers` as given to it, so `undefined` if none were.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -327,14 +1263,14 @@
           "members": []
         },
         {
-          "key": "TargetContext.ipc",
-          "name": "ipc",
+          "key": "TargetContext.languageOptions",
+          "name": "languageOptions",
           "kind": "property",
           "static": false,
           "signatures": [
-            "ipc: string"
+            "languageOptions: L"
           ],
-          "description": "The identifier bound to the IPC stream in generated harness code.",
+          "description": "The options resolved by the language, with any pinned by the target applied.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -342,14 +1278,71 @@
           "members": []
         },
         {
-          "key": "TargetContext.module",
-          "name": "module",
+          "key": "TargetContext.options",
+          "name": "options",
           "kind": "property",
           "static": false,
           "signatures": [
-            "module: 'esm' | 'cjs'"
+            "options: T"
           ],
-          "description": "The module system the harness is generated in, `'esm'` or `'cjs'`.",
+          "description": "The options resolved by the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TargetLanguage",
+      "name": "TargetLanguage",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TargetLanguage<T extends object = TargetOptions, L extends object = LanguageOptions> {\n  languageOptions?: Partial<L>\n  generate(context: TargetContext<T, L>): Generated\n  link?(context: TargetLinkContext<T, L>): Linked\n}"
+      ],
+      "description": "A target's support for one host language.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TargetLanguage.generate",
+          "name": "generate",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "generate(context: TargetContext<T, L>): Generated"
+          ],
+          "description": "Generate the harness for `context`.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "context",
+              "type": "TargetContext<T, L>",
+              "optional": false,
+              "default": null,
+              "description": "The target context describing the bundle and RPC client to reference."
+            }
+          ],
+          "returns": {
+            "type": "Generated",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetLanguage.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: Partial<L>"
+          ],
+          "description": "Language options pinned over those the language would otherwise resolve.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -357,14 +1350,948 @@
           "members": []
         },
         {
-          "key": "TargetContext.rpc",
-          "name": "rpc",
+          "key": "TargetLanguage.link",
+          "name": "link",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "link(context: TargetLinkContext<T, L>): Linked"
+          ],
+          "description": "Generate the module of a package of addons for `stow.link()`, which requires it.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "context",
+              "type": "TargetLinkContext<T, L>",
+              "optional": false,
+              "default": null,
+              "description": "The context describing the options to generate for."
+            }
+          ],
+          "returns": {
+            "type": "Linked",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TargetResolveContext",
+      "name": "TargetResolveContext",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TargetResolveContext<T extends object = TargetOptions, L extends object = LanguageOptions> {\n  language: string\n  options: T\n  languageOptions: L\n}"
+      ],
+      "description": "The context passed to a target's `resolve()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TargetResolveContext.language",
+          "name": "language",
           "kind": "property",
           "static": false,
           "signatures": [
-            "rpc: string"
+            "language: string"
           ],
-          "description": "The identifier bound to the RPC client/server in generated harness code.",
+          "description": "The name of the language of the harness.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetResolveContext.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: L"
+          ],
+          "description": "The options resolved by the language, with any pinned by the target applied.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetResolveContext.options",
+          "name": "options",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "options: T"
+          ],
+          "description": "The options resolved by the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TargetLinkContext",
+      "name": "TargetLinkContext",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TargetLinkContext<T extends object = TargetOptions, L extends object = LanguageOptions> {\n  options: T\n  languageOptions: L\n}"
+      ],
+      "description": "The context passed to a target language's `link()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TargetLinkContext.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: L"
+          ],
+          "description": "The options resolved by the language, with any pinned by the target applied.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetLinkContext.options",
+          "name": "options",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "options: T"
+          ],
+          "description": "The options resolved by the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TargetProfile",
+      "name": "TargetProfile",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TargetProfile {\n  isolation: 'process' | 'thread'\n  packing?: 'package' | 'app'\n  linked?: false | 'package' | 'app'\n  offload?: boolean | { addons?: boolean; assets?: boolean }\n  format?: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'\n  syntax?: CompressTarget\n  modules?: LowerFormat\n  hosts: string[]\n}"
+      ],
+      "description": "How a target packages and runs a bundle.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TargetProfile.format",
+          "name": "format",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "format: 'bundle' | 'bundle.cjs' | 'bundle.mjs' | 'bundle.json'"
+          ],
+          "description": "The format of the bundle, which is also its extension. Formats other than `'bundle'`, the\ndefault, wrap the bundle as a UTF-8 string in a CommonJS module, an ES module, or JSON.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The host triples the target supports.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.isolation",
+          "name": "isolation",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "isolation: 'process' | 'thread'"
+          ],
+          "description": "Whether the bundle owns its `'process'` or shares one by running in a `'thread'`. Only a bundle\nthat owns its process handles signals.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.linked",
+          "name": "linked",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "linked: false | 'package' | 'app'"
+          ],
+          "description": "Whether the bundle links against its addons rather than inlining them, and if so, whether they\nare linked into the harness `'package'` or left to the `'app'`, which links them with\n`stow.link()`. A linked bundle also leaves its assets out, as files that the runtime loads.\nDefaults to `false`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.modules",
+          "name": "modules",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "modules: LowerFormat"
+          ],
+          "description": "The module format that the engine running the bundle supports, either `'esm'`, the default, or\n`'cjs'` for engines without ES modules. With `'cjs'`, ES modules are converted to CommonJS and\n`import()` to `require()`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.offload",
+          "name": "offload",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "offload: boolean | { addons?: boolean; assets?: boolean }"
+          ],
+          "description": "Whether native addons and/or assets are written out as files next to the bundle instead of being\ninlined into it. Defaults to `false`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.packing",
+          "name": "packing",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "packing: 'package' | 'app'"
+          ],
+          "description": "Whether the bundle is packed into the harness `'package'`, the default, or left to the `'app'`,\nwhich packs the entry along with the rest of its modules. A target that leaves packing to the\napp is stowed without a bundle, and the harness boots the entry from a shim instead.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TargetProfile.syntax",
+          "name": "syntax",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "syntax: CompressTarget"
+          ],
+          "description": "The newest ECMAScript syntax that the engine running the bundle supports, from `'es2015'` to\n`'esnext'`, the default. The syntax of the bundle is lowered to it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "Linked",
+      "name": "Linked",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Linked {\n  source?: string | null\n  dependencies?: Record<string, unknown>\n}"
+      ],
+      "description": "The module and dependencies of a package of linked addons.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Linked.dependencies",
+          "name": "dependencies",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "dependencies: Record<string, unknown>"
+          ],
+          "description": "The packages that load the addons, declared as for `Generated.dependencies`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Linked.source",
+          "name": "source",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "source: string | null"
+          ],
+          "description": "The module's source text, written in place of the harness, or unset for none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "GraphOptions",
+      "name": "GraphOptions",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface GraphOptions {\n  language?: Language<any> | LanguageName\n  languageOptions?: LanguageOptions\n  targetOptions?: TargetOptions\n  server?: RPC<any> | RPCName\n  rpcOptions?: RPCOptions\n  hosts?: string[]\n  transforms?: Transform<any>[]\n  transformOptions?: Record<string, TransformOptions>\n  readModule?: (url: URL) => Promise<Uint8Array | string | null>\n  listPrefix?: (url: URL) => AsyncIterable<URL>\n  resolveModule?: (url: URL) => Promise<URL>\n  builtins?: Builtins\n  imports?: ImportsMap\n  defer?: string[]\n  aliases?: Record<string, AliasableExtension>\n}"
+      ],
+      "description": "Options shared by `stow()` and `stow.link()`, which shape the module graphs.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "GraphOptions.aliases",
+          "name": "aliases",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "aliases: Record<string, AliasableExtension>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.builtins",
+          "name": "builtins",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "builtins: Builtins"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.defer",
+          "name": "defer",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "defer: string[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The hosts to stow for, which must be supported by the target. Defaults to all of them.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.imports",
+          "name": "imports",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "imports: ImportsMap"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.language",
+          "name": "language",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "language: Language<any> | LanguageName"
+          ],
+          "description": "The language of the harness (or its name). Defaults to `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: LanguageOptions"
+          ],
+          "description": "The options given to the language, such as `{ module: 'cjs' }` for `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.listPrefix",
+          "name": "listPrefix",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "listPrefix: (url: URL) => AsyncIterable<URL>"
+          ],
+          "description": "List the files under the prefix `url`. Defaults to listing the directory.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.readModule",
+          "name": "readModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "readModule: (url: URL) => Promise<Uint8Array | string | null>"
+          ],
+          "description": "Read the source of the module at `url`, or `null` if there is none, such as to stow modules\nthat aren't written to disk. Defaults to reading the file.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.resolveModule",
+          "name": "resolveModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "resolveModule: (url: URL) => Promise<URL>"
+          ],
+          "description": "Resolve the module at `url`. Defaults to its real path, following symbolic links.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.rpcOptions",
+          "name": "rpcOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "rpcOptions: RPCOptions"
+          ],
+          "description": "The options given to the RPC libraries of the client and the server, such as `{ schema }` for\n`bare-rpc-schema`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.server",
+          "name": "server",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "server: RPC<any> | RPCName"
+          ],
+          "description": "The RPC library (or its name) to bind in the bundle's entry shim.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.targetOptions",
+          "name": "targetOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "targetOptions: TargetOptions"
+          ],
+          "description": "The options given to the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.transformOptions",
+          "name": "transformOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transformOptions: Record<string, TransformOptions>"
+          ],
+          "description": "The options given to the transforms, keyed by the name of each transform.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "GraphOptions.transforms",
+          "name": "transforms",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transforms: Transform<any>[]"
+          ],
+          "description": "The transforms to apply to the bundle, in order, before its modules are lowered and compressed.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "BundleOptions",
+      "name": "BundleOptions",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface BundleOptions {\n  base?: URL | string\n  compress?: boolean\n  name?: string\n  language?: Language<any> | LanguageName\n  languageOptions?: LanguageOptions\n  targetOptions?: TargetOptions\n  server?: RPC<any> | RPCName\n  rpcOptions?: RPCOptions\n  hosts?: string[]\n  transforms?: Transform<any>[]\n  transformOptions?: Record<string, TransformOptions>\n  readModule?: (url: URL) => Promise<Uint8Array | string | null>\n  listPrefix?: (url: URL) => AsyncIterable<URL>\n  resolveModule?: (url: URL) => Promise<URL>\n  builtins?: Builtins\n  imports?: ImportsMap\n  defer?: string[]\n  aliases?: Record<string, AliasableExtension>\n}"
+      ],
+      "description": "Options for `stow.bundle()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "BundleOptions.aliases",
+          "name": "aliases",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "aliases: Record<string, AliasableExtension>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.base",
+          "name": "base",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "base: URL | string"
+          ],
+          "description": "As for `stow()`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.builtins",
+          "name": "builtins",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "builtins: Builtins"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.compress",
+          "name": "compress",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "compress: boolean"
+          ],
+          "description": "Whether to compress the modules of the bundle. Defaults to `true`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.defer",
+          "name": "defer",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "defer: string[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The hosts to stow for, which must be supported by the target. Defaults to all of them.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.imports",
+          "name": "imports",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "imports: ImportsMap"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.language",
+          "name": "language",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "language: Language<any> | LanguageName"
+          ],
+          "description": "The language of the harness (or its name). Defaults to `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: LanguageOptions"
+          ],
+          "description": "The options given to the language, such as `{ module: 'cjs' }` for `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.listPrefix",
+          "name": "listPrefix",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "listPrefix: (url: URL) => AsyncIterable<URL>"
+          ],
+          "description": "List the files under the prefix `url`. Defaults to listing the directory.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.name",
+          "name": "name",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "name: string"
+          ],
+          "description": "The name of the bundle, without its extension, which names the directories of the files placed\nnext to it. Defaults to `'index'`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.readModule",
+          "name": "readModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "readModule: (url: URL) => Promise<Uint8Array | string | null>"
+          ],
+          "description": "Read the source of the module at `url`, or `null` if there is none, such as to stow modules\nthat aren't written to disk. Defaults to reading the file.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.resolveModule",
+          "name": "resolveModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "resolveModule: (url: URL) => Promise<URL>"
+          ],
+          "description": "Resolve the module at `url`. Defaults to its real path, following symbolic links.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.rpcOptions",
+          "name": "rpcOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "rpcOptions: RPCOptions"
+          ],
+          "description": "The options given to the RPC libraries of the client and the server, such as `{ schema }` for\n`bare-rpc-schema`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.server",
+          "name": "server",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "server: RPC<any> | RPCName"
+          ],
+          "description": "The RPC library (or its name) to bind in the bundle's entry shim.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.targetOptions",
+          "name": "targetOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "targetOptions: TargetOptions"
+          ],
+          "description": "The options given to the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.transformOptions",
+          "name": "transformOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transformOptions: Record<string, TransformOptions>"
+          ],
+          "description": "The options given to the transforms, keyed by the name of each transform.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleOptions.transforms",
+          "name": "transforms",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transforms: Transform<any>[]"
+          ],
+          "description": "The transforms to apply to the bundle, in order, before its modules are lowered and compressed.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "BundleFile",
+      "name": "BundleFile",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface BundleFile {\n  path: string\n  source: Uint8Array\n}"
+      ],
+      "description": "A file to place next to a bundle from `stow.bundle()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "BundleFile.path",
+          "name": "path",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "path: string"
+          ],
+          "description": "The path of the file, relative to the directory of the bundle.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleFile.source",
+          "name": "source",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "source: Uint8Array"
+          ],
+          "description": "The contents of the file.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "BundleResult",
+      "name": "BundleResult",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface BundleResult {\n  bundle: Bundle\n  base: URL\n  files: BundleFile[]\n}"
+      ],
+      "description": "A bundle from `stow.bundle()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "BundleResult.base",
+          "name": "base",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "base: URL"
+          ],
+          "description": "The directory that the modules of the bundle are named relative to.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleResult.bundle",
+          "name": "bundle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "bundle: Bundle"
+          ],
+          "description": "The bundle, whose `main` is the entry module.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BundleResult.files",
+          "name": "files",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "files: BundleFile[]"
+          ],
+          "description": "The files that the bundle loads from next to it, such as the offloaded addons of a target that\noffloads them and the assets of a target that links them into the package.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -379,37 +2306,26 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface RPC {\n  name: string\n  generate(context: RPCContext): Artifact[]\n}"
+        "interface RPC<R extends object = RPCOptions> {\n  name: string\n  languages: Record<string, RPCLanguage<any, R>>\n  options?(given: RPCOptions): R\n}"
       ],
-      "description": "An RPC library adapter that generates the wiring code spliced into a stowed bundle's harness or entry shim.",
+      "description": "An RPC library, describing how to bind it to the IPC handle in each language it supports.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
         {
-          "key": "RPC.generate",
-          "name": "generate",
-          "kind": "method",
+          "key": "RPC.languages",
+          "name": "languages",
+          "kind": "property",
           "static": false,
           "signatures": [
-            "generate(context: RPCContext): Artifact[]"
+            "languages: Record<string, RPCLanguage<any, R>>"
           ],
-          "description": "Generate the RPC wiring artifacts for `context`.",
+          "description": "The languages the RPC library supports, keyed by language name. Each may resolve options of its\nown shape.",
           "deprecated": null,
-          "params": [
-            {
-              "name": "context",
-              "type": "RPCContext",
-              "optional": false,
-              "default": null,
-              "description": "The RPC context describing the identifiers, module system, and role to generate wiring for."
-            }
-          ],
-          "returns": {
-            "type": "Artifact[]",
-            "description": null
-          },
+          "params": [],
+          "returns": null,
           "throws": [],
           "members": []
         },
@@ -421,7 +2337,99 @@
           "signatures": [
             "name: string"
           ],
-          "description": "The RPC adapter's name.",
+          "description": "The RPC library's name.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "RPC.options",
+          "name": "options",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "options(given: RPCOptions): R"
+          ],
+          "description": "Resolve the options of the RPC library from those given. Without it, the RPC library accepts no\noptions.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "given",
+              "type": "RPCOptions",
+              "optional": false,
+              "default": null,
+              "description": "The options given through `GraphOptions.rpcOptions`."
+            }
+          ],
+          "returns": {
+            "type": "R",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "An option is unknown or has an invalid value."
+            }
+          ],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "BareRPCSchemaOptions",
+      "name": "BareRPCSchemaOptions",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface BareRPCSchemaOptions {\n  schema: InstanceType<typeof import('bare-rpc-schema')>\n  client: string\n  server: string\n}"
+      ],
+      "description": "The options of the built-in `bare-rpc-schema` RPC library.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "BareRPCSchemaOptions.client",
+          "name": "client",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "client: string"
+          ],
+          "description": "The role of the harness. Defaults to the first role of the schema.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BareRPCSchemaOptions.schema",
+          "name": "schema",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "schema: InstanceType<typeof import('bare-rpc-schema')>"
+          ],
+          "description": "The `bare-rpc-schema` schema. It may be given as the path or URL of a module exporting one, such\nas `'./schema.js'`, with a path resolved from the working directory.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "BareRPCSchemaOptions.server",
+          "name": "server",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "server: string"
+          ],
+          "description": "The role of the bundle. Defaults to the second role of the schema.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -436,23 +2444,23 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface RPCContext {\n  ipc: string\n  rpc: string\n  module: 'esm' | 'cjs'\n  role: 'client' | 'server'\n}"
+        "interface RPCContext<O extends object = LanguageOptions, R extends object = RPCOptions> {\n  role: 'client' | 'server'\n  url?: URL\n  languageOptions: O\n  options: R\n}"
       ],
-      "description": "The context passed to an RPC adapter's `generate()`.",
+      "description": "The context passed to an RPC language's `generate()`.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
         {
-          "key": "RPCContext.ipc",
-          "name": "ipc",
+          "key": "RPCContext.languageOptions",
+          "name": "languageOptions",
           "kind": "property",
           "static": false,
           "signatures": [
-            "ipc: string"
+            "languageOptions: O"
           ],
-          "description": "The identifier bound to the IPC stream in generated code.",
+          "description": "The options resolved by the language.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -460,14 +2468,14 @@
           "members": []
         },
         {
-          "key": "RPCContext.module",
-          "name": "module",
+          "key": "RPCContext.options",
+          "name": "options",
           "kind": "property",
           "static": false,
           "signatures": [
-            "module: 'esm' | 'cjs'"
+            "options: R"
           ],
-          "description": "The module system the generated code targets, `'esm'` or `'cjs'`.",
+          "description": "The options resolved by the RPC library.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -482,7 +2490,7 @@
           "signatures": [
             "role: 'client' | 'server'"
           ],
-          "description": "Whether the generated wiring is for the `'client'` (harness side) or `'server'` (bundle entry shim side).",
+          "description": "Whether the module binds the `'client'` in the harness or the `'server'` in the bundle. The\nserver is always generated as JavaScript with `{ module: 'cjs' }`.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -490,14 +2498,14 @@
           "members": []
         },
         {
-          "key": "RPCContext.rpc",
-          "name": "rpc",
+          "key": "RPCContext.url",
+          "name": "url",
           "kind": "property",
           "static": false,
           "signatures": [
-            "rpc: string"
+            "url: URL"
           ],
-          "description": "The identifier bound to the RPC client/server in generated code.",
+          "description": "The URL the server module is written to, so that it can import its dependencies by path. Not\ngiven for the client.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -507,92 +2515,42 @@
       ]
     },
     {
-      "key": "RPCClient",
-      "name": "RPCClient",
+      "key": "RPCLanguage",
+      "name": "RPCLanguage",
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface RPCClient {\n  source: string\n  type: string\n}"
+        "interface RPCLanguage<O extends object = LanguageOptions, R extends object = RPCOptions> {\n  generate(context: RPCContext<O, R>): Generated\n}"
       ],
-      "description": "The resolved client RPC wiring, carrying both the runtime source to splice into the harness and the type declaration to splice into the harness's `.d.ts`.",
+      "description": "An RPC library's support for one language.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
         {
-          "key": "RPCClient.source",
-          "name": "source",
-          "kind": "property",
+          "key": "RPCLanguage.generate",
+          "name": "generate",
+          "kind": "method",
           "static": false,
           "signatures": [
-            "source: string"
+            "generate(context: RPCContext<O, R>): Generated"
           ],
-          "description": "The generated runtime source for the client RPC wiring.",
+          "description": "Generate a module exposing `attach(ipc, handlers)`, which registers `handlers` as the handlers\nof an RPC instance, binds it to the IPC handle, and returns it, and the `Handlers` type. The\nhandlers are registered first so that none of the requests and events of the bundle arrive\nbefore them. In JavaScript, `handlers` is `undefined` if the caller gave none.",
           "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "RPCClient.type",
-          "name": "type",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "type: string"
+          "params": [
+            {
+              "name": "context",
+              "type": "RPCContext<O, R>",
+              "optional": false,
+              "default": null,
+              "description": "The RPC context describing the role and language options to generate for."
+            }
           ],
-          "description": "The generated type declaration for the client RPC wiring.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        }
-      ]
-    },
-    {
-      "key": "Artifact",
-      "name": "Artifact",
-      "kind": "interface",
-      "static": false,
-      "signatures": [
-        "interface Artifact {\n  extension?: string\n  source: string\n}"
-      ],
-      "description": "A single generated source artifact, such as a harness or a type declaration.",
-      "deprecated": null,
-      "params": [],
-      "returns": null,
-      "throws": [],
-      "members": [
-        {
-          "key": "Artifact.extension",
-          "name": "extension",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "extension: string"
-          ],
-          "description": "The file extension the artifact should be written with alongside the primary output, or unset to write it to the primary output path itself.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "Artifact.source",
-          "name": "source",
-          "kind": "property",
-          "static": false,
-          "signatures": [
-            "source: string"
-          ],
-          "description": "The artifact's source text.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
+          "returns": {
+            "type": "Generated",
+            "description": null
+          },
           "throws": [],
           "members": []
         }
@@ -604,7 +2562,7 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface StowOptions {\n  client?: RPC | RPCName\n  server?: RPC | RPCName\n  resolveTarget?(name: string): Target\n  resolveRPC?(name: string): RPC\n  concurrency?: number\n  base?: URL | string\n  defaultType?: number\n  builtinProtocol?: string\n  builtins?: Builtins\n  conditions?: Conditions\n  extensions?: string[]\n  host?: string\n  hosts?: string[]\n  linkedProtocol?: string\n  matchedConditions?: string[]\n  resolutions?: ResolutionsMap\n}"
+        "interface StowOptions {\n  client?: RPC<any> | RPCName\n  base?: URL | string\n  compress?: boolean\n  language?: Language<any> | LanguageName\n  languageOptions?: LanguageOptions\n  targetOptions?: TargetOptions\n  server?: RPC<any> | RPCName\n  rpcOptions?: RPCOptions\n  hosts?: string[]\n  transforms?: Transform<any>[]\n  transformOptions?: Record<string, TransformOptions>\n  readModule?: (url: URL) => Promise<Uint8Array | string | null>\n  listPrefix?: (url: URL) => AsyncIterable<URL>\n  resolveModule?: (url: URL) => Promise<URL>\n  builtins?: Builtins\n  imports?: ImportsMap\n  defer?: string[]\n  aliases?: Record<string, AliasableExtension>\n}"
       ],
       "description": "Options for `stow()`.",
       "deprecated": null,
@@ -613,14 +2571,14 @@
       "throws": [],
       "members": [
         {
-          "key": "StowOptions.client",
-          "name": "client",
+          "key": "StowOptions.aliases",
+          "name": "aliases",
           "kind": "property",
           "static": false,
           "signatures": [
-            "client: RPC | RPCName"
+            "aliases: Record<string, AliasableExtension>"
           ],
-          "description": "The RPC library (or its name) to wire into the harness.",
+          "description": null,
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -628,54 +2586,197 @@
           "members": []
         },
         {
-          "key": "StowOptions.resolveRPC",
-          "name": "resolveRPC",
-          "kind": "method",
+          "key": "StowOptions.base",
+          "name": "base",
+          "kind": "property",
           "static": false,
           "signatures": [
-            "resolveRPC(name: string): RPC"
+            "base: URL | string"
           ],
-          "description": "Resolve an RPC name to an `RPC`, overriding the default RPC resolution.",
+          "description": "The directory that the modules of the bundle are named relative to, as a URL or a path. Defaults\nto the closest directory containing every module.",
           "deprecated": null,
-          "params": [
-            {
-              "name": "name",
-              "type": "string",
-              "optional": false,
-              "default": null,
-              "description": "The RPC name to resolve to an `RPC`."
-            }
-          ],
-          "returns": {
-            "type": "RPC",
-            "description": null
-          },
+          "params": [],
+          "returns": null,
           "throws": [],
           "members": []
         },
         {
-          "key": "StowOptions.resolveTarget",
-          "name": "resolveTarget",
-          "kind": "method",
+          "key": "StowOptions.builtins",
+          "name": "builtins",
+          "kind": "property",
           "static": false,
           "signatures": [
-            "resolveTarget(name: string): Target"
+            "builtins: Builtins"
           ],
-          "description": "Resolve a target name to a `Target`, overriding the default target resolution.",
+          "description": null,
           "deprecated": null,
-          "params": [
-            {
-              "name": "name",
-              "type": "string",
-              "optional": false,
-              "default": null,
-              "description": "The target name to resolve to a `Target`."
-            }
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.client",
+          "name": "client",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "client: RPC<any> | RPCName"
           ],
-          "returns": {
-            "type": "Target",
-            "description": null
-          },
+          "description": "The RPC library (or its name) to bind in the harness.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.compress",
+          "name": "compress",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "compress: boolean"
+          ],
+          "description": "Whether to compress the modules of the bundle. Defaults to `true`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.defer",
+          "name": "defer",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "defer: string[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The hosts to stow for, which must be supported by the target. Defaults to all of them.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.imports",
+          "name": "imports",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "imports: ImportsMap"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.language",
+          "name": "language",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "language: Language<any> | LanguageName"
+          ],
+          "description": "The language of the harness (or its name). Defaults to `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: LanguageOptions"
+          ],
+          "description": "The options given to the language, such as `{ module: 'cjs' }` for `javascript`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.listPrefix",
+          "name": "listPrefix",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "listPrefix: (url: URL) => AsyncIterable<URL>"
+          ],
+          "description": "List the files under the prefix `url`. Defaults to listing the directory.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.readModule",
+          "name": "readModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "readModule: (url: URL) => Promise<Uint8Array | string | null>"
+          ],
+          "description": "Read the source of the module at `url`, or `null` if there is none, such as to stow modules\nthat aren't written to disk. Defaults to reading the file.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.resolveModule",
+          "name": "resolveModule",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "resolveModule: (url: URL) => Promise<URL>"
+          ],
+          "description": "Resolve the module at `url`. Defaults to its real path, following symbolic links.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.rpcOptions",
+          "name": "rpcOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "rpcOptions: RPCOptions"
+          ],
+          "description": "The options given to the RPC libraries of the client and the server, such as `{ schema }` for\n`bare-rpc-schema`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
           "throws": [],
           "members": []
         },
@@ -685,9 +2786,255 @@
           "kind": "property",
           "static": false,
           "signatures": [
-            "server: RPC | RPCName"
+            "server: RPC<any> | RPCName"
           ],
-          "description": "The RPC library (or its name) to wire into the bundle's entry shim.",
+          "description": "The RPC library (or its name) to bind in the bundle's entry shim.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.targetOptions",
+          "name": "targetOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "targetOptions: TargetOptions"
+          ],
+          "description": "The options given to the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.transformOptions",
+          "name": "transformOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transformOptions: Record<string, TransformOptions>"
+          ],
+          "description": "The options given to the transforms, keyed by the name of each transform.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowOptions.transforms",
+          "name": "transforms",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "transforms: Transform<any>[]"
+          ],
+          "description": "The transforms to apply to the bundle, in order, before its modules are lowered and compressed.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "Transform",
+      "name": "Transform",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Transform<T extends object = TransformOptions> {\n  name: string\n  transform(bundle: Bundle, context: TransformContext<T>): Bundle | Promise<Bundle>\n  options?(given: TransformOptions): T\n}"
+      ],
+      "description": "A transform of the bundle, applied before its modules are lowered and compressed.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Transform.name",
+          "name": "name",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "name: string"
+          ],
+          "description": "The transform's name.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Transform.options",
+          "name": "options",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "options(given: TransformOptions): T"
+          ],
+          "description": "Resolve the options of the transform from those given. Without it, the transform accepts no\noptions.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "given",
+              "type": "TransformOptions",
+              "optional": false,
+              "default": null,
+              "description": "The options given for the transform through `StowOptions.transformOptions`."
+            }
+          ],
+          "returns": {
+            "type": "T",
+            "description": null
+          },
+          "throws": [
+            {
+              "type": null,
+              "condition": "An option is unknown or has an invalid value."
+            }
+          ],
+          "members": []
+        },
+        {
+          "key": "Transform.transform",
+          "name": "transform",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "transform(bundle: Bundle, context: TransformContext<T>): Bundle | Promise<Bundle>"
+          ],
+          "description": "Transform the bundle, whose modules are still named by their absolute URLs.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "bundle",
+              "type": "Bundle",
+              "optional": false,
+              "default": null,
+              "description": "The bundle to transform."
+            },
+            {
+              "name": "context",
+              "type": "TransformContext<T>",
+              "optional": false,
+              "default": null,
+              "description": "The context describing what the bundle is stowed for."
+            }
+          ],
+          "returns": {
+            "type": "Bundle | Promise<Bundle>",
+            "description": "The transformed bundle, which may be `bundle` itself."
+          },
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TransformContext",
+      "name": "TransformContext",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TransformContext<T extends object = TransformOptions> {\n  target: string\n  language: string\n  languageOptions: LanguageOptions\n  targetOptions: TargetOptions\n  hosts: string[]\n  options: T\n}"
+      ],
+      "description": "The context passed to a transform's `transform()`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TransformContext.hosts",
+          "name": "hosts",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "hosts: string[]"
+          ],
+          "description": "The host triples the bundle is stowed for.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TransformContext.language",
+          "name": "language",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "language: string"
+          ],
+          "description": "The name of the language of the harness.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TransformContext.languageOptions",
+          "name": "languageOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "languageOptions: LanguageOptions"
+          ],
+          "description": "The options resolved by the language, with any pinned by the target applied.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TransformContext.options",
+          "name": "options",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "options: T"
+          ],
+          "description": "The options resolved by the transform.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TransformContext.target",
+          "name": "target",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "target: string"
+          ],
+          "description": "The name of the target.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TransformContext.targetOptions",
+          "name": "targetOptions",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "targetOptions: TargetOptions"
+          ],
+          "description": "The options resolved by the target.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -702,14 +3049,44 @@
       "kind": "interface",
       "static": false,
       "signatures": [
-        "interface StowArtifact {\n  url: URL\n}"
+        "interface StowArtifact {\n  url: URL\n  type: ArtifactType\n  base?: URL\n}"
       ],
-      "description": "An artifact written by `stow()`, yielded once its file has been written.",
+      "description": "An artifact written by `stow()` or `stow.link()`, yielded once its file has been written.",
       "deprecated": null,
       "params": [],
       "returns": null,
       "throws": [],
       "members": [
+        {
+          "key": "StowArtifact.base",
+          "name": "base",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "base: URL"
+          ],
+          "description": "For the bundle, the directory that its modules are named relative to: the `base` option, or\nthe closest directory containing every bundled module.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "StowArtifact.type",
+          "name": "type",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "type: ArtifactType"
+          ],
+          "description": "What the artifact is: the `'harness'`, the RPC `'client'`, the `'types'` of either, the\npackage `'manifest'`, the `'bundle'`, a linked `'addon'`, an `'asset'` of a linked bundle, an\n`'offloaded'` addon or asset, a `'listing'` of assets or offloaded files, the `'module'` of a\npackage of linked addons, or a `'shim'` that boots an entry that the app packs itself.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
         {
           "key": "StowArtifact.url",
           "name": "url",
@@ -730,191 +3107,17 @@
   ],
   "subpaths": [
     {
-      "name": "bare-stow/protocol",
+      "name": "bare-stow/language/javascript",
       "exports": [
         {
-          "key": "Protocol",
-          "name": "Protocol",
-          "kind": "class",
+          "key": "language",
+          "name": "language",
+          "kind": "variable",
           "static": false,
           "signatures": [
-            "interface Protocol<E extends ProtocolEvents = ProtocolEvents> {\n  send(type: string, payload?: object): Promise<void>\n  _open(cb: StreamCallback): void\n  _predestroy(): void\n  _destroy(err: Error | null, cb: StreamCallback): void\n  readonly readable: boolean\n  readonly writable: boolean\n  readonly destroyed: boolean\n  readonly destroying: boolean\n  destroy(err?: Error | null): void\n  _read(size: number): void\n  readonly closed: boolean\n  readonly errored: Error | null\n  push(data: unknown | null, encoding?: BufferEncoding): boolean\n  unshift(data: unknown | null, encoding?: BufferEncoding): boolean\n  read(): unknown | null\n  resume(): this\n  pause(): this\n  pipe<S extends Writable>(dest: S, cb?: StreamCallback): S\n  setEncoding(encoding: BufferEncoding): void\n  _write(data: unknown, encoding: StreamEncoding, cb: StreamCallback): void\n  _writev(batch: { chunk: unknown; encoding: StreamEncoding }[], cb: StreamCallback): void\n  _final(cb: StreamCallback): void\n  write(data: unknown, encoding?: BufferEncoding, cb?: StreamCallback): boolean\n  end(cb?: StreamCallback): this\n  cork(): void\n  uncork(): void\n}"
+            "language: Language<any>"
           ],
           "description": null,
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": [
-            {
-              "key": "Protocol.constructor",
-              "name": "Protocol",
-              "kind": "constructor",
-              "static": false,
-              "signatures": [
-                "new Protocol(stream: Duplex)"
-              ],
-              "description": "Attach a `Protocol` to the given underlying duplex byte `stream`.",
-              "deprecated": null,
-              "params": [
-                {
-                  "name": "stream",
-                  "type": "Duplex",
-                  "optional": false,
-                  "default": null,
-                  "description": "The underlying duplex byte stream to multiplex the control and user-data channels over."
-                }
-              ],
-              "returns": null,
-              "throws": [],
-              "members": []
-            },
-            {
-              "key": "Protocol.send",
-              "name": "send",
-              "kind": "method",
-              "static": false,
-              "signatures": [
-                "send(type: string, payload?: object): Promise<void>"
-              ],
-              "description": "Send a control frame of `type` with an optional JSON-serializable `payload`.",
-              "deprecated": null,
-              "params": [
-                {
-                  "name": "type",
-                  "type": "string",
-                  "optional": false,
-                  "default": null,
-                  "description": "The control frame type, for example `'ready'`, `'exit'`, `'error'`, or `'terminate'`."
-                },
-                {
-                  "name": "payload",
-                  "type": "object",
-                  "optional": true,
-                  "default": null,
-                  "description": "An optional JSON-serializable payload carried with the frame."
-                }
-              ],
-              "returns": {
-                "type": "Promise<void>",
-                "description": null
-              },
-              "throws": [],
-              "members": []
-            }
-          ]
-        },
-        {
-          "key": "ProtocolEvents",
-          "name": "ProtocolEvents",
-          "kind": "interface",
-          "static": false,
-          "signatures": [
-            "interface ProtocolEvents {\n  ready: []\n  terminate: []\n  exit: [code: number]\n  data: [data: unknown]\n  end: []\n  readable: []\n  piping: [dest: Writable]\n  close: []\n  error: [err: Error]\n  drain: []\n  finish: []\n  pipe: [src: Readable]\n}"
-          ],
-          "description": "The events emitted by a `Protocol`, in addition to the standard duplex stream events.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": [
-            {
-              "key": "ProtocolEvents.exit",
-              "name": "exit",
-              "kind": "property",
-              "static": false,
-              "signatures": [
-                "exit: [code: number]"
-              ],
-              "description": "Emitted when the worker signals exit, carrying its exit `code`.",
-              "deprecated": null,
-              "params": [],
-              "returns": null,
-              "throws": [],
-              "members": []
-            },
-            {
-              "key": "ProtocolEvents.ready",
-              "name": "ready",
-              "kind": "property",
-              "static": false,
-              "signatures": [
-                "ready: []"
-              ],
-              "description": "Emitted when the worker signals it is ready.",
-              "deprecated": null,
-              "params": [],
-              "returns": null,
-              "throws": [],
-              "members": []
-            },
-            {
-              "key": "ProtocolEvents.terminate",
-              "name": "terminate",
-              "kind": "property",
-              "static": false,
-              "signatures": [
-                "terminate: []"
-              ],
-              "description": "Emitted when a `terminate` control frame is received.",
-              "deprecated": null,
-              "params": [],
-              "returns": null,
-              "throws": [],
-              "members": []
-            }
-          ]
-        },
-        {
-          "key": "attach",
-          "name": "attach",
-          "kind": "function",
-          "static": false,
-          "signatures": [
-            "attach(stream: Duplex): Protocol"
-          ],
-          "description": "Attach a `Protocol` to `stream`, an underlying duplex byte stream.",
-          "deprecated": null,
-          "params": [
-            {
-              "name": "stream",
-              "type": "Duplex",
-              "optional": false,
-              "default": null,
-              "description": "Any duplex byte stream to attach the protocol to."
-            }
-          ],
-          "returns": {
-            "type": "Protocol",
-            "description": "A `Protocol` multiplexing control and user-data frames over `stream`."
-          },
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "CONTROL",
-          "name": "CONTROL",
-          "kind": "variable",
-          "static": false,
-          "signatures": [
-            "CONTROL: number"
-          ],
-          "description": "The frame type marker identifying a control-channel frame.",
-          "deprecated": null,
-          "params": [],
-          "returns": null,
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "USER",
-          "name": "USER",
-          "kind": "variable",
-          "static": false,
-          "signatures": [
-            "USER: number"
-          ],
-          "description": "The frame type marker identifying a user-data-channel frame.",
           "deprecated": null,
           "params": [],
           "returns": null,
@@ -924,108 +3127,165 @@
       ]
     },
     {
-      "name": "bare-stow/host",
+      "name": "bare-stow/language/kotlin",
       "exports": [
         {
-          "key": "wrap",
-          "name": "wrap",
-          "kind": "function",
+          "key": "language",
+          "name": "language",
+          "kind": "variable",
           "static": false,
           "signatures": [
-            "wrap(stream: Duplex): IPC"
-          ],
-          "description": "Wrap the host side of a stowed bundle's transport `stream`, returning an `IPC` handle with lifecycle helpers layered on top of the `Protocol`.",
-          "deprecated": null,
-          "params": [
-            {
-              "name": "stream",
-              "type": "Duplex",
-              "optional": false,
-              "default": null,
-              "description": "The host side of a stowed bundle's transport (any duplex byte stream)."
-            }
-          ],
-          "returns": {
-            "type": "IPC",
-            "description": "An `IPC` handle wrapping `stream`, with the `ready` promise and `terminate()` layered on top of `Protocol`."
-          },
-          "throws": [],
-          "members": []
-        },
-        {
-          "key": "IPC",
-          "name": "IPC",
-          "kind": "class",
-          "static": false,
-          "signatures": [
-            "interface IPC {\n  readonly ready: Promise<void>\n  terminate(): Promise<number | undefined>\n  send(type: string, payload?: object): Promise<void>\n  _open(cb: StreamCallback): void\n  _predestroy(): void\n  _destroy(err: Error | null, cb: StreamCallback): void\n  readonly readable: boolean\n  readonly writable: boolean\n  readonly destroyed: boolean\n  readonly destroying: boolean\n  destroy(err?: Error | null): void\n  _read(size: number): void\n  readonly closed: boolean\n  readonly errored: Error | null\n  push(data: unknown | null, encoding?: BufferEncoding): boolean\n  unshift(data: unknown | null, encoding?: BufferEncoding): boolean\n  read(): unknown | null\n  resume(): this\n  pause(): this\n  pipe<S extends Writable>(dest: S, cb?: StreamCallback): S\n  setEncoding(encoding: BufferEncoding): void\n  _write(data: unknown, encoding: StreamEncoding, cb: StreamCallback): void\n  _writev(batch: { chunk: unknown; encoding: StreamEncoding }[], cb: StreamCallback): void\n  _final(cb: StreamCallback): void\n  write(data: unknown, encoding?: BufferEncoding, cb?: StreamCallback): boolean\n  end(cb?: StreamCallback): this\n  cork(): void\n  uncork(): void\n}"
+            "language: Language<any>"
           ],
           "description": null,
           "deprecated": null,
           "params": [],
           "returns": null,
           "throws": [],
-          "members": [
-            {
-              "key": "IPC.constructor",
-              "name": "IPC",
-              "kind": "constructor",
-              "static": false,
-              "signatures": [
-                "new IPC(stream: Duplex)"
-              ],
-              "description": "Wrap the host side of a stowed bundle's transport `stream`.",
-              "deprecated": null,
-              "params": [
-                {
-                  "name": "stream",
-                  "type": "Duplex",
-                  "optional": false,
-                  "default": null,
-                  "description": "The host side of a stowed bundle's transport (any duplex byte stream)."
-                }
-              ],
-              "returns": null,
-              "throws": [],
-              "members": []
-            },
-            {
-              "key": "IPC.ready",
-              "name": "ready",
-              "kind": "property",
-              "static": false,
-              "signatures": [
-                "ready: Promise<void>"
-              ],
-              "description": "A promise that resolves once the worker has signaled ready, and rejects if the worker errors before then.",
-              "deprecated": null,
-              "params": [],
-              "returns": null,
-              "throws": [],
-              "members": []
-            },
-            {
-              "key": "IPC.terminate",
-              "name": "terminate",
-              "kind": "method",
-              "static": false,
-              "signatures": [
-                "terminate(): Promise<number | undefined>"
-              ],
-              "description": "Send a `terminate` control frame to the worker and resolve with its exit code once it exits.",
-              "deprecated": null,
-              "params": [],
-              "returns": {
-                "type": "Promise<number | undefined>",
-                "description": "The worker's exit `code` once it exits."
-              },
-              "throws": [],
-              "members": []
-            }
-          ]
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/language/python",
+      "exports": [
+        {
+          "key": "language",
+          "name": "language",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "language: Language<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/language/swift",
+      "exports": [
+        {
+          "key": "language",
+          "name": "language",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "language: Language<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/target/bare-kit",
+      "exports": [
+        {
+          "key": "target",
+          "name": "target",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "target: Target<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/target/bare-sidecar",
+      "exports": [
+        {
+          "key": "target",
+          "name": "target",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "target: Target<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/target/bare-worker",
+      "exports": [
+        {
+          "key": "target",
+          "name": "target",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "target: Target<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/rpc/bare-rpc",
+      "exports": [
+        {
+          "key": "rpc",
+          "name": "rpc",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "rpc: RPC<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "bare-stow/rpc/bare-rpc-schema",
+      "exports": [
+        {
+          "key": "rpc",
+          "name": "rpc",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "rpc: RPC<any>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
         }
       ]
     }
   ],
-  "generatedAt": "2026-08-06T18:23:53.585Z"
+  "generatedAt": "2026-12-09T18:02:08.247Z"
 }

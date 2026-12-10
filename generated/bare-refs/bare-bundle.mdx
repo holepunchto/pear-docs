@@ -2,8 +2,9 @@
 title: "bare-bundle"
 description: "Application bundle format for JavaScript"
 docType: reference
+product: bare
 schemaType: APIReference
-upstreamVersion: "1.10.0"
+upstreamVersion: "1.12.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -143,6 +144,10 @@ Return the contents of the file at `key` as a `Buffer`, or `null` if it doesn't 
 
 The bundle's per-file import resolutions map, used to override the default import map for specific files.
 
+#### `root: string | null`
+
+The root this bundle was mounted at, or `null` if it was never mounted. A file may sit outside it, as one unmounted from outside the root does.
+
 #### `toBuffer(opts?: BundleToBufferOptions): Buffer`
 
 Serialize the bundle to a single `Buffer` containing its header and file contents.
@@ -152,6 +157,16 @@ Serialize the bundle to a single `Buffer` containing its header and file content
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `opts?` | [`BundleToBufferOptions`](#bundletobufferoptions) | — | Options; `indent` defaults to `0` and `shared` to `false`. |
+
+#### `type(key: string): string | null`
+
+Return the module type of the file at `key`, or `null` if it is unknown or the file doesn't exist.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | — | The key of the file to look up. |
 
 #### `unmount(root: string | URL, opts?: BundleMountOptions): Bundle`
 
@@ -186,7 +201,7 @@ Add or replace the file at `key` with `data`, optionally marking it as the main 
 
 **Throws**
 
-- `TypeError` — `key` is not a string.
+- `TypeError` — `key` is not a string, or `opts.type` is neither a string nor `null`.
 
 ### MemoryFile
 
@@ -213,6 +228,10 @@ Return the file's contents as a `Buffer`.
 
 Return the file's byte length.
 
+#### `type(): string | null`
+
+Return the module type the file is loaded as, or `null` if unknown.
+
 ### Types
 
 #### `MemoryFileOptions`
@@ -221,6 +240,7 @@ Return the file's byte length.
 interface MemoryFileOptions {
   executable?: boolean
   mode?: number
+  type?: string | null
 }
 ```
 
@@ -243,6 +263,7 @@ interface BundleWriteOptions {
   imports?: RecursiveStringObject
   main?: boolean
   mode?: number
+  type?: string | null
 }
 ```
 
@@ -265,7 +286,7 @@ interface BundleToBufferOptions {
 
 ## Format
 
-```
+```text
 [#!hashbang]
 <header length><header><...files>
 ```
@@ -289,7 +310,8 @@ The header length is an integer literal denoting the total length of the header.
     "<url>": {
       "offset": number,
       "length": number,
-      "mode": number
+      "mode": number,
+      "type"?: "<type>"
     }
   }
 }
@@ -297,9 +319,11 @@ The header length is an integer literal denoting the total length of the header.
 
 For each `<url>` in `files`, `offset` provides the byte offset to the file **after** the header and `length` provides the byte length of the file.
 
+The optional `type` records the module type the file is loaded as, using the names of the `type` import attribute: `script`, `module`, `json`, `text`, `binary`, `addon`, or `bundle`. When it is left out, the type is inferred when the file is loaded, as for a file outside a bundle.
+
 The bundle may optionally be prefixed with a hashbang, `#!`, for use with script interpreters. The hashbang is ignored during parsing.
 
 ## See also
 
-- [Bare modules](/reference/modules/bare-modules) — the full `bare-*` catalog.
-- [Bare runtime API](/reference/bare/runtime) — the runtime these modules extend.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

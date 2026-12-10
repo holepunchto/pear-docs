@@ -17,8 +17,16 @@ name: Watch boilerplate upstreams
 # When you refresh a snapshot, bump the matching `pinned` SHA below AND the
 # snapshot's provenance record — that is the bespoke README for snapshots whose
 # README this repo authors (hello-pear-bare, hello-pear-electron), or SNAPSHOT.md
-# for snapshots that vendor upstream's own README verbatim (the variants). The
+# for snapshots that vendor upstream's own README verbatim (hello-pear-daemon). The
 # next run sees no drift and auto-closes the issue.
+#
+# The four Bluetooth snapshots under examples/how-to/connect-over-bluetooth/
+# (bare-bluetooth, bare-bluetooth-android, bare-bluetooth-apple,
+# bare-mobile-doctor) are partial, documentation-only copies. Each is pinned to
+# the commit the Bluetooth guides describe, and the poll below compares the
+# whole upstream repository's HEAD, so expect a tracking issue whenever one of
+# these repositories moves. Most of that drift won't touch the imported files:
+# re-check the `#L…` ranges, then re-pin.
 
 on:
   schedule:
@@ -41,34 +49,44 @@ jobs:
         include:
           - name: hello-pear-bare
             repo: holepunchto/hello-pear-bare
-            pinned: e391b8a8330e514df4fe37cd6dfc7572a4d0e21e
+            pinned: 5f28cc15c370c86ed64ae65e542a1b28be902211
             path: examples/getting-started/hello-pear-bare
           - name: hello-pear-electron
             repo: holepunchto/hello-pear-electron
-            pinned: 5da5c1b46f34baeae0e16d0c5c6c743b51c56ced
+            pinned: ed067ea5d8a9b22a98a879789ef8b56bfc4acbd2
             path: examples/getting-started/hello-pear-electron
           - name: hello-pear-react-native
             repo: holepunchto/hello-pear-react-native
-            pinned: 5c79f39dc9d65ac44c80a9ebab54f0d3f1ae1696
+            pinned: 133069a53527e7b6fa6721f1bb6ed1d4eeb0b168
             path: examples/getting-started/hello-pear-react-native
           - name: snake-mobile
             repo: holepunchto/snake-mobile
             pinned: 87694ee010d4916f6d06800fa8b409082a67d6ad
             path: examples/how-to/run-on-native/snake-mobile
-          # The two hello-pear-bare variants live on long-lived non-default
-          # branches, so they set `ref` explicitly. Without it the poll below
-          # would compare a variant snapshot against `main`'s HEAD and file a
-          # drift issue that could never close.
-          - name: hello-pear-bare-single-thread
-            repo: holepunchto/hello-pear-bare
-            ref: variant/single-thread
-            pinned: 31934aea35f3c0e32d357941218f95b325abbddb
-            path: examples/getting-started/hello-pear-bare-single-thread
-          - name: hello-pear-bare-daemon
-            repo: holepunchto/hello-pear-bare
-            ref: variant/daemon
-            pinned: 1f0cebf406f42dd1b3e90fc7e74e9831631e6441
-            path: examples/getting-started/hello-pear-bare-daemon
+          - name: hello-pear-qvac-tui
+            repo: holepunchto/hello-pear-qvac-tui
+            pinned: cf7515cad71ae7022414a3bb8f511bc6ffb25ca8
+            path: examples/how-to/add-on-device-ai/hello-pear-qvac-tui
+          - name: bare-bluetooth
+            repo: holepunchto/bare-bluetooth
+            pinned: face14d724877cdab86602e1a866ed52612814e6
+            path: examples/how-to/connect-over-bluetooth/bare-bluetooth
+          - name: bare-bluetooth-android
+            repo: holepunchto/bare-bluetooth-android
+            pinned: 8734eda3a59548c4796414cc52044b02a30437a7
+            path: examples/how-to/connect-over-bluetooth/bare-bluetooth-android
+          - name: bare-bluetooth-apple
+            repo: holepunchto/bare-bluetooth-apple
+            pinned: 076b58ff5700665747bdaf148002c42cc856f1f5
+            path: examples/how-to/connect-over-bluetooth/bare-bluetooth-apple
+          - name: bare-mobile-doctor
+            repo: holepunchto/bare-native-doctor
+            pinned: e737f5fa59570a2ecda5ed492b89f2c52ee63433
+            path: examples/how-to/connect-over-bluetooth/bare-mobile-doctor
+          - name: hello-pear-daemon
+            repo: holepunchto/hello-pear-daemon
+            pinned: 701ffe072e097abf81a68a79c779b8e94430637e
+            path: examples/getting-started/hello-pear-daemon
           # holepunchto/hello-pear-worker is not vendored as a directory
           # snapshot — only workers/main.js above is an inlined, deliberately
           # reshaped copy of its index.js (see that README's "Deliberate
@@ -77,7 +95,7 @@ jobs:
           # wording for the tracking issue.
           - name: hello-pear-worker
             repo: holepunchto/hello-pear-worker
-            pinned: b906d27c98341b184a2907d9529585e4b876691c
+            pinned: c6371f0f1014616622eece86d7432d33814975fd
             file: examples/getting-started/hello-pear-electron/workers/main.js
     steps:
       - name: Compare upstream HEAD to the vendored snapshot
@@ -88,11 +106,11 @@ jobs:
           PINNED: ${{ matrix.pinned }}
           VENDOR_PATH: ${{ matrix.path }}
           # Empty for snapshots vendored from the default branch; a branch name
-          # for snapshots vendored from elsewhere (e.g. `variant/daemon`).
+          # for any snapshot that tracks a non-default branch.
           REF: ${{ matrix.ref }}
           # Set only for the single-file hello-pear-worker entry; empty (and
-          # unused) for the four directory-snapshot entries, which use
-          # VENDOR_PATH instead.
+          # unused) for the directory-snapshot entries, which use VENDOR_PATH
+          # instead.
           FILE: ${{ matrix.file }}
         run: |
           set -euo pipefail
@@ -139,7 +157,7 @@ jobs:
               "" \
               "1. Re-inline \`${branch}\`'s \`index.js\` at \`${head_sha}\` into \`${FILE}\`, preserving the deliberate deviations described in the README (do not replace it with a plain \`require('hello-pear-worker')\`)." \
               "2. Re-check the \`#L…\` ranges in the \`.mdx\` that imports from \`${FILE}\` — a shifted range fails silently." \
-              "3. Run \`npm run check:workers-in-sync\`, and copy \`${FILE}\` byte-for-byte over any of the other nine \`examples/**/workers/main.js\` copies it reports as drifted." \
+              "3. Run \`npm run check:workers-in-sync\`, and copy \`${FILE}\` byte-for-byte over any \`examples/**/workers/main.js\` copy it reports as drifted." \
               "4. Update the \`pinned\` SHA for \`${NAME}\` in \`.github/workflows/watch-boilerplates.yml\`." \
               "" \
               "_Opened automatically by the Watch boilerplate upstreams workflow._")

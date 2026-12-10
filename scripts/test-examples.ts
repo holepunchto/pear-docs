@@ -4,9 +4,16 @@
  *
  * Unlike `check-examples.ts` (which derives scenarios from doc fences), this
  * runner is driven by an explicit manifest over the example app directories.
- * It launches each terminal `bare` app exactly as the docs describe, asserts
- * the known startup output, threads captured keys/topics between apps, then
- * tears everything down.
+ * Most scenarios launch a terminal `bare` app exactly as the docs describe,
+ * assert the known startup output, thread captured keys/topics between apps,
+ * then tear everything down. One exception: `hello-pear-qvac-tui` can't boot
+ * live (needs a ~1GB model download and ideally a GPU), so it instead runs
+ * the vendored app's own headless test suite (`bare test/index.js`) and
+ * asserts that test framework's pass summary — see the comment on that
+ * scenario below. It's also the one scenario NOT wired into
+ * `.github/workflows/examples.yml`'s CI matrix — see that file's header
+ * comment for why (upstream already runs this exact suite on every push,
+ * across five platforms).
  *
  * Each app is run with its own directory as cwd (`bare index.js`), so the
  * relative paths the apps use for storage (`./storage`, `./*-storage`) and
@@ -79,11 +86,23 @@ interface Scenario {
   /** Generated dirs (relative to scenario `dir`) removed after the run. */
   artifacts: string[];
   steps: Step[];
+  /**
+   * Set when this scenario is deliberately excluded from
+   * `.github/workflows/examples.yml`'s matrix — the canonical record of why,
+   * so the exclusion reads as "on purpose" rather than the silent gap the
+   * workflow's own header warns a forgotten scenario leaves. The matrix
+   * itself is still hand-maintained (see that header), so this only
+   * guarantees an absence is *intentional* where it's set — it doesn't
+   * guarantee every scenario without it is actually in the matrix.
+   */
+  ciSkipReason?: string;
 }
 
 const CONNECT = 'how-to/connect-to-peers';
 const STORE = 'how-to/store-and-replicate';
 const STREAM = 'how-to/stream-and-share-media';
+const HOWTO = 'how-to';
+const AI = 'how-to/add-on-device-ai';
 const GETTING = 'getting-started';
 
 const SCENARIOS: Scenario[] = [
@@ -117,37 +136,14 @@ const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    // hello-pear-bare's `variant/single-thread` branch: same App ready-resource
-    // shape as `main`, but `_open()` constructs PearRuntime directly instead of
-    // spawning a Bare worker — no worker, no FramedStream IPC. There's no
-    // separate worker holding demo peer-to-peer code, so unlike `hello-pear-bare`
-    // there's no "Hello from worker" line; asserts the CLI's own ready log
-    // instead, then (like `main`) stays alive since Corestore/Hyperswarm/
-    // PearRuntime hold the event loop open.
-    id: 'hello-pear-bare-single-thread',
-    dir: `${GETTING}/hello-pear-bare-single-thread`,
-    installs: ['.'],
-    artifacts: [],
-    steps: [
-      {
-        kind: 'run',
-        process: 'app',
-        app: '.',
-        cmd: 'bare bin.mjs --no-updates',
-        expect: 'CLI ready. Press Ctrl+C to stop.',
-        expectAliveMs: 1500,
-        timeoutMs: 45_000,
-      },
-    ],
-  },
-  {
-    // hello-pear-bare's `variant/daemon` branch: `--no-updates` skips
+    // hello-pear-daemon (its own upstream repo; it moved out of
+    // hello-pear-bare's `variant/daemon` branch): `--no-updates` skips
     // `App.spawnUpdater(...)` entirely (bin.mjs's `if (updates !== false)`
     // guard), so no `App`/PearRuntime is ever constructed on this path and the
-    // foreground command exits on its own right after logging — unlike `main`
-    // and `single-thread`, this scenario must NOT assert `expectAliveMs`.
-    id: 'hello-pear-bare-daemon',
-    dir: `${GETTING}/hello-pear-bare-daemon`,
+    // foreground command exits on its own right after logging — unlike
+    // `hello-pear-bare`, this scenario must NOT assert `expectAliveMs`.
+    id: 'hello-pear-daemon',
+    dir: `${GETTING}/hello-pear-daemon`,
     installs: ['.'],
     artifacts: [],
     steps: [
@@ -157,6 +153,67 @@ const SCENARIOS: Scenario[] = [
         app: '.',
         cmd: 'bare bin.mjs --no-updates',
         expect: 'CLI ready.',
+        timeoutMs: 45_000,
+      },
+    ],
+  },
+  {
+    // build-cli-executable: the greeting CLI that the "Build a CLI executable
+    // with pear make" how-to builds. Only its `bare bin.mjs` run is tested here;
+    // the `pear make` steps need a Pear 3.7.0 binary, which CI doesn't install.
+    // The command exits on its own after printing, so no `expectAliveMs`.
+    id: 'build-cli-executable',
+    dir: `${HOWTO}/operate-an-app/build-a-cli-executable`,
+    installs: ['.'],
+    artifacts: [],
+    steps: [
+      {
+        kind: 'run',
+        process: 'app',
+        app: '.',
+        cmd: 'bare bin.mjs Ada',
+        expect: 'Hello, Ada! (hello-cli v1.0.0)',
+        timeoutMs: 30_000,
+      },
+    ],
+  },
+  {
+    // hello-pear-qvac-tui: hello-pear-bare plus a second worker
+    // (workers/qvac.js) that loads an LLM via @qvac/inference and a bare-tui
+    // UI on top. Unlike every other scenario here, this one does NOT boot
+    // `bin.mjs` live — a real boot downloads a ~1GB GGUF model and, for an
+    // actual answer, wants a GPU.
+    //
+    // Upstream already solves this for its own tests: `test/index.js` drives
+    // the real App/UI classes against a fake inference client (no worker, no
+    // model, no GPU — see that file's `fakeInference()`), which is exactly
+    // the coverage this needs: the worker protocol, IPC framing, and UI state
+    // machine, without a model load. So this scenario runs that test file
+    // directly instead of a live boot, and asserts brittle's TAP pass summary
+    // rather than an app startup log.
+    //
+    // Available for local/manual use:
+    //   npm run test:examples -- --filter=hello-pear-qvac-tui
+    // See `ciSkipReason` below for why it stays out of CI.
+    id: 'hello-pear-qvac-tui',
+    dir: `${AI}/hello-pear-qvac-tui`,
+    installs: ['.'],
+    artifacts: [],
+    ciSkipReason:
+      "upstream's own CI already runs this exact, unmodified test file on " +
+      'every push to hello-pear-qvac-tui\'s main, across five platforms — ' +
+      'running it again here would duplicate that coverage. It also ' +
+      "wouldn't catch anything our own vendoring could break: the one file " +
+      'we deviate on, workers/main.js, is outside this test\'s require ' +
+      "graph (ui/app.js and ui/transcript.js only). check-workers-in-sync.ts " +
+      'and watch-boilerplates.yml already guard the vendored snapshot itself.',
+    steps: [
+      {
+        kind: 'run',
+        process: 'app',
+        app: '.',
+        cmd: 'bare test/index.js',
+        expect: '# ok',
         timeoutMs: 45_000,
       },
     ],
@@ -308,6 +365,143 @@ const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    // Pure codegen — no networking, no Bare runtime, so this runs under plain
+    // `node` and finishes in a second. It exists because the guide's snippets
+    // are imported from this app: an invalid `ns.register(...)` (for example
+    // omitting `request`, which hrpc's builder dereferences unguarded) throws
+    // here, so the page cannot ship a registration that would not build.
+    id: 'hrpc-codegen',
+    dir: `${HOWTO}/add-typed-rpc-to-a-pear-app`,
+    installs: ['.'],
+    artifacts: [],
+    steps: [
+      {
+        kind: 'run',
+        process: 'codegen',
+        app: '.',
+        cmd: 'node build-spec.js',
+        expect: 'generated spec/hyperschema and spec/hrpc',
+        timeoutMs: 45_000,
+      },
+    ],
+  },
+  {
+    // Autobase multiwriter: the bootstrap peer creates the base and grants
+    // write access to the second peer by appending an `addWriter` node. The
+    // grant travels through the shared history, so the peer's own `apply`
+    // reaches the same conclusion and it becomes writable without a side
+    // channel. Asserts convergence in both directions: the peer sees the
+    // writer's startup message, and the writer sees the peer's reply.
+    id: 'autobase-multiwriter',
+    dir: `${STORE}/build-a-multiwriter-app-with-autobase`,
+    installs: ['base-writer-app', 'base-peer-app'],
+    artifacts: [
+      'base-writer-app/base-writer-storage',
+      'base-peer-app/base-peer-storage',
+    ],
+    steps: [
+      {
+        kind: 'run',
+        process: 'writer',
+        app: 'base-writer-app',
+        cmd: 'bare index.js',
+        expect: 'base key:',
+        capture: { key: 'base key: ([0-9a-f]+)' },
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'run',
+        process: 'peer',
+        app: 'base-peer-app',
+        cmd: 'bare index.js ${key}',
+        expect: 'writer key:',
+        capture: { writer: 'writer key: ([0-9a-f]+)' },
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'expect',
+        process: 'peer',
+        contains: 'read-only, waiting to be added as a writer',
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'send',
+        process: 'writer',
+        data: 'add ${writer}\n',
+        delayMs: 3_000,
+      },
+      {
+        kind: 'expect',
+        process: 'peer',
+        contains: 'now writable',
+        timeoutMs: 60_000,
+      },
+      {
+        kind: 'expect',
+        process: 'writer',
+        contains: 'hello from the second writer',
+        timeoutMs: 60_000,
+      },
+    ],
+  },
+  {
+    // Autobee multiwriter: same grant-through-the-log flow as the Autobase
+    // scenario, but the view is a Hyperbee. The peer waits on the `writable`
+    // event (same as Autobase) rather than polling. Asserts convergence both
+    // ways across the B-tree view.
+    id: 'autobee-multiwriter',
+    dir: `${STORE}/build-a-multiwriter-database-with-autobee`,
+    installs: ['bee-base-writer-app', 'bee-base-peer-app'],
+    artifacts: [
+      'bee-base-writer-app/bee-writer-storage',
+      'bee-base-peer-app/bee-peer-storage',
+    ],
+    steps: [
+      {
+        kind: 'run',
+        process: 'writer',
+        app: 'bee-base-writer-app',
+        cmd: 'bare index.js',
+        expect: 'db key:',
+        capture: { key: 'db key: ([a-z0-9]+)' },
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'run',
+        process: 'peer',
+        app: 'bee-base-peer-app',
+        cmd: 'bare index.js ${key}',
+        expect: 'writer id:',
+        capture: { writer: 'writer id: ([a-z0-9]+)' },
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'expect',
+        process: 'peer',
+        contains: 'read-only, waiting to be added as a writer',
+        timeoutMs: 45_000,
+      },
+      {
+        kind: 'send',
+        process: 'writer',
+        data: 'add ${writer}\n',
+        delayMs: 3_000,
+      },
+      {
+        kind: 'expect',
+        process: 'peer',
+        contains: 'now writable',
+        timeoutMs: 60_000,
+      },
+      {
+        kind: 'expect',
+        process: 'writer',
+        contains: 'hello from the second writer',
+        timeoutMs: 60_000,
+      },
+    ],
+  },
+  {
     id: 'hyperdrive-fs',
     dir: `${STREAM}/create-a-full-peer-to-peer-filesystem-with-hyperdrive`,
     installs: ['drive-writer-app', 'drive-reader-app', 'drive-bee-reader-app'],
@@ -410,9 +604,6 @@ function shellQuote(value: string): string {
 function childEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    // The repo .npmrc reads `${GITHUB_TOKEN}`. Default it to an empty string so
-    // app-local installs parse cleanly without requiring private-package auth.
-    GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? '',
     PATH: [dirname(RESOLVED_NODE), process.env.PATH || '']
       .filter(Boolean)
       .join(delimiter),
@@ -449,11 +640,16 @@ function applyCaptures(
 function npmInstall(appDir: string): void {
   if (existsSync(join(appDir, 'node_modules'))) return;
   process.stdout.write(`    npm install (${appDir.replace(EXAMPLES_DIR + '/', '')}) ... `);
+  // Most scenarios install a handful of KB in well under a minute; hello-pear-qvac-tui's
+  // full dependency tree (QVAC's native prebuilds included) is the first big enough for a
+  // slow/flaky registry mirror to plausibly hang — fail fast instead of riding out the job's
+  // own multi-hour timeout.
   const r = spawnSync(RESOLVED_NPM, ['install', '--no-audit', '--no-fund'], {
     cwd: appDir,
     env: childEnv(),
     stdio: ['ignore', 'ignore', 'pipe'],
     encoding: 'utf-8',
+    timeout: 5 * 60_000,
   });
   if (r.status !== 0) {
     process.stdout.write('FAILED\n');
@@ -719,7 +915,8 @@ function printHelp(): void {
   console.log(`\nUsage: test-examples [--filter=<scenario-id>]
 
 Runs the terminal example apps under examples/ on the latest Bare runtime and
-asserts their known startup output. Scenarios:
+asserts their known startup output (one scenario, hello-pear-qvac-tui, instead
+runs its own headless test suite — see the top-of-file comment). Scenarios:
 ${SCENARIOS.map((s) => `  - ${s.id}`).join('\n')}
 
 Required on PATH: bash, npm, bare (npm i -g bare-runtime).

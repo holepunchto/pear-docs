@@ -2,6 +2,8 @@ name: Docs lint
 
 # Gates docs changes on every PR (and on push to main):
 #   - internal-links: the in-repo link/anchor/asset checker.
+#   - includes:       `<include>` directives resolve (a wrong relative `../`
+#                     depth ships a page with a missing snippet, silently).
 #   - code-imports:   `file=...#L…` ranges resolve, are in bounds, and render
 #                     balanced code (a wrong range fails silently otherwise).
 #   - vale:           Google-style prose linting of content/.
@@ -15,11 +17,15 @@ on:
     paths:
       - 'content/**'
       - 'scripts/check-internal-links.ts'
+      - 'scripts/check-includes.ts'
       - 'scripts/check-code-imports.ts'
       # Editing a vendored example shifts line numbers and can silently
       # invalidate a `file=...#L…` range, so example changes run this too.
       - 'examples/**'
       - 'scripts/check-docs-versions.ts'
+      - 'scripts/check-doctypes.ts'
+      - 'source.config.ts'
+      - 'src/lib/seo/schema.ts'
       - 'src/lib/docs-versions.ts'
       - 'scripts/helpers.ts'
       - 'scripts/gen-curated.ts'
@@ -35,15 +41,22 @@ on:
       - 'scripts/inject-content-signals.ts'
       - 'scripts/agent-skills-shared.ts'
       - 'scripts/schemas/**'
+      - 'scripts/generate-mcp-corpus.ts'
+      - 'scripts/mcp-corpus/package.json'
+      - 'scripts/mcp-corpus/package-lock.json'
   pull_request:
     paths:
       - 'content/**'
       - 'scripts/check-internal-links.ts'
+      - 'scripts/check-includes.ts'
       - 'scripts/check-code-imports.ts'
       # Editing a vendored example shifts line numbers and can silently
       # invalidate a `file=...#L…` range, so example changes run this too.
       - 'examples/**'
       - 'scripts/check-docs-versions.ts'
+      - 'scripts/check-doctypes.ts'
+      - 'source.config.ts'
+      - 'src/lib/seo/schema.ts'
       - 'src/lib/docs-versions.ts'
       - 'scripts/helpers.ts'
       - 'scripts/gen-curated.ts'
@@ -59,6 +72,9 @@ on:
       - 'scripts/inject-content-signals.ts'
       - 'scripts/agent-skills-shared.ts'
       - 'scripts/schemas/**'
+      - 'scripts/generate-mcp-corpus.ts'
+      - 'scripts/mcp-corpus/package.json'
+      - 'scripts/mcp-corpus/package-lock.json'
   workflow_dispatch:
 
 jobs:
@@ -70,11 +86,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # The checker only needs tsx + github-slugger, both public on npm. We
-      # can't run a normal `npm install` here because package.json pulls
-      # token-gated @tetherto/* packages from GitHub Packages (this repo lives
-      # in holepunchto/, the packages in tetherto/, so the repo token can't
-      # read them). github-slugger is imported as an ESM bare specifier, and
+      # The checker only needs tsx + github-slugger, so skip the root install.
+      # github-slugger is imported as an ESM bare specifier, and
       # ESM resolution ignores NODE_PATH — so a global install isn't found.
       # Install just the checker deps into a throwaway prefix and copy them
       # into ./node_modules, where ESM resolution can find them.
@@ -85,6 +98,70 @@ jobs:
           cp -R "$RUNNER_TEMP/checker/node_modules/." node_modules/
       - name: Check internal links
         run: ./node_modules/.bin/tsx scripts/check-internal-links.ts
+
+  includes:
+    name: include directives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # check-includes.ts only imports Node builtins (fs, path) — no
+      # third-party deps, so no isolated-install dance needed here.
+      - name: Install tsx
+        run: npm install --no-save --prefix "$RUNNER_TEMP/checker" tsx
+      - name: Check include directives resolve
+        run: "$RUNNER_TEMP/checker/node_modules/.bin/tsx scripts/check-includes.ts"
+
+  mcp-corpus:
+    name: MCP corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # Same isolated-install pattern as internal-links: the generator imports
+      # scripts/helpers.ts, which imports github-slugger. See that job for why
+      # a plain `npm install` doesn't work here. Installed from
+      # scripts/mcp-corpus's lockfile, exactly as the index workflow's corpus
+      # job does: a different github-slugger could slug a heading differently
+      # here than there.
+      - name: Install generator deps
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --prefix scripts/mcp-corpus
+          mkdir -p node_modules
+          cp -R scripts/mcp-corpus/node_modules/. node_modules/
+      # The "Build MCP search index" workflow runs this same generator, but
+      # only after a merge to `published`, where a failure means no fresh index.
+      # Running it here surfaces its hard errors — notably two content files
+      # slugging to one URL — on the PR that introduces them.
+      - name: Generate the MCP corpus
+        run: ./node_modules/.bin/tsx scripts/generate-mcp-corpus.ts
+
+  doctypes:
+    name: doctype & product invariants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # Same isolated-install pattern as internal-links: check-doctypes.ts
+      # imports scripts/helpers.ts (github-slugger) and src/lib/seo/schema.ts
+      # (zod). See that job for why a plain `npm install` doesn't work here.
+      - name: Install checker deps
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/checker" tsx github-slugger zod@^4
+          mkdir -p node_modules
+          cp -R "$RUNNER_TEMP/checker/node_modules/." node_modules/
+      # Every content page must declare docType matching its Diátaxis quadrant
+      # (decisions/0001-adopt-diataxis-ia.md §8) and a valid `product`
+      # (pear/bare/p2p/shared — docs/plans/PEAR-BARE-SPLIT-PITCH.md).
+      - name: Check docType and product invariants
+        run: ./node_modules/.bin/tsx scripts/check-doctypes.ts
 
   code-imports:
     name: code imports
@@ -197,6 +274,9 @@ jobs:
       # regenerate run.
       - name: Check curated manifests
         run: ./node_modules/.bin/tsx scripts/gen-curated.ts --check
+
+      - name: Test reference page lookup and link sync
+        run: ./node_modules/.bin/tsx --test scripts/refgen/*.test.ts
 
       # Print the JSDoc-completeness dashboard for visibility on every docs PR
       # (report-only, no writes). Add `--gate <n>` here to enforce a floor once
