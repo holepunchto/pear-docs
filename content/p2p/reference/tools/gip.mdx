@@ -1,13 +1,14 @@
 ---
 title: "Gip"
 description: "Reference for gip-transport: the gip CLI, the git-remote-git+pear remote helper, the git+pear wrapper for npm, and git+pear:// remote URLs."
+upstreamVersion: "3.2.1"
 seoTitle: "Gip: Peer-to-Peer Git Remotes with git+pear://"
 docType: reference
 product: p2p
 schemaType: APIReference
 ---
 
-Gip lets Git push to and fetch from a repository that lives on a [Hypercore](/p2p/reference/building-blocks/hypercore) instead of a server. A remote is a `git+pear://` URL; peers find each other through [Hyperswarm](/p2p/reference/building-blocks/hyperswarm), and [blind peers](/p2p/explanation/blind-peering) can keep a repository available while you are offline. This page documents the binaries installed by [`gip-transport`](https://github.com/holepunchto/gip-transport) v3.0.0. The repository database underneath is [gip-remote](/p2p/reference/helpers/gip-remote).
+Gip lets Git push to and fetch from a repository that lives on a [Hypercore](/p2p/reference/building-blocks/hypercore) instead of a server. A remote is a `git+pear://` URL; peers find each other through [Hyperswarm](/p2p/reference/building-blocks/hyperswarm), and [blind peers](/p2p/explanation/blind-peering) can keep a repository available while you are offline. This page documents the binaries installed by [`gip-transport`](https://github.com/holepunchto/gip-transport) v3.2.1. The repository database underneath is [gip-remote](/p2p/reference/helpers/gip-remote).
 
 ## System support
 
@@ -41,6 +42,12 @@ Either way you get three binaries:
 | [`git-remote-git+pear`](#git-remote-gitpear) | The remote helper Git runs for `git+pear://` URLs. You don't call it directly. |
 | [`git+pear`](#gitpear) | Runs `git` with `file://pear/` URLs mapped to `git+pear://`, for npm Git dependencies. |
 
+The `pear://` link can serve an older release than npm. Run `gip --version` to see which one you have. This page documents 3.2.1. Pinned versioned links, the `verlink` field of [`gip list --json`](#gip-list), the unversioned URLs that `gip list` and `Latest:` print, and the shared storage socket described under [Storage](#storage) need 3.2.0 or later. When this page was checked, the link served 3.1.0.
+
+<Callout type="warn">
+On Node.js, which is what the npm package runs on, `git clone` and `git fetch` fail for a repository that holds a file larger than 8 MiB. The helper writes that file into a pack that Git rejects with `packed object <oid> is corrupt`, and `git clone` ends with `Clone succeeded, but checkout failed`. The same clone succeeded with the helper running on Bare, the runtime the standalone binaries use. Pushing such a repository from the npm package works.
+</Callout>
+
 ## Remote URLs
 
 ```
@@ -51,12 +58,12 @@ git+pear://<key>/<name>?storage=<dir>
 
 - `<key>` is the repository's public key, z32-encoded. It is the key of the repository's Hypercore, not your [`gip id`](#gip-id) key.
 - `<name>` is the repository name given to [`gip new`](#gip-new).
-- `<fork>.<length>.` is the versioned form that [`gip list`](#gip-list) and every push print. The remote helper reads only `<key>` and `<name>`, so a versioned URL still fetches the repository's latest state.
+- `<fork>.<length>.` is the versioned form. It pins the URL to a position in the repository's append-only log: `<fork>` counts truncations, which is `0` for a repository that was never truncated, and `<length>` is the number of blocks. [`gip list --json`](#gip-list) prints it as `verlink`. A pinned URL always reads the repository as it was at that length, however much has been pushed since, and a push to it is refused.
 - `?storage=<dir>` makes the remote helper use `<dir>` as its storage directory instead of `~/.gip`. It is the remote-helper counterpart of [`--storage`](#gip).
 
 ## `gip`
 
-[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.0.0/bin-tui.js)
+[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.2.1/bin-tui.js)
 
 Manage the repositories in the local store.
 
@@ -114,17 +121,19 @@ List the repositories in the local store.
 gip list [--json]
 ```
 
-Each line shows the repository's name, block count, connected peers, and versioned URL:
+Each line shows the repository's name, block count, connected peers, and URL:
 
 ```
-* my-repo  5 blocks · 0 peers · git+pear://0.5.bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu4dzz6hb9ay/my-repo
+* my-repo  5 blocks · 0 peers · git+pear://bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu4dzz6hb9ay/my-repo
 ```
 
-With `--json`, it prints one array instead:
+With `--json`, it prints one array instead. `url` is the unversioned URL, and `verlink` is the [versioned URL](#remote-urls) at the repository's current length:
 
 ```json
-[{"name":"my-repo","url":"git+pear://0.5.bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu4dzz6hb9ay/my-repo"}]
+[{"name":"my-repo","url":"git+pear://bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu4dzz6hb9ay/my-repo","verlink":"git+pear://0.5.bm541t4dgktjrenytm9izjmttn6hczjbjdeo38h3hu4dzz6hb9ay/my-repo"}]
 ```
+
+A repository you just created has 0 blocks until its first push.
 
 `gip list` only reads the local store. It doesn't announce anything on the swarm. With no repositories it prints `No repositories`, or `[]` with `--json`.
 
@@ -204,7 +213,7 @@ gip config set seed-read-only off
 
 ## `git-remote-git+pear`
 
-[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.0.0/bin.js)
+[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.2.1/bin.js)
 
 Git runs `git-remote-<scheme>` for any URL whose scheme it doesn't know, so with this binary on the `PATH`, `git+pear://` URLs work with the usual commands:
 
@@ -218,19 +227,22 @@ git push origin --delete my-branch
 
 Behavior:
 
-- **Refs:** branches (`refs/heads/*`) and tags (`refs/tags/*`) are supported, including annotated tags.
-- **Push:** you can push only to a repository you created with [`gip new`](#gip-new) in the same storage directory. A forced push (`git push --force`) overwrites the branch. Whenever Git hands a push to the helper, it prints the repository's versioned URL on standard error, as `Latest: git+pear://<fork>.<length>.<key>/<name>`.
-- **Push to a repository you don't own:** this fails quietly. Git prints `warning: helper reported unexpected status of <oid>` and `Everything up-to-date`, the helper still prints `Latest:`, and `git push` exits 0. Run `git push -vv` to see the real error, `SESSION_NOT_WRITABLE: cannot append to a readonly core`.
-- **Delete:** `git push origin --delete <branch>` removes a branch or tag.
-- **Remote `HEAD`:** after a push, the remote's `HEAD` points at the branch checked out locally, if that branch exists on the remote.
+- **Refs:** branches (`refs/heads/*`) and tags (`refs/tags/*`) are supported, including annotated tags. A push to any other namespace, such as `refs/notes/*` or `refs/pull/*`, is rejected with `unsupported ref namespace`.
+- **Push:** you can push only to a repository you created with [`gip new`](#gip-new) in the same storage directory. A push to a repository you don't own is rejected with `SESSION_NOT_WRITABLE: cannot append to a readonly core`, and `git push` exits with status 1.
+- **Fast-forward checks:** a push that isn't a fast-forward is rejected with `non-fast-forward`, and one that moves an existing tag with `already exists`. `git push --force` overwrites the branch or tag. `--force-with-lease`, `--dry-run`, `--tags`, `--follow-tags`, `--prune`, and `--atomic` work as they do against any other remote. A lease that doesn't match is rejected with `stale info`, and with `--atomic` one rejected ref rejects the rest with `atomic push failed`. `git push --mirror` mirrors branches and tags and deletes remote refs that no longer exist locally, but it also tries to push `refs/remotes/*`, which the helper rejects as `unsupported ref namespace`, so it exits with status 1 in a repository that has remote-tracking branches.
+- **`Latest:`:** whenever Git hands a push to the helper, the helper prints the repository's unversioned URL on standard error, as `Latest: git+pear://<key>/<name>`. It doesn't print a versioned URL; read that from [`gip list --json`](#gip-list).
+- **Pinned URL:** a push to a [versioned URL](#remote-urls) is rejected with `remote is pinned to <fork>.<length> — push to an unversioned link`. A fetch or clone of one gets the repository as it was at that length.
+- **Delete:** `git push origin --delete <branch>` removes a branch or tag, and the helper logs `Gip [INFO]: Deleted <ref>`. The branch the remote's `HEAD` names can't be deleted: it is rejected with `deletion of the current branch prohibited`.
+- **Remote `HEAD`:** when a push moves the branch you have checked out, the remote's `HEAD` points at that branch. A push that doesn't touch the checked-out branch, or a detached `HEAD`, leaves it where it was. A new remote starts with `main`, else `master`, else the first branch pushed.
 - **Fetch and clone:** the helper joins the swarm, looks for a peer that has the repository, downloads it, and adds it to the local store, as [`gip add`](#gip-add) does. If no peer has it, the command fails with `Repo not found, peers required`.
-- **Progress:** Git-style progress lines (`Enumerating objects`, `Writing objects`, `Receiving objects`) go to standard error, so they never mix with the protocol on standard output. Git asks for them when standard error is a terminal. A status line such as `✔ Connected, found peer: 1` or `✔ Connected, no peers found` comes first, and it counts the peers connected at that moment, so a clone that succeeds from a seeder can still print `no peers found`.
-- **Storage:** the helper uses `~/.gip`, or the directory in the URL's [`?storage=`](#remote-urls) parameter.
-- **Updates:** set `GIP_NO_UPDATES` to any non-empty value to skip the over-the-air update check for one command, for example `GIP_NO_UPDATES=1 git push`.
+- **Refused:** shallow and partial fetches (`--depth`, `--shallow-since`, `--filter`) fail with `option <name> is not supported`, and Git itself refuses push options (`-o`) with `helper git+pear does not support 'push-option'`. Pushes with `--signed`, and pushes from a shallow clone that would leave the remote with a shallow history, are also refused.
+- **Progress:** Git-style progress lines go to standard error, so they never mix with the protocol on standard output. Git asks for them when standard error is a terminal. A push prints `Writing objects: 100% (<n>/<n>), <size> | <rate>, done.` and a fetch prints `Receiving objects: 100% (<n>/<n>), <size>, done.`. A status line such as `✔ Connected, found peer: 1` or `✔ Connected, no peers found` comes first, and it counts the peers connected at that moment, so a clone that succeeds from a seeder can still print `no peers found`.
+- **Storage:** the helper uses `~/.gip`, or the directory in the URL's [`?storage=`](#remote-urls) parameter. While another gip process has that directory open, the helper hands its session to it; see [Storage](#storage).
+- **Environment:** `GIP_NO_UPDATES`, set to any non-empty value, skips the over-the-air update check for one command, for example `GIP_NO_UPDATES=1 git push`. `GIP_BOOTSTRAP`, a comma-separated list of DHT bootstrap nodes, points the helper at a different DHT; with an unreachable list, a clone from a seeder fails with `Repo not found, peers required`.
 
 ## `git+pear`
 
-[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.0.0/git.js)
+[Command source on GitHub](https://github.com/holepunchto/gip-transport/blob/v3.2.1/git.js)
 
 Run `git` with two extra configuration entries, passed through the `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, and `GIT_CONFIG_VALUE_<n>` environment variables and appended to any that are already set:
 
@@ -256,11 +268,15 @@ Then install a repository as a dependency:
 npm install git+file://pear/<key>/<name>
 ```
 
-npm records the dependency as `git+file://pear/<key>/<name>` in `package.json`, and the commit it installed in `package-lock.json`. A versioned link such as `git+file://pear/0.32.<key>/<name>` installs the latest commit too, because the remote helper ignores the `<fork>.<length>.` prefix; the commit in `package-lock.json` is what pins the version. The repository must be reachable: someone has to be seeding it, or a blind peer has to hold it.
+npm records the dependency as `git+file://pear/<key>/<name>` in `package.json`, and the commit it installed in `package-lock.json`. Without a version, npm installs the repository's latest commit.
+
+A versioned link such as `git+file://pear/0.32.<key>/<name>` is [pinned](#remote-urls): npm installs the commit the repository had at that length, even after later pushes, and records the versioned link in `package.json`. The repository must be reachable: someone has to be seeding it, or a blind peer has to hold it.
 
 ## Storage
 
 Everything gip keeps on disk lives in one directory: the corestore with every repository, the local database with the repository list and configuration, and the updater's staging area. The default is `~/.gip`. Change it with [`gip --storage <dir>`](#gip) for the CLI, and with [`?storage=<dir>`](#remote-urls) in the URL for the remote helper. Point both at the same directory to use the same repositories.
+
+The process that has the corestore open holds a lock on it. A remote helper that finds the directory held by another helper hands its Git session to that process over a local socket, `CORESTORE.sock` in the storage directory (a named pipe on Windows), and relays its input and output. Two Git commands can therefore run against one storage directory at the same time. [`gip seed`](#gip-seed) opens the store read-only, so a push can run while it does.
 
 ## Updates
 
@@ -277,7 +293,7 @@ GIP_NO_UPDATES=1 git push
 
 ## Library
 
-The package also exports `GipLocalDB`, the local store the CLI and the remote helper share. Its type declaration is `any`, so treat it as unstable. It accepts `{ dir, store, swarm, readonly }` and opens [gip-remote](/p2p/reference/helpers/gip-remote) `Remote` instances by URL:
+The package also exports `GipLocalDB`, the local store the CLI and the remote helper share. Its type declaration is `any`, so treat it as unstable. It accepts `{ dir, store, swarm, readonly, serve, bootstrap, timeout }`: `serve: false` stops it hosting the [storage socket](#storage), `bootstrap` is a list of DHT bootstrap nodes, and `timeout` is how long a download waits with no peer before it fails, in milliseconds (default `20000`). It opens [gip-remote](/p2p/reference/helpers/gip-remote) `Remote` instances by URL. A versioned URL opens a pinned remote, and `openRemote(url, { announce: false })` skips announcing the repository on the swarm:
 
 ```js
 const { GipLocalDB } = require('gip-transport')
