@@ -4,7 +4,7 @@ description: "Transport Layer Security (TLS) streams for JavaScript"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "4.0.0"
+upstreamVersion: "4.2.0"
 ---
 
 <mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
@@ -56,6 +56,8 @@ client.on('data', (data) => console.log(data)).end('ping')
 
 #### `errors.code: string`
 
+The `code` of a `TLSError` instance, listed under `errors` because the module exports the `TLSError` class. See `TLSError.code`.
+
 #### `errors.CONNECTION_RESET(msg: string): TLSError`
 
 The underlying socket disconnected before the TLS handshake completed.
@@ -94,6 +96,7 @@ Wrap the duplex stream `socket` with TLS.
 - `TypeError` — `host` is missing for a client socket while `rejectUnauthorized` is `true`.
 - `RangeError` — an ALPN protocol name is empty or longer than 255 bytes.
 - `TypeError` — `host` is set for a client socket, ends in a numeric label, and is not a canonical dotted-decimal IPv4 address, such as `127.1` or `0x7f.0.0.1`. Added in v3.2.0.
+- `TypeError` — `host` contains a NUL character. Added in v4.1.2.
 
 #### `alpnProtocol: string | null`
 
@@ -102,6 +105,10 @@ The negotiated ALPN protocol as a string, or `null` if no protocol was negotiate
 #### `encrypted: true`
 
 Always `true`.
+
+#### `negotiatedGroup: string | null`
+
+The key exchange group agreed in the handshake, for example `X25519MLKEM768`, or `null` if no group was agreed. Added in v4.2.0. As of v4.2.0 a socket offers the `X25519MLKEM768` hybrid key exchange first, then `X25519`, `P-256` and `P-384`, where the BoringSSL default offered only the last three.
 
 #### `socket: Duplex`
 
@@ -113,6 +120,7 @@ The underlying duplex stream.
 
 ```ts
 createServer(opts?: Omit<TLSSocketOptions, 'eagerOpen'>, onsecureconnection?: (socket: TLSNetSocket) => void): TLSNetServer
+createServer(onsecureconnection?: (socket: TLSNetSocket) => void): TLSNetServer
 ```
 
 Creates a TLS server that listens for TCP connections and wraps them with TLS. Incoming connections are emitted as `'secureConnection'` events with a `tls.Socket` instance once the handshake completes. Options are the same as `tls.Socket`, plus any options supported by \<https://github.com/holepunchto/bare-net>.
@@ -121,7 +129,7 @@ Creates a TLS server that listens for TCP connections and wraps them with TLS. I
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `opts?` | `Omit<TLSSocketOptions, 'eagerOpen'>` | — | Options applied to each incoming socket; the same as `TLSSocket`, plus any options supported by `bare-net`. |
+| `opts?` | `Omit<TLSSocketOptions, 'eagerOpen'>` | — | Options applied to each incoming socket; the same as `TLSSocket` except `eagerOpen`, plus any options supported by `bare-net`. From v4.0.0 it can be left out, so that `createServer(onsecureconnection)` takes the defaults. |
 | `onsecureconnection?` | `(socket: TLSNetSocket) => void` | — | Called on each `'secureConnection'` event. |
 
 #### `createConnection`
@@ -227,6 +235,7 @@ interface TLSNetSocket {
   readonly socket: Duplex
   readonly encrypted: true
   readonly alpnProtocol: string | null
+  readonly negotiatedGroup: string | null
 }
 ```
 
@@ -279,6 +288,8 @@ Internal state flags used by `TLSSocket`, such as `state.CONNECTED`.
 ### TLSError
 
 #### `TLSError.code: string`
+
+The code that identifies the failure, such as `ECONNRESET` for `CONNECTION_RESET()`.
 
 #### `TLSError.CONNECTION_RESET(msg: string): TLSError`
 

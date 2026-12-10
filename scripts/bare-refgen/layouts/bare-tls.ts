@@ -26,7 +26,7 @@ const layout: Layout = {
       opts: 'Options; `rejectUnauthorized`, `eagerOpen`, and `allowHalfOpen` default to `true`, and `readBufferSize` to `65536`.',
     },
     createServer: {
-      opts: 'Options applied to each incoming socket; the same as `TLSSocket`, plus any options supported by `bare-net`.',
+      opts: 'Options applied to each incoming socket; the same as `TLSSocket` except `eagerOpen`, plus any options supported by `bare-net`. From v4.0.0 it can be left out, so that `createServer(onsecureconnection)` takes the defaults.',
       onsecureconnection: "Called on each `'secureConnection'` event.",
     },
     createConnection: {
@@ -45,6 +45,7 @@ const layout: Layout = {
       '`TypeError` — `host` is missing for a client socket while `rejectUnauthorized` is `true`.',
       '`RangeError` — an ALPN protocol name is empty or longer than 255 bytes.',
       '`TypeError` — `host` is set for a client socket, ends in a numeric label, and is not a canonical dotted-decimal IPv4 address, such as `127.1` or `0x7f.0.0.1`. Added in v3.2.0.',
+      '`TypeError` — `host` contains a NUL character. Added in v4.1.2.',
     ],
   },
 };

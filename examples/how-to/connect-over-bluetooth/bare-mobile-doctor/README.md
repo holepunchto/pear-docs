@@ -1,9 +1,11 @@
 # bare-mobile-doctor (documentation snapshot)
 
 Vendored from [holepunchto/bare-mobile-doctor](https://github.com/holepunchto/bare-mobile-doctor),
-branch **`main`**, at commit `b59f79b`
-([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/b59f79b207f9173cca9362999e0080224fd808ca)).
+branch **`main`**, at commit `e737f5f`
+([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/e737f5fa59570a2ecda5ed492b89f2c52ee63433)).
 Apache-2.0, Copyright 2025 Holepunch Inc (see upstream `LICENSE` and `NOTICE`).
+
+Upstream has since renamed the repository to `holepunchto/bare-native-doctor` (its `package.json` name changed to match). This snapshot keeps the old directory name, but `package.json` is copied as-is, so its package name is `bare-native-doctor`. The guide links rely on GitHub redirecting the old repository URL.
 
 Only the files behind the Bluetooth chat screen are vendored. They back code imports in the guides under
 `content/bare/how-to/connect-over-bluetooth/` (via

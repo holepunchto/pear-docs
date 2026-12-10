@@ -2,20 +2,13 @@ const test = require('brittle')
 const Central = require('../lib/central')
 const Peripheral = require('../lib/peripheral')
 const Device = require('../lib/device')
-const { isCI } = require('./helpers')
+const { isCI, waitForOn } = require('./helpers')
 
 test('connect and discover services', { skip: isCI }, async (t) => {
   const central = new Central()
   t.teardown(() => central.destroy())
 
-  const state = await new Promise((resolve) => {
-    central.on('stateChange', resolve)
-  })
-
-  if (state !== 'on') {
-    t.comment('bluetooth not on: ' + state + ', skipping')
-    return
-  }
+  if (!(await waitForOn(t, central))) return
 
   central.startScan()
 
@@ -161,18 +154,30 @@ test('peripheral without a device or a scan result throws', (t) => {
   t.exception(() => new Peripheral({}), /needs a device/)
 })
 
+test('peripheral rejects malformed arguments', (t) => {
+  const device = new Device({ address: 'AA:BB:CC:DD:EE:FF' })
+  const peripheral = new Peripheral({ device })
+
+  t.exception.all(() => peripheral.write({}, 'nope'), /data must be a Uint8Array/)
+  t.exception.all(
+    () => peripheral.write({}, new Uint8Array(1), 'yes'),
+    /withResponse must be a boolean/
+  )
+  t.exception.all(() => peripheral.requestMtu(22), /mtu must be from 23 to 517/)
+  t.exception.all(() => peripheral.requestMtu(518), /mtu must be from 23 to 517/)
+  t.exception.all(() => peripheral.openL2CAPChannel(-1), /psm must be from 0 to 65535/)
+  t.exception.all(() => peripheral.openL2CAPChannel(0x10000), /psm must be from 0 to 65535/)
+})
+
+test('peripheral rejects a non-object options argument', (t) => {
+  t.exception.all(() => new Peripheral(null), /opts must be an object/)
+})
+
 test('dial a bonded device', { skip: isCI, timeout: 30000 }, async (t) => {
   const central = new Central()
   t.teardown(() => central.destroy())
 
-  const state = await new Promise((resolve) => {
-    central.on('stateChange', resolve)
-  })
-
-  if (state !== 'on') {
-    t.comment('bluetooth not on: ' + state + ', skipping')
-    return
-  }
+  if (!(await waitForOn(t, central))) return
 
   const [device] = central.getBondedDevices().filter((d) => d.type !== Device.DEVICE_TYPE_CLASSIC)
 
