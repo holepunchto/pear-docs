@@ -1,8 +1,8 @@
 # bare-bluetooth-android (documentation snapshot)
 
 Vendored from [holepunchto/bare-bluetooth-android](https://github.com/holepunchto/bare-bluetooth-android),
-branch **`main`**, at commit `8734eda`
-([tree](https://github.com/holepunchto/bare-bluetooth-android/tree/8734eda3a59548c4796414cc52044b02a30437a7)).
+branch **`main`**, at commit `fda2b17`
+([tree](https://github.com/holepunchto/bare-bluetooth-android/tree/fda2b178c5c229899ae24b663a8dcbedbb355044)).
 The repository has no `LICENSE` file; its `package.json` declares Apache-2.0. Paths mirror
 upstream's.
 
