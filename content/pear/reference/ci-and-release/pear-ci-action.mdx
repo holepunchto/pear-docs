@@ -12,7 +12,7 @@ The [`pear-ci` GitHub Action](https://github.com/holepunchto/actions/blob/main/p
 
 It is a composite action that installs the [`pear-ci`](https://www.npmjs.com/package/pear-ci) npm tool, fetches the committed snapshot from `main`, stages, and commits the updated snapshot back. Every run except a dry run of an empty drive needs a peer that holds the drive, as [Peers and timeouts](#peers-and-timeouts) describes.
 
-Each run installs the latest `pear-ci` from npm, whichever version of the action you pin: `@v1` pins the action's steps, not the tool. Where this page names `pear-ci` 0.1.2, it describes that release.
+Each run installs the latest `pear-ci` from npm, whichever version of the action you pin: `@v1` pins the action's steps, not the tool. Where this page names a `pear-ci` version, such as 0.1.2 or 0.2.0, it describes that release.
 
 ## Usage
 
@@ -33,6 +33,7 @@ Each run installs the latest `pear-ci` from npm, whichever version of the action
 | `namespace` | Yes |—| Drive namespace name. Combined with `primary-key` to derive the drive. Only letters, numbers, dots, hyphens, and underscores. |
 | `target` | Yes |—| Repo-relative path of the directory to stage. Must not be absolute or contain `..`. |
 | `dry-run` | No | `false` | When `true`, computes and logs the diff without writing to the drive or committing the snapshot. Must be `true` or `false`. |
+| `min-peers` | No | `1` | How many remote peers must hold every block of the drive, the new release included, before the run finishes. A positive integer. Only on the action's `main` branch so far; see [Peers and timeouts](#peers-and-timeouts). |
 | `github-token` | No | `${{ github.token }}` | Token used to fetch and commit `ci/snapshot.json`. |
 | `app-slug` | No |—| When set, the snapshot commit is attributed to the matching GitHub App bot identity instead of `github-actions[bot]`. |
 
@@ -51,6 +52,7 @@ The action rejects malformed inputs before staging:
 - `namespace` must match `^[a-zA-Z0-9._-]+$`.
 - `target` must contain only `[a-zA-Z0-9_./-]`, must not be an absolute path, and must not contain `..` (no directory traversal).
 - `dry-run` must be exactly `true` or `false`.
+- `min-peers` must be a positive integer, or the run fails with `Invalid min-peers: must be a positive integer`.
 
 ## Snapshot commits
 
@@ -71,9 +73,9 @@ With the default `github-token`, the PR fallback also needs **Allow GitHub Actio
 A runner starts with no copy of the drive, so each run relies on a peer that holds it, such as an always-on machine running [`pear seed`](/pear/reference/pear/cli#pear-seed-link) on the drive's link. `pear-ci` waits on that peer twice, with no time limit:
 
 - **Before staging**, until a peer reports each core at its length in the snapshot. It logs `syncing <key> to length <n>` for each core, dry runs included. If a peer reports a core longer than the snapshot records, the run fails with `Core <key> length (<n>) is higher than length in snapshot.json`. That happens while a snapshot PR from an earlier run isn't merged yet (see [Snapshot commits](#snapshot-commits)), and after a run stopped partway through its upload (see the warning below).
-- **After staging**, until a peer holds every block of the drive, the new release included. It logs `waiting synced remote peers for key <drive-key>`, then `all remote peers synced`.
+- **After staging**, until `min-peers` remote peers, one by default, each hold every block of the drive, the new release included. It logs `waiting synced remote peers for key <drive-key>`, then `all remote peers synced`. A peer counts only when it holds both the drive's metadata core and its blobs core in full.
 
-With no peer online, a run waits at one of these lines until a peer connects or the job's [`timeout-minutes`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes) ends it, which defaults to 360 minutes. Starting a seeder while the run waits lets it finish. Set `timeout-minutes` on the job, well over the time your largest release takes to reach the seeder.
+With no peer online, a run waits at one of these lines until a peer connects or the job's [`timeout-minutes`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes) ends it, which defaults to 360 minutes. Starting a seeder while the run waits lets it finish. With `min-peers` above 1, one seeder isn't enough: the run waits until that many different peers have synced. Set `timeout-minutes` on the job, well over the time your largest release takes to reach the seeder.
 
 <include>../../../_snippets/_pear-ci-stopped-run-callout.mdx</include>
 
@@ -100,8 +102,10 @@ pear-ci \
 | `--storage` | Corestore storage path. |
 | `--dry-run` | Compute the diff without writing to the drive. |
 | `--output` | Path to write the staged drive's key (z32) and length to, as JSON: `{ "key": "<drive-key>", "length": <n> }`. Added in `pear-ci` 0.1.2. |
+| `--min-peers` | Number of remote peers that must hold every block of the drive before the run finishes, `1` by default. Added in `pear-ci` 0.2.0. |
+| `--version` | Print the `pear-ci` version and exit. |
 
-The CLI logs the drive key it stages to (`starting stage for key <drive-key>`)—that key is your `pear://` link. With `--output`, it also writes the key and length to a file, so a script does not have to parse the log. The action uses it to set its `length` output. See the [`pear-ci` README](https://github.com/holepunchto/pear-ci#readme) for the programmatic API and snapshot format.
+The CLI logs the drive key it stages to (`starting stage for key <drive-key>`)—that key is your `pear://` link. With `--output`, it also writes the key and length to a file, so a script does not have to parse the log. The action uses it to set its `length` output. The `min-peers` input is the action's way to pass `--min-peers`, and the `v1` tag doesn't pass it yet. The CLI flag works in any case, because every run installs the latest `pear-ci`, so a workflow pinned to `@v1` can run `pear-ci` itself with `--min-peers` instead. See the [`pear-ci` README](https://github.com/holepunchto/pear-ci#readme) for the programmatic API and snapshot format.
 
 ## See also
 
