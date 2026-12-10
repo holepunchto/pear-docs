@@ -1,11 +1,11 @@
 # snake-mobile (documentation snapshot)
 
 Vendored from [holepunchto/snake-mobile](https://github.com/holepunchto/snake-mobile),
-branch **`main`**, at commit `87694ee`
-([tree](https://github.com/holepunchto/snake-mobile/tree/87694ee010d4916f6d06800fa8b409082a67d6ad)).
+branch **`main`**, at commit `e3b9df5`
+([tree](https://github.com/holepunchto/snake-mobile/tree/e3b9df5436aa699df5d4efd8fd4362fb3f7146d8)).
 
 `workers/main.custom.js` and `src/App.tsx` back the code imports in
-`content/how-to/run-on-native/add-custom-p2p-logic-to-a-react-native-app.mdx`
+`content/bare/how-to/run-on-native/add-custom-p2p-logic-to-a-react-native-app.mdx`
 (via `file=<rootDir>/examples/how-to/run-on-native/snake-mobile/…#L…`).
 
 This is a partial, documentation-only snapshot — only the two imported files are vendored, so it is

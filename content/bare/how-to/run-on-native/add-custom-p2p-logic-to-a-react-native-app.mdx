@@ -17,7 +17,7 @@ The worked example throughout is [`holepunchto/snake-mobile`](https://github.com
 
 | Layer | Change |
 | --- | --- |
-| Worker (`workers/main.js`) | A second `Hyperswarm` (the game topic) joins `hello-pear-worker`'s single updater swarm; a JSON message protocol (`join`/`leave`/`send`/`applyUpdate` in, `ready`/`connected`/`disconnected`/`data`/`update`/... out) replaces the plain updater strings. |
+| Worker (`workers/main.js`) | A second `Hyperswarm` (the game topic) joins `hello-pear-worker`'s single updater swarm; a JSON message protocol (`join`/`leave`/`send`/`applyUpdate` in, `ready`/`flushed`/`connected`/`disconnected`/`data`/`update`/... out) replaces the plain updater strings. |
 | View (`src/App.tsx`) | Routes between a setup screen, a loading screen, and a game screen based on worker messages, instead of rendering one screen with just an update banner. |
 | `package.json` | No `hello-pear-worker` dependency—`hyperswarm`, `corestore`, and `hypercore-crypto` are used directly. |
 
@@ -47,14 +47,14 @@ snake-mobile's `package.json` carries a copy of the same `imports` block `hello-
 
 ### Add a second Hyperswarm for the game topic
 
-The updater swarm from `hello-pear-worker` stays exactly as-is. Alongside it, open a second `Hyperswarm` for the actual multiplayer topic, plus a `joined` variable holding the current topic:
+The updater swarm from `hello-pear-worker` stays exactly as-is. Alongside it, open a second `Hyperswarm` for the actual multiplayer topic, plus a `joined` variable holding the current topic and an `announceTimer` for the announcement retry described below:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L49-L54 title="workers/main.js" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L49-L55 title="workers/main.js" skip="example-import"
 ```
 
 `joined` doubles as a gate on the connection handler: a peer that connects before anyone has created or joined a game is dropped immediately rather than left dangling. Everything after that gate is the per-peer wiring that forwards traffic to the view:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L68-L90 title="workers/main.js" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L69-L91 title="workers/main.js" skip="example-import"
 ```
 
 `joined` is `null` until [`joinGame`](#serialize-join-and-leave) sets it, and back to `null` once [`leaveGame`](#serialize-join-and-leave) runs—so this same check also rejects any peer that reconnects mid-leave.
@@ -67,12 +67,22 @@ The updater swarm from `hello-pear-worker` stays exactly as-is. Alongside it, op
 
 Only one game topic is ever joined at a time, and a fast leave-then-join from the UI must not race two discovery sessions for the same topic. `enqueue` chains every `joinGame`/`leaveGame` call onto one promise so they always run in order. `send` is the matching helper for the other direction—every worker-to-view message in this guide goes through it:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L56-L66 title="workers/main.js" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L57-L67 title="workers/main.js" skip="example-import"
 ```
 
-The two functions it serializes:
+`joinGame` leaves any current game first, picks the topic (a random one when the view sends none), and joins it. It sends `ready` as soon as the join is under way, so the view can show the game and its join code without waiting on the network:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L96-L118 title="workers/main.js" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L97-L106 title="workers/main.js" skip="example-import"
+```
+
+`announceGame` then finds out when the topic has reached the DHT. It waits on `discovery.flushed()` and sends `flushed` when that resolves. If the announcement did not go through, it calls `discovery.refresh()` again every five seconds until it does. Each pass checks `joined` first, so a game the player has left stops retrying:
+
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L108-L123 title="workers/main.js" skip="example-import"
+```
+
+`leaveGame` is the other half, and it also cancels any pending retry:
+
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L125-L138 title="workers/main.js" skip="example-import"
 ```
 
 The comment on `leaveGame` matters: Hyperswarm keeps connections open across `leave()`, so without the explicit `peer.destroy()` loop, peers from a game you've left keep streaming state at you—and rejoining that same topic later never re-emits `'connection'` for them, since the connection never actually closed.
@@ -85,7 +95,7 @@ The comment on `leaveGame` matters: Hyperswarm keeps connections open across `le
 
 `hello-pear-worker` speaks plain strings (`'updating'`, `'pear:applyUpdate'`, ...). A custom worker is free to speak whatever it wants over the same `FramedStream`-framed pipe—here, small JSON envelopes with a `type` field:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L120-L146 title="workers/main.js" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/workers/main.custom.js#L140-L166 title="workers/main.js" skip="example-import"
 ```
 
 <Callout type="info">
@@ -100,7 +110,8 @@ The full message set, extending the plain template's table:
 | view → worker | `{ type: 'leave' }` | Leave the current game. |
 | view → worker | `{ type: 'send', data }` | Broadcast local game state to every connected peer. |
 | view → worker | `{ type: 'applyUpdate' }` | Apply a downloaded OTA update—same as the plain template. |
-| worker → view | `{ type: 'ready', id, topic }` | The swarm has flushed; the game can start. |
+| worker → view | `{ type: 'ready', id, topic }` | The worker has joined the topic; the game can start. Peers may not be able to find it yet. |
+| worker → view | `{ type: 'flushed', topic }` | The topic has been announced, so other players can find this game. |
 | worker → view | `{ type: 'connected', id }` | A peer joined. |
 | worker → view | `{ type: 'disconnected', id }` | A peer dropped. |
 | worker → view | `{ type: 'data', id, payload }` | Game state from a peer. |
@@ -115,10 +126,10 @@ The full message set, extending the plain template's table:
 
 On the view side, the structural change from the plain template is routing between screens instead of rendering one screen with just an update banner. `screen` flips to `'game'` once a `ready` message arrives, and back to `'setup'` on leave:
 
-```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/src/App.tsx#L195-L218 title="src/App.tsx" skip="example-import"
+```js file=<rootDir>/examples/how-to/run-on-native/snake-mobile/src/App.tsx#L215-L239 title="src/App.tsx" skip="example-import"
 ```
 
-The `handleMessage` switch that sets `screen` from each incoming worker message—and the `createGame`/`joinGame`/`leaveGame` functions that write the outgoing `join`/`leave` commands—are ordinary React state handling once the protocol above is in place; nothing about them is specific to Bare or Hyperswarm.
+The `handleMessage` switch that sets `screen` from each incoming worker message—and the `createGame`/`joinGame`/`leaveGame` functions that write the outgoing `join`/`leave` commands—are ordinary React state handling once the protocol above is in place; nothing about them is specific to Bare or Hyperswarm. The one detail worth knowing is the join code: `ready` shows it with an "announcing" status, and `flushed` flips it to "online" once other players can find the game.
 
 ## Where to go next
 
