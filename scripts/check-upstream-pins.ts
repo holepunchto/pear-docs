@@ -52,6 +52,8 @@ const REFERENCE_GLOBS = [
   `${CONTENT_DIR}/p2p/reference/building-blocks`,
   `${CONTENT_DIR}/p2p/reference/helpers`,
   `${CONTENT_DIR}/bare/reference/bare`,
+  `${CONTENT_DIR}/p2p/reference/tools`,
+  `${CONTENT_DIR}/pear/reference`,
 ];
 
 /**

@@ -1,0 +1,3374 @@
+{
+  "name": "bare-native-react",
+  "version": "0.1.1",
+  "description": "React renderer for bare-native",
+  "repoUrl": "https://github.com/holepunchto/bare-native-react",
+  "npmUrl": "https://www.npmjs.com/package/bare-native-react",
+  "minBare": null,
+  "native": false,
+  "dependencies": [
+    "bare-native",
+    "bare-refresh"
+  ],
+  "usage": "```js\nconst React = require('react')\nconst { Window } = require('bare-native')\nconst render = require('bare-native-react')\n\nconst { View, Text } = render\n\nconst h = React.createElement\n\nfunction App() {\n  return h(\n    View,\n    { style: { flexDirection: 'row', padding: 16, gap: 8 } },\n    h(View, { style: { width: 120, backgroundColor: '#eee' } }),\n    h(Text, { style: { fontSize: 13 } }, 'Hello')\n  )\n}\n\nconst window = new Window(600, 400)\n\nrender(h(App), window)\n\nwindow.show()\n```",
+  "extraSections": [
+    {
+      "heading": "Elements",
+      "body": "#### `<view>`\n\nHolds other elements, and is the one element that reports the pointer: `onPointerDown`, `onPointerMove`, `onPointerUp` and `onPointerCancel`, each with `{ x, y, button, pointerId, pointerType }` relative to the view.\n\n#### `<text>`\n\nTakes its content as a single string or number child. Text is measured by the platform's own text engine and that measurement is what drives the layout, so a text node sizes to its content and rewraps when the space it is given changes.\n\n#### `<image>`\n\nDraws the image file at the path in `source`. It reports `onLoad` with the natural size of the image once it has been decoded, and `onError` if it cannot be. `resizeMode` in its style picks how the image fills its box, one of `cover`, `contain`, `stretch` or `center`, and `tintColor` recolors it on macOS, iOS and Android.\n\n#### `<text-input>`\n\nAn editable field. Takes `value`, `placeholder`, `editable` and `selection`, and the keyboard hints `keyboardType`, `returnKeyType`, `autoCapitalize` and `autoCorrect`, which a platform ignores where it has no use for them. It reports `onChange` with the text, `onSelectionChange` with `{ start, end }`, `onKeyPress` with `{ text, start, end }`, `onSubmit` with the text when Return is pressed in a single line field, and `onFocus` and `onBlur`. `focus()` and `blur()` on a ref move the focus.\n\nA field reports what the person typing does and never what is written to it, so a controlled input that writes `value` back on every `onChange` does not loop. `multiline` and `secureTextEntry` are settled when the field is made, so changing either is an error; key the element instead. A field cannot be both, and a secure field on Windows reports only `onChange`, `onFocus` and `onBlur`.\n\n#### `<scroll-view>`\n\nLays its children out at their natural size along its axis and keeps a viewport over them. What scrolls is a box of its own, so `contentStyle` styles that box rather than the viewport, and `horizontal` picks the axis. The axis is settled when the view is made, because Android has a class per axis, so changing it is an error; key the element instead.\n\nIt reports `onScroll` with the offset it scrolled to, and `contentOffset` on a ref reads and writes it.\n\n#### `<switch>`\n\nAn on and off toggle at the size of the platform's own. `value` is whether it is on and `enabled` whether it can be toggled. It reports `onChange` with the new value when the person toggles it, and never when `value` is written.\n\n#### `<activity-indicator>`\n\nA spinner. `animating` defaults to `true` and `size` is `small` or `large`. `color` in its style tints it everywhere but macOS.\n\n#### `<web-view>`\n\nShows a web page and cannot contain children. `url` loads the page at a URL and `html` loads one from markup; whichever of the two last changed is what it shows. `inspectable` opens the page to the development tools of the platform, and on Android it applies to every web view in the application.\n\nEach takes a `style` prop, described in <https://github.com/holepunchto/bare-native>, and `onLayout`, which reports the frame of the element whenever a layout pass moves or resizes it. Any other prop is an error rather than a warning, because a misspelled prop is otherwise invisible.\n\nEach is also exported as a component of the same name, `View`, `Text`, `Image`, `TextInput`, `ScrollView`, `Switch`, `ActivityIndicator` and `WebView`, which is the form the components below are written in and the one React Native reads like:\n\n```jsx\n<View style={{ padding: 16 }}>\n  <Text style={{ fontSize: 13 }}>Hello</Text>\n</View>\n```\n\nA component is its element and nothing more. Its props go through untouched, the ref among them, so everything said about an element holds for both forms."
+    },
+    {
+      "heading": "Components",
+      "body": "These are JavaScript over the elements above and are exported from this module.\n\n#### `Pressable`\n\nA press is a pointer going down and coming back up inside the same box, which is the same wherever the pointer came from. Takes `onPress`, `onPressIn`, `onPressOut`, `style` and `children`.\n\n#### `FlatList`\n\n```js\nconst { FlatList } = require('bare-native-react')\n\nh(FlatList, {\n  data: rows,\n  renderItem: ({ item }) => h('text', { style: { height: 44 } }, item.label),\n  keyExtractor: (item) => item.id,\n  style: { flex: 1 }\n})\n```\n\nRenders the items around the viewport and holds the space the rest would take with a box at either end, so what a list builds follows the size of the window rather than the length of the data.\n\nBeyond `data`, `renderItem` and `keyExtractor`, which defaults to an item's `key`, then its `id`, then its index: `horizontal`, `numColumns` and `columnWrapperStyle`, `initialNumToRender`, `windowSize` in viewports of items held ready, `onEndReached` and `onEndReachedThreshold`, `ListHeaderComponent`, `ListFooterComponent`, `ListEmptyComponent`, `ItemSeparatorComponent`, `onScroll` and `onLayout`, and `style` and `contentStyle` for the scroll view underneath.\n\n`getItemLayout` answers where an item is without rendering it. Given one, the list stops listening for its items' frames altogether, and nothing shifts as they arrive.\n\nSpacing between items is `ItemSeparatorComponent` and not a `gap`. A gap would put space between items that the list's offsets know nothing about.\n\nA ref gives `scrollToOffset`, `scrollToIndex` and `scrollToEnd`, and `view`, which is the scroll view itself.\n\n#### `SectionList`\n\nTakes `sections`, each with `data`, an optional `key`, and an optional `renderItem` and `keyExtractor` of its own, plus `renderSectionHeader`, `renderSectionFooter` and `SectionSeparatorComponent`. The rest is `FlatList`'s.\n\nSections are flattened into one run, so a single window covers the whole list rather than one per section. Headers do not stick.\n\n#### `VirtualizedList`\n\nWhat the two above are built on, for data that is not an array. Takes `getItem` and `getItemCount` in place of reading one."
+    },
+    {
+      "heading": "JSX",
+      "body": "Bare does not transform JSX, so an application compiles it itself. React's recommendation is the automatic runtime, which is the default in `@babel/preset-react` and does not need `React` in scope:\n\n```json\n{\n  \"sourceType\": \"script\",\n  \"presets\": [[\"@babel/preset-react\", { \"runtime\": \"automatic\" }]]\n}\n```\n\n`sourceType` matters. The transform emits a reference to `react/jsx-runtime`, and as an ES module import that is hoisted above everything else in the file, including the line that installs `process` below. Compiling as a script emits a `require` instead, which runs in order.\n\nFor the same reason an application keeps its entry separate from its components:\n\n`app.js`\n\n```js\nglobalThis.process = { env: {} }\n\nrequire('./ui')\n```\n\n`ui.jsx`\n\n```jsx\nconst { Window } = require('bare-native')\nconst render = require('bare-native-react')\n\nconst window = new Window(760, 560)\n\nrender(<App />, window)\n\nwindow.show()\n```"
+    },
+    {
+      "heading": "Notes",
+      "body": "React selects its build by reading `process.env.NODE_ENV` when it loads, and Bare has no process global. An application therefore needs one in place before it requires React, which is what the entry above is for. Requiring this module without one is an error.\n\nLeaving `NODE_ENV` unset selects React's development build and its warnings. Set it to `production` for release."
+    }
+  ],
+  "exports": [
+    {
+      "key": "render",
+      "name": "render",
+      "kind": "function",
+      "static": false,
+      "signatures": [
+        "render(element: ReactNode, window: native.Window, callback?: (() => void) | null): unknown"
+      ],
+      "description": "Render `element` into `window`, filling its content. Rendering into the same window again\nupdates the tree in place. `callback` is called once the render has been committed.",
+      "deprecated": null,
+      "params": [
+        {
+          "name": "element",
+          "type": "ReactNode",
+          "optional": false,
+          "default": null,
+          "description": null
+        },
+        {
+          "name": "window",
+          "type": "native.Window",
+          "optional": false,
+          "default": null,
+          "description": null
+        },
+        {
+          "name": "callback",
+          "type": "(() => void) | null",
+          "optional": true,
+          "default": null,
+          "description": null
+        }
+      ],
+      "returns": {
+        "type": "unknown",
+        "description": null
+      },
+      "throws": [],
+      "members": [
+        {
+          "key": "render.ActivityIndicator",
+          "name": "render.ActivityIndicator",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.ActivityIndicator(props: ActivityIndicatorProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "ActivityIndicatorProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Alert",
+          "name": "render.Alert",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.Alert: typeof native.Alert"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Appearance",
+          "name": "render.Appearance",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.Appearance: typeof native.Appearance"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Clipboard",
+          "name": "render.Clipboard",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.Clipboard: typeof native.Clipboard"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.ComponentOrElement",
+          "name": "render.ComponentOrElement",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type ComponentOrElement<P = {}> = ComponentType<P> | ReactElement | null"
+          ],
+          "description": "A component, or an element to render as is.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Dimensions",
+          "name": "render.Dimensions",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.Dimensions: typeof native.Dimensions"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.FlatList",
+          "name": "render.FlatList",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.FlatList<ItemT>(props: FlatListProps<ItemT>): ReactElement"
+          ],
+          "description": "A virtualized list of the items of an array.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "FlatListProps<ItemT>",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Frame",
+          "name": "render.Frame",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type Frame = native.Node.Frame"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Image",
+          "name": "render.Image",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.Image(props: ImageProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "ImageProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Keyboard",
+          "name": "render.Keyboard",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.Keyboard: typeof native.Keyboard"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.KeyPressEvent",
+          "name": "render.KeyPressEvent",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type KeyPressEvent = native.TextInput.KeyPressEvent"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Point",
+          "name": "render.Point",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type Point = native.Node.Point"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.PointerEvent",
+          "name": "render.PointerEvent",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type PointerEvent = native.View.PointerEvent"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Pressable",
+          "name": "render.Pressable",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.Pressable(props: PressableProps): ReactElement"
+          ],
+          "description": "A box that reports a press: a pointer going down and coming back up inside it.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "PressableProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.ScrollView",
+          "name": "render.ScrollView",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.ScrollView(props: ScrollViewProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "ScrollViewProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.SectionBase",
+          "name": "render.SectionBase",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type SectionBase<ItemT, SectionT = {}> = SectionT & {\n  data?: readonly ItemT[]\n  key?: string | number\n  renderItem?: (info: SectionListRenderItemInfo<ItemT, SectionT>) => ReactNode\n  keyExtractor?: (item: ItemT, index: number) => string\n}"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.SectionList",
+          "name": "render.SectionList",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.SectionList<ItemT, SectionT = {}>(props: SectionListProps<ItemT, SectionT>): ReactElement"
+          ],
+          "description": "A virtualized list of sections, each with a header and a footer around its items.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "SectionListProps<ItemT, SectionT>",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Selection",
+          "name": "render.Selection",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type Selection = native.TextInput.Selection"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Size",
+          "name": "render.Size",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type Size = native.Node.Size"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Style",
+          "name": "render.Style",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type Style = native.StyleSheet.Style"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.StyleProp",
+          "name": "render.StyleProp",
+          "kind": "typeAlias",
+          "static": true,
+          "signatures": [
+            "type StyleProp<S = Style> = native.StyleSheet.StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.StyleSheet",
+          "name": "render.StyleSheet",
+          "kind": "variable",
+          "static": true,
+          "signatures": [
+            "render.StyleSheet: typeof native.StyleSheet"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Switch",
+          "name": "render.Switch",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.Switch(props: SwitchProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "SwitchProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.Text",
+          "name": "render.Text",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.Text(props: TextProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "TextProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.TextInput",
+          "name": "render.TextInput",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.TextInput(props: TextInputProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "TextInputProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.unmount",
+          "name": "render.unmount",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.unmount(window: native.Window): void"
+          ],
+          "description": "Unmount the tree rendered into `window` and remove it from the window.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "window",
+              "type": "native.Window",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.View",
+          "name": "render.View",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.View(props: ViewProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "ViewProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.VirtualizedList",
+          "name": "render.VirtualizedList",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.VirtualizedList<ItemT, DataT>(props: VirtualizedListProps<ItemT, DataT>): ReactElement"
+          ],
+          "description": "A list that renders only the items around the viewport, for data that is not an array. What\n`FlatList` and `SectionList` are built on.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "VirtualizedListProps<ItemT, DataT>",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "render.WebView",
+          "name": "render.WebView",
+          "kind": "function",
+          "static": true,
+          "signatures": [
+            "render.WebView(props: WebViewProps): ReactElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "props",
+              "type": "WebViewProps",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "ReactElement",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ActivityIndicatorProps",
+      "name": "ActivityIndicatorProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ActivityIndicatorProps {\n  animating?: boolean\n  size?: 'small' | 'large' | null\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ActivityIndicatorProps.animating",
+          "name": "animating",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "animating: boolean"
+          ],
+          "description": "Defaults to `true`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ActivityIndicatorProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ActivityIndicatorProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ActivityIndicatorProps.size",
+          "name": "size",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "size: 'small' | 'large' | null"
+          ],
+          "description": "Defaults to `small`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ActivityIndicatorProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ElementProps",
+      "name": "ElementProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ElementProps<T, S = Style> {\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ElementProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ElementProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ElementProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ErrorBoundaryProps",
+      "name": "ErrorBoundaryProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ErrorBoundaryProps {\n  fallback?: ReactNode | ((error: unknown) => ReactNode)\n  onError?: (error: unknown, info: ErrorInfo) => void\n  href?: string | null\n  children?: ReactNode\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ErrorBoundaryProps.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ErrorBoundaryProps.fallback",
+          "name": "fallback",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "fallback: ReactNode | ((error: unknown) => ReactNode)"
+          ],
+          "description": "What to render in place of the children once one of them has thrown.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ErrorBoundaryProps.href",
+          "name": "href",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "href: string | null"
+          ],
+          "description": "The module that a caught error is reported against.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ErrorBoundaryProps.onError",
+          "name": "onError",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onError: (error: unknown, info: ErrorInfo) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "FlatListProps",
+      "name": "FlatListProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface FlatListProps<ItemT> {\n  data?: readonly ItemT[]\n  renderItem: (info: ListRenderItemInfo<ItemT>) => ReactNode\n  keyExtractor?: (item: ItemT, index: number) => string\n  numColumns?: number\n  columnWrapperStyle?: native.StyleSheet.ViewStyle | null\n  getItemLayout?: ((data: readonly ItemT[], index: number) => { length: number }) | null\n  ItemSeparatorComponent?: ComponentType<{ leadingItem: ItemT; trailingItem: ItemT }> | null\n  horizontal?: boolean\n  initialNumToRender?: number\n  windowSize?: number\n  onEndReached?: ((info: { distanceFromEnd: number }) => void) | null\n  onEndReachedThreshold?: number\n  ListHeaderComponent?: ComponentOrElement\n  ListFooterComponent?: ComponentOrElement\n  ListEmptyComponent?: ComponentOrElement\n  style?: StyleProp<native.StyleSheet.ViewStyle>\n  contentStyle?: StyleProp<native.StyleSheet.ViewStyle>\n  onScroll?: ((offset: Point) => void) | null\n  onLayout?: ((frame: Frame) => void) | null\n  ref?: Ref<ListHandle>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "FlatListProps.columnWrapperStyle",
+          "name": "columnWrapperStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "columnWrapperStyle: native.StyleSheet.ViewStyle | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.contentStyle",
+          "name": "contentStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "contentStyle: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.data",
+          "name": "data",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "data: readonly ItemT[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.getItemLayout",
+          "name": "getItemLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "getItemLayout: ((data: readonly ItemT[], index: number) => { length: number }) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.horizontal",
+          "name": "horizontal",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "horizontal: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.initialNumToRender",
+          "name": "initialNumToRender",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "initialNumToRender: number"
+          ],
+          "description": "How many items to render before anything has been laid out. Defaults to `10`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.ItemSeparatorComponent",
+          "name": "ItemSeparatorComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ItemSeparatorComponent: ComponentType<{ leadingItem: ItemT; trailingItem: ItemT }> | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.keyExtractor",
+          "name": "keyExtractor",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "keyExtractor: (item: ItemT, index: number) => string"
+          ],
+          "description": "Defaults to the `key` of an item, then its `id`, then its index.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.ListEmptyComponent",
+          "name": "ListEmptyComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListEmptyComponent: ComponentOrElement"
+          ],
+          "description": "Rendered in place of the items when there are none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.ListFooterComponent",
+          "name": "ListFooterComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListFooterComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.ListHeaderComponent",
+          "name": "ListHeaderComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListHeaderComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.numColumns",
+          "name": "numColumns",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "numColumns: number"
+          ],
+          "description": "With more than one column, `getItemLayout` and separators apply to rows.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.onEndReached",
+          "name": "onEndReached",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReached: ((info: { distanceFromEnd: number }) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.onEndReachedThreshold",
+          "name": "onEndReachedThreshold",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReachedThreshold: number"
+          ],
+          "description": "How close to the end, in viewports, `onEndReached` is called. Defaults to `0.5`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: ((frame: Frame) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.onScroll",
+          "name": "onScroll",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onScroll: ((offset: Point) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<ListHandle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.renderItem",
+          "name": "renderItem",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "renderItem: (info: ListRenderItemInfo<ItemT>) => ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "FlatListProps.windowSize",
+          "name": "windowSize",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "windowSize: number"
+          ],
+          "description": "How many viewports of items to keep rendered, centred on the visible one. Defaults to `3`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ImageProps",
+      "name": "ImageProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ImageProps {\n  source?: string | null\n  onLoad?: (size: Size) => void\n  onError?: (error: Error) => void\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ImageProps.onError",
+          "name": "onError",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onError: (error: Error) => void"
+          ],
+          "description": "Called if the image cannot be decoded.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ImageProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ImageProps.onLoad",
+          "name": "onLoad",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLoad: (size: Size) => void"
+          ],
+          "description": "Called with the intrinsic size of the image once it has been decoded.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ImageProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ImageProps.source",
+          "name": "source",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "source: string | null"
+          ],
+          "description": "The path of the image file.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ImageProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ListHandle",
+      "name": "ListHandle",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ListHandle {\n  scrollToOffset(offset: number): void\n  scrollToIndex(index: number): void\n  scrollToEnd(): void\n  readonly view: native.ScrollView\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ListHandle.scrollToEnd",
+          "name": "scrollToEnd",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "scrollToEnd(): void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListHandle.scrollToIndex",
+          "name": "scrollToIndex",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "scrollToIndex(index: number): void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "index",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListHandle.scrollToOffset",
+          "name": "scrollToOffset",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "scrollToOffset(offset: number): void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [
+            {
+              "name": "offset",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "void",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListHandle.view",
+          "name": "view",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "view: native.ScrollView"
+          ],
+          "description": "The scroll view underneath the list.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ListProps",
+      "name": "ListProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ListProps {\n  horizontal?: boolean\n  initialNumToRender?: number\n  windowSize?: number\n  onEndReached?: ((info: { distanceFromEnd: number }) => void) | null\n  onEndReachedThreshold?: number\n  ListHeaderComponent?: ComponentOrElement\n  ListFooterComponent?: ComponentOrElement\n  ListEmptyComponent?: ComponentOrElement\n  style?: StyleProp<native.StyleSheet.ViewStyle>\n  contentStyle?: StyleProp<native.StyleSheet.ViewStyle>\n  onScroll?: ((offset: Point) => void) | null\n  onLayout?: ((frame: Frame) => void) | null\n  ref?: Ref<ListHandle>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ListProps.contentStyle",
+          "name": "contentStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "contentStyle: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.horizontal",
+          "name": "horizontal",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "horizontal: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.initialNumToRender",
+          "name": "initialNumToRender",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "initialNumToRender: number"
+          ],
+          "description": "How many items to render before anything has been laid out. Defaults to `10`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.ListEmptyComponent",
+          "name": "ListEmptyComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListEmptyComponent: ComponentOrElement"
+          ],
+          "description": "Rendered in place of the items when there are none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.ListFooterComponent",
+          "name": "ListFooterComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListFooterComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.ListHeaderComponent",
+          "name": "ListHeaderComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListHeaderComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.onEndReached",
+          "name": "onEndReached",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReached: ((info: { distanceFromEnd: number }) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.onEndReachedThreshold",
+          "name": "onEndReachedThreshold",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReachedThreshold: number"
+          ],
+          "description": "How close to the end, in viewports, `onEndReached` is called. Defaults to `0.5`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: ((frame: Frame) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.onScroll",
+          "name": "onScroll",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onScroll: ((offset: Point) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<ListHandle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListProps.windowSize",
+          "name": "windowSize",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "windowSize: number"
+          ],
+          "description": "How many viewports of items to keep rendered, centred on the visible one. Defaults to `3`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ListRenderItemInfo",
+      "name": "ListRenderItemInfo",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ListRenderItemInfo<ItemT> {\n  item: ItemT\n  index: number\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ListRenderItemInfo.index",
+          "name": "index",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "index: number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ListRenderItemInfo.item",
+          "name": "item",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "item: ItemT"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "PressableProps",
+      "name": "PressableProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface PressableProps {\n  onPress?: (event: PointerEvent) => void\n  onPressIn?: (event: PointerEvent) => void\n  onPressOut?: (event: PointerEvent) => void\n  onLayout?: (frame: Frame) => void\n  style?: StyleProp<native.StyleSheet.ViewStyle>\n  children?: ReactNode\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "PressableProps.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "PressableProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "PressableProps.onPress",
+          "name": "onPress",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPress: (event: PointerEvent) => void"
+          ],
+          "description": "Called when a pointer goes down and comes back up inside the box.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "PressableProps.onPressIn",
+          "name": "onPressIn",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPressIn: (event: PointerEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "PressableProps.onPressOut",
+          "name": "onPressOut",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPressOut: (event: PointerEvent) => void"
+          ],
+          "description": "Called when the press ends, whether or not it was a press.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "PressableProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ScrollViewProps",
+      "name": "ScrollViewProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ScrollViewProps {\n  horizontal?: boolean\n  contentStyle?: StyleProp<native.StyleSheet.ViewStyle>\n  onScroll?: (offset: Point) => void\n  children?: ReactNode\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ScrollViewProps.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.contentStyle",
+          "name": "contentStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "contentStyle: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": "The style of the box the children are laid out in, rather than of the viewport.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.horizontal",
+          "name": "horizontal",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "horizontal: boolean"
+          ],
+          "description": "Read when the view is made. Changing it afterwards is an error; key the element instead.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.onScroll",
+          "name": "onScroll",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onScroll: (offset: Point) => void"
+          ],
+          "description": "Called with the offset the view scrolled to.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ScrollViewProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "SectionListProps",
+      "name": "SectionListProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface SectionListProps<ItemT, SectionT = {}> {\n  sections?: readonly SectionBase<ItemT, SectionT>[]\n  renderItem?: ((info: SectionListRenderItemInfo<ItemT, SectionT>) => ReactNode) | null\n  renderSectionHeader?: ((info: { section: SectionBase<ItemT, SectionT> }) => ReactNode) | null\n  renderSectionFooter?: ((info: { section: SectionBase<ItemT, SectionT> }) => ReactNode) | null\n  keyExtractor?: (item: ItemT, index: number) => string\n  ItemSeparatorComponent?: ComponentType | null\n  SectionSeparatorComponent?: ComponentType | null\n  horizontal?: boolean\n  initialNumToRender?: number\n  windowSize?: number\n  onEndReached?: ((info: { distanceFromEnd: number }) => void) | null\n  onEndReachedThreshold?: number\n  ListHeaderComponent?: ComponentOrElement\n  ListFooterComponent?: ComponentOrElement\n  ListEmptyComponent?: ComponentOrElement\n  style?: StyleProp<native.StyleSheet.ViewStyle>\n  contentStyle?: StyleProp<native.StyleSheet.ViewStyle>\n  onScroll?: ((offset: Point) => void) | null\n  onLayout?: ((frame: Frame) => void) | null\n  ref?: Ref<ListHandle>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "SectionListProps.contentStyle",
+          "name": "contentStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "contentStyle: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.horizontal",
+          "name": "horizontal",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "horizontal: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.initialNumToRender",
+          "name": "initialNumToRender",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "initialNumToRender: number"
+          ],
+          "description": "How many items to render before anything has been laid out. Defaults to `10`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.ItemSeparatorComponent",
+          "name": "ItemSeparatorComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ItemSeparatorComponent: ComponentType | null"
+          ],
+          "description": "Rendered between the items of a section.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.keyExtractor",
+          "name": "keyExtractor",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "keyExtractor: (item: ItemT, index: number) => string"
+          ],
+          "description": "Defaults to the `key` of an item, then its `id`, then its index.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.ListEmptyComponent",
+          "name": "ListEmptyComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListEmptyComponent: ComponentOrElement"
+          ],
+          "description": "Rendered in place of the items when there are none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.ListFooterComponent",
+          "name": "ListFooterComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListFooterComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.ListHeaderComponent",
+          "name": "ListHeaderComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListHeaderComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.onEndReached",
+          "name": "onEndReached",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReached: ((info: { distanceFromEnd: number }) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.onEndReachedThreshold",
+          "name": "onEndReachedThreshold",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReachedThreshold: number"
+          ],
+          "description": "How close to the end, in viewports, `onEndReached` is called. Defaults to `0.5`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: ((frame: Frame) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.onScroll",
+          "name": "onScroll",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onScroll: ((offset: Point) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<ListHandle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.renderItem",
+          "name": "renderItem",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "renderItem: ((info: SectionListRenderItemInfo<ItemT, SectionT>) => ReactNode) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.renderSectionFooter",
+          "name": "renderSectionFooter",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "renderSectionFooter: ((info: { section: SectionBase<ItemT, SectionT> }) => ReactNode) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.renderSectionHeader",
+          "name": "renderSectionHeader",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "renderSectionHeader: ((info: { section: SectionBase<ItemT, SectionT> }) => ReactNode) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.sections",
+          "name": "sections",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "sections: readonly SectionBase<ItemT, SectionT>[]"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.SectionSeparatorComponent",
+          "name": "SectionSeparatorComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "SectionSeparatorComponent: ComponentType | null"
+          ],
+          "description": "Rendered between sections.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListProps.windowSize",
+          "name": "windowSize",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "windowSize: number"
+          ],
+          "description": "How many viewports of items to keep rendered, centred on the visible one. Defaults to `3`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "SectionListRenderItemInfo",
+      "name": "SectionListRenderItemInfo",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface SectionListRenderItemInfo<ItemT, SectionT = {}> {\n  section: SectionBase<ItemT, SectionT>\n  item: ItemT\n  index: number\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "SectionListRenderItemInfo.index",
+          "name": "index",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "index: number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListRenderItemInfo.item",
+          "name": "item",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "item: ItemT"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SectionListRenderItemInfo.section",
+          "name": "section",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "section: SectionBase<ItemT, SectionT>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "SwitchProps",
+      "name": "SwitchProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface SwitchProps {\n  value?: boolean\n  enabled?: boolean\n  onChange?: (value: boolean) => void\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "SwitchProps.enabled",
+          "name": "enabled",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "enabled: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SwitchProps.onChange",
+          "name": "onChange",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onChange: (value: boolean) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SwitchProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SwitchProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SwitchProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "SwitchProps.value",
+          "name": "value",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "value: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TextInputProps",
+      "name": "TextInputProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TextInputProps {\n  value?: string | null\n  placeholder?: string | null\n  editable?: boolean\n  selection?: { start: number; end?: number } | null\n  keyboardType?: native.TextInput.KeyboardType | null\n  returnKeyType?: native.TextInput.ReturnKeyType | null\n  autoCapitalize?: native.TextInput.AutoCapitalize | null\n  autoCorrect?: boolean\n  multiline?: boolean\n  secureTextEntry?: boolean\n  onChange?: (text: string) => void\n  onFocus?: () => void\n  onBlur?: () => void\n  onSubmit?: (text: string) => void\n  onSelectionChange?: (selection: Selection) => void\n  onKeyPress?: (event: KeyPressEvent) => void\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TextInputProps.autoCapitalize",
+          "name": "autoCapitalize",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "autoCapitalize: native.TextInput.AutoCapitalize | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.autoCorrect",
+          "name": "autoCorrect",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "autoCorrect: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.editable",
+          "name": "editable",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "editable: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.keyboardType",
+          "name": "keyboardType",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "keyboardType: native.TextInput.KeyboardType | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.multiline",
+          "name": "multiline",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "multiline: boolean"
+          ],
+          "description": "Read when the input is made. Changing it afterwards is an error; key the element instead.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onBlur",
+          "name": "onBlur",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onBlur: () => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onChange",
+          "name": "onChange",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onChange: (text: string) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onFocus",
+          "name": "onFocus",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onFocus: () => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onKeyPress",
+          "name": "onKeyPress",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onKeyPress: (event: KeyPressEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onSelectionChange",
+          "name": "onSelectionChange",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onSelectionChange: (selection: Selection) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.onSubmit",
+          "name": "onSubmit",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onSubmit: (text: string) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.placeholder",
+          "name": "placeholder",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "placeholder: string | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.returnKeyType",
+          "name": "returnKeyType",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "returnKeyType: native.TextInput.ReturnKeyType | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.secureTextEntry",
+          "name": "secureTextEntry",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "secureTextEntry: boolean"
+          ],
+          "description": "Read when the input is made. Changing it afterwards is an error; key the element instead.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.selection",
+          "name": "selection",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "selection: { start: number; end?: number } | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextInputProps.value",
+          "name": "value",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "value: string | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "TextProps",
+      "name": "TextProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface TextProps {\n  numberOfLines?: number | null\n  ellipsizeMode?: 'tail' | 'clip' | null\n  children?: ReactNode\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "TextProps.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: ReactNode"
+          ],
+          "description": "A string or number, or nested `Text` elements. A nested `Text` is a run of the outer one and\ntakes only `style` and `children`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextProps.ellipsizeMode",
+          "name": "ellipsizeMode",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ellipsizeMode: 'tail' | 'clip' | null"
+          ],
+          "description": "How text past `numberOfLines` is cut. Defaults to `tail`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextProps.numberOfLines",
+          "name": "numberOfLines",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "numberOfLines: number | null"
+          ],
+          "description": "Limit the text to this many lines. `0` means no limit.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "TextProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ViewProps",
+      "name": "ViewProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface ViewProps {\n  onPointerDown?: (event: PointerEvent) => void\n  onPointerMove?: (event: PointerEvent) => void\n  onPointerUp?: (event: PointerEvent) => void\n  onPointerCancel?: (event: PointerEvent) => void\n  children?: ReactNode\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "ViewProps.children",
+          "name": "children",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "children: ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.onPointerCancel",
+          "name": "onPointerCancel",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPointerCancel: (event: PointerEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.onPointerDown",
+          "name": "onPointerDown",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPointerDown: (event: PointerEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.onPointerMove",
+          "name": "onPointerMove",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPointerMove: (event: PointerEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.onPointerUp",
+          "name": "onPointerUp",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onPointerUp: (event: PointerEvent) => void"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "ViewProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "VirtualizedListProps",
+      "name": "VirtualizedListProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface VirtualizedListProps<ItemT, DataT> {\n  data: DataT\n  getItem: (data: DataT, index: number) => ItemT\n  getItemCount: (data: DataT) => number\n  getItemLayout?: ((data: DataT, index: number) => { length: number }) | null\n  renderItem: (info: ListRenderItemInfo<ItemT>) => ReactNode\n  keyExtractor: (item: ItemT, index: number) => string\n  ItemSeparatorComponent?: ComponentType<{ leadingItem: ItemT; trailingItem: ItemT }> | null\n  horizontal?: boolean\n  initialNumToRender?: number\n  windowSize?: number\n  onEndReached?: ((info: { distanceFromEnd: number }) => void) | null\n  onEndReachedThreshold?: number\n  ListHeaderComponent?: ComponentOrElement\n  ListFooterComponent?: ComponentOrElement\n  ListEmptyComponent?: ComponentOrElement\n  style?: StyleProp<native.StyleSheet.ViewStyle>\n  contentStyle?: StyleProp<native.StyleSheet.ViewStyle>\n  onScroll?: ((offset: Point) => void) | null\n  onLayout?: ((frame: Frame) => void) | null\n  ref?: Ref<ListHandle>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "VirtualizedListProps.contentStyle",
+          "name": "contentStyle",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "contentStyle: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.data",
+          "name": "data",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "data: DataT"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.getItem",
+          "name": "getItem",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "getItem: (data: DataT, index: number) => ItemT"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.getItemCount",
+          "name": "getItemCount",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "getItemCount: (data: DataT) => number"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.getItemLayout",
+          "name": "getItemLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "getItemLayout: ((data: DataT, index: number) => { length: number }) | null"
+          ],
+          "description": "The length of an item along the axis of the list. Given this, the list does not measure its\nitems.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.horizontal",
+          "name": "horizontal",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "horizontal: boolean"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.initialNumToRender",
+          "name": "initialNumToRender",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "initialNumToRender: number"
+          ],
+          "description": "How many items to render before anything has been laid out. Defaults to `10`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.ItemSeparatorComponent",
+          "name": "ItemSeparatorComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ItemSeparatorComponent: ComponentType<{ leadingItem: ItemT; trailingItem: ItemT }> | null"
+          ],
+          "description": "Rendered between items. Spacing between items belongs here rather than in a `gap`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.keyExtractor",
+          "name": "keyExtractor",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "keyExtractor: (item: ItemT, index: number) => string"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.ListEmptyComponent",
+          "name": "ListEmptyComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListEmptyComponent: ComponentOrElement"
+          ],
+          "description": "Rendered in place of the items when there are none.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.ListFooterComponent",
+          "name": "ListFooterComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListFooterComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.ListHeaderComponent",
+          "name": "ListHeaderComponent",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ListHeaderComponent: ComponentOrElement"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.onEndReached",
+          "name": "onEndReached",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReached: ((info: { distanceFromEnd: number }) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.onEndReachedThreshold",
+          "name": "onEndReachedThreshold",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onEndReachedThreshold: number"
+          ],
+          "description": "How close to the end, in viewports, `onEndReached` is called. Defaults to `0.5`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: ((frame: Frame) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.onScroll",
+          "name": "onScroll",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onScroll: ((offset: Point) => void) | null"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<ListHandle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.renderItem",
+          "name": "renderItem",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "renderItem: (info: ListRenderItemInfo<ItemT>) => ReactNode"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<native.StyleSheet.ViewStyle>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "VirtualizedListProps.windowSize",
+          "name": "windowSize",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "windowSize: number"
+          ],
+          "description": "How many viewports of items to keep rendered, centred on the visible one. Defaults to `3`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "WebViewProps",
+      "name": "WebViewProps",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface WebViewProps {\n  url?: string | null\n  html?: string | null\n  inspectable?: boolean\n  style?: StyleProp<S>\n  onLayout?: (frame: Frame) => void\n  ref?: Ref<T>\n}"
+      ],
+      "description": null,
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "WebViewProps.html",
+          "name": "html",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "html: string | null"
+          ],
+          "description": "The HTML of the page to load. Of `url` and `html`, the one that last changed is shown.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "WebViewProps.inspectable",
+          "name": "inspectable",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "inspectable: boolean"
+          ],
+          "description": "Open the page to the development tools of the platform. Defaults to `false`.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "WebViewProps.onLayout",
+          "name": "onLayout",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "onLayout: (frame: Frame) => void"
+          ],
+          "description": "Called with the frame of the node whenever a layout pass moves or resizes it.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "WebViewProps.ref",
+          "name": "ref",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "ref: Ref<T>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "WebViewProps.style",
+          "name": "style",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "style: StyleProp<S>"
+          ],
+          "description": null,
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "WebViewProps.url",
+          "name": "url",
+          "kind": "property",
+          "static": false,
+          "signatures": [
+            "url: string | null"
+          ],
+          "description": "The URL of the page to load.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    },
+    {
+      "key": "ErrorBoundary",
+      "name": "ErrorBoundary",
+      "kind": "class",
+      "static": false,
+      "signatures": [
+        "ErrorBoundary"
+      ],
+      "description": "Renders `fallback` once a child has thrown while rendering, and its children again once a\nrefresh lands.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": []
+    }
+  ],
+  "subpaths": [
+    {
+      "name": "bare-native-react/refresh",
+      "exports": [
+        {
+          "key": "plugin",
+          "name": "plugin",
+          "kind": "variable",
+          "static": false,
+          "signatures": [
+            "plugin: Required<Plugin>"
+          ],
+          "description": "The `bare-refresh` plugin that refreshes React components in place. It installs the React\ndevelopment tools hook when it loads, so it must be required before the renderer.",
+          "deprecated": null,
+          "params": [],
+          "returns": null,
+          "throws": [],
+          "members": []
+        }
+      ]
+    }
+  ],
+  "generatedAt": "2026-10-07T13:32:30.238Z"
+}

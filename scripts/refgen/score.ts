@@ -67,15 +67,23 @@ export function scoreModel(model: ApiModel): Score {
   let scored = 0;
 
   for (const m of methods) {
-    if (m.source.includes('ast') && !m.source.includes('readme')) driftUndocumented.push(m);
+    // "In source, no README entry" — the AST is the usual way a member is
+    // found in source, but a .d.ts-only member (declared upstream, missed by
+    // both the AST walk and the README — see build.ts step 3) is exactly the
+    // same shape of gap: real API surface with no prose yet.
+    if ((m.source.includes('ast') || m.source.includes('dts')) && !m.source.includes('readme')) {
+      driftUndocumented.push(m);
+    }
     // Events are documented only in the README (the AST exposes a generic `on`),
     // so README-only events are expected, not stale docs.
-    if (m.kind !== 'event' && m.source.includes('readme') && !m.source.includes('ast')) driftStale.push(m);
+    if (m.kind !== 'event' && m.source.includes('readme') && !m.source.includes('ast') && !m.source.includes('dts')) {
+      driftStale.push(m);
+    }
 
     // Completeness grades the QUALITY of methods that are both in source and
     // documented. Coverage gaps (source-only / README-only) are handled as drift
     // above, so they are not double-counted here.
-    if (!(m.source.includes('ast') && m.source.includes('readme'))) continue;
+    if (!((m.source.includes('ast') || m.source.includes('dts')) && m.source.includes('readme'))) continue;
     scored++;
 
     let ok = true;

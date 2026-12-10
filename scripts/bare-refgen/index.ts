@@ -198,20 +198,15 @@ async function syncCatalog(names: string[], descriptions: Record<string, string 
   return added;
 }
 
-async function generateOne(
-  name: string,
-  generatedAt: string,
-  write: boolean,
-  skipped: string[],
-  version?: string,
-): Promise<{ orphans: string[]; version: string; description: string | null } | null> {
+export type Rendered =
+  | { skip: 'no-dts' | 'no-exports' }
+  | { skip?: undefined; model: BareModel; mdx: string; orphans: string[]; hasLayout: boolean };
+
+/** Fetch, extract and render one module without writing anything. */
+export async function renderModule(name: string, version?: string, generatedAt: string | null = null): Promise<Rendered> {
   const pkg = await fetchPackage(name, version);
   try {
-    if (!pkg.entryDts) {
-      console.warn(`  ⚠ ${name}: no .d.ts shipped in the published package — skipping.`);
-      skipped.push(name);
-      return null;
-    }
+    if (!pkg.entryDts) return { skip: 'no-dts' };
     const model: BareModel = {
       name: pkg.name,
       version: pkg.version,
@@ -230,37 +225,55 @@ async function generateOne(
       })),
       generatedAt,
     };
-
-    // A declaration that yields nothing (e.g. a body-less shorthand ambient
-    // module) is as undocumentable as no .d.ts at all — skip rather than render
-    // an empty page, and clear any stale output from earlier runs.
     if (model.exports.length === 0 && model.subpaths.every((s) => s.exports.length === 0)) {
-      console.warn(`  ⚠ ${name}: declarations yield no extractable exports — skipping.`);
-      skipped.push(name);
-      await rm(join(OUT_DIR, `${name}.mdx`), { force: true });
-      await rm(join(OUT_DIR, name), { recursive: true, force: true });
-      return null;
+      return { skip: 'no-exports' };
     }
     const layout = await loadLayout(name);
     const { mdx, orphans } = renderPage(model, layout);
-
-    const dir = join(OUT_DIR, name);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'api-model.json'), JSON.stringify(model, null, 2) + '\n');
-    await writeFile(join(OUT_DIR, `${name}.mdx`), mdx);
-    if (write) {
-      await mkdir(CONTENT_DIR, { recursive: true });
-      await writeFile(join(CONTENT_DIR, `${name}.mdx`), mdx);
-    }
-
-    const exportCount = model.exports.length;
-    const layoutNote = layout ? (orphans.length ? `layout · ${orphans.length} auto-grouped` : 'layout') : 'by-kind';
-    const dest = write ? ` → ${CONTENT_DIR}/` : '';
-    console.log(`  ✓ ${name}@${pkg.version} — ${exportCount} top-level exports · ${layoutNote}${dest}`);
-    return { orphans, version: pkg.version, description: model.description };
+    return { model, mdx, orphans, hasLayout: layout !== null };
   } finally {
     await pkg.cleanup();
   }
+}
+
+async function generateOne(
+  name: string,
+  generatedAt: string,
+  write: boolean,
+  skipped: string[],
+  version?: string,
+): Promise<{ orphans: string[]; version: string; description: string | null } | null> {
+  const rendered = await renderModule(name, version, generatedAt);
+  if (rendered.skip) {
+    skipped.push(name);
+    if (rendered.skip === 'no-dts') {
+      console.warn(`  ⚠ ${name}: no .d.ts shipped in the published package — skipping.`);
+      return null;
+    }
+    // A declaration that yields nothing (e.g. a body-less shorthand ambient
+    // module) is as undocumentable as no .d.ts at all — skip rather than render
+    // an empty page, and clear any stale output from earlier runs.
+    console.warn(`  ⚠ ${name}: declarations yield no extractable exports — skipping.`);
+    await rm(join(OUT_DIR, `${name}.mdx`), { force: true });
+    await rm(join(OUT_DIR, name), { recursive: true, force: true });
+    return null;
+  }
+  const { model, mdx, orphans, hasLayout } = rendered;
+
+  const dir = join(OUT_DIR, name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'api-model.json'), JSON.stringify(model, null, 2) + '\n');
+  await writeFile(join(OUT_DIR, `${name}.mdx`), mdx);
+  if (write) {
+    await mkdir(CONTENT_DIR, { recursive: true });
+    await writeFile(join(CONTENT_DIR, `${name}.mdx`), mdx);
+  }
+
+  const exportCount = model.exports.length;
+  const layoutNote = hasLayout ? (orphans.length ? `layout · ${orphans.length} auto-grouped` : 'layout') : 'by-kind';
+  const dest = write ? ` → ${CONTENT_DIR}/` : '';
+  console.log(`  ✓ ${name}@${model.version} — ${exportCount} top-level exports · ${layoutNote}${dest}`);
+  return { orphans, version: model.version, description: model.description };
 }
 
 async function main(): Promise<void> {

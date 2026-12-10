@@ -1,0 +1,192 @@
+---
+title: "bare-refresh-loop"
+description: "Build an application, launch it, and refresh it as its files change"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.1"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-refresh-loop`](https://github.com/holepunchto/bare-refresh-loop) — Build an application, launch it, and refresh it as its files change. The application is built with [`bare-refresh-build`](/bare/reference/bare/modules/bare-refresh-build), launched on a device found with [`bare-device`](/bare/reference/bare/modules/bare-device), and updated by a [`bare-refresh`](/bare/reference/bare/modules/bare-refresh) server whenever [`bare-refresh-watch`](/bare/reference/bare/modules/bare-refresh-watch) reports a change. The loop yields what happens along the way, including what the application prints and the failures it reports.
+
+```sh
+npm i bare-refresh-loop
+```
+
+## Usage
+
+```js
+const loop = require('bare-refresh-loop')
+
+for await (const event of loop({
+  entry: require.resolve('./app.js'),
+  name: 'Demo',
+  identifier: 'to.holepunch.demo',
+  runtime: 'bare-native/runtime',
+  transport: require('bare-refresh-transport-tcp')
+})) {
+  switch (event.type) {
+    case 'stdout':
+      console.log(event.line)
+      break
+    case 'stderr':
+      console.error(event.line)
+      break
+    case 'report':
+      console.error(event.message)
+      break
+    case 'error':
+      console.error(event.error.message)
+      break
+  }
+}
+```
+
+## API
+
+### Functions
+
+#### `loop(opts: LoopOptions): AsyncGenerator<LoopEvent, void, undefined>`
+
+Build the application, launch it, and update it whenever the files that went into it change, yielding what happens along the way. Returning from the loop, such as by breaking out of a `for await` loop, stops watching and serving, and closes the application. Only JavaScript is refreshed, so a rebuilt addon requires a restart.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `opts` | [`LoopOptions`](#loopoptions) | — | — |
+
+### Types
+
+#### `loop.LoopEvent`
+
+```ts
+type LoopEvent = | { type: 'pack'; host: string }
+  /** The application is about to be built into `out`. */
+  | { type: 'build'; out: string }
+  /** The server is listening on `port`. */
+  | { type: 'listen'; port: number }
+  /** The application was launched, or, if `app` is `null`, is left in `out` to launch by hand. */
+  | { type: 'launch'; app: DeviceProcess | null; out: string }
+  /** The files that are watched for changes. */
+  | { type: 'watch'; files: string[] }
+  /** The application connected, running the bundle `id` if it has one. */
+  | { type: 'connection'; id: string | null }
+  /** The application was sent the bundle `id`. */
+  | { type: 'update'; id: string | null }
+  /** Packing or serving the application failed. */
+  | { type: 'error'; error: Error }
+  /** The application reported a failure, which `message` describes with paths on disk. */
+  | { type: 'report'; report: Report; message: string }
+  /** The application printed `line` to its standard output. */
+  | { type: 'stdout'; line: string }
+  /** The application printed `line` to its standard error. */
+  | { type: 'stderr'; line: string }
+```
+
+#### `LoopOptions`
+
+```ts
+interface LoopOptions {
+  entry: string
+  base?: string
+  host?: string
+  device?: string | null
+  port?: number
+  address?: string
+  name: string
+  identifier: string
+  runtime: string
+  staging?: string
+  out?: string
+  transport: Transport
+  builtins?: string[]
+  attach?: string[]
+  prepare?: (() => unknown) | null
+  launch?: (opts: LaunchOptions) => Promise<DeviceProcess | null>
+  watching?: string[]
+  delay?: number
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `entry` | `string` | The path of the entry of the application. |
+| `base?` | `string` | The directory of the application. Defaults to the directory of `entry`. |
+| `host?` | `string` | The host to build for. Defaults to this machine. |
+| `device?` | `string` \| `null` | The name of the device to run on. Defaults to a device of `host` that is already running. |
+| `port?` | `number` | The port the server listens on. Defaults to `9000`. |
+| `address?` | `string` | The address the application connects to. Defaults to `127.0.0.1`. |
+| `runtime` | `string` | The runtime to build the app with. |
+| `staging?` | `string` | Defaults to `<base>/.refresh`. |
+| `out?` | `string` | The output directory. Defaults to `<base>/out-dev/<host>`. |
+| `builtins?` | `string[]` | Modules to leave out of the bundle, as the host provides them. |
+| `attach?` | `string[]` | The specifiers of modules to attach to the host, such as `bare-native/overlay`. |
+| `prepare?` | `(() => unknown) \| null` | Called before every pack, such as to run a compiler. |
+| `launch?` | `(opts: LaunchOptions) => Promise<DeviceProcess \| null>` | How to launch the app. Defaults to `bare-refresh-loop/launch`. |
+| `watching?` | `string[]` | More files to watch, such as the input of `prepare`, relative to `base`. |
+| `delay?` | `number` | How many milliseconds changes have to stop for before the application is updated. |
+
+#### `Transport`
+
+```ts
+interface Transport {
+  client: string
+  listen(server: RefreshServer, opts: { port: number }): { close(): void }
+}
+```
+
+A transport such as `bare-refresh-transport-tcp`.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `client` | `string` | The specifier of the function the application connects with. |
+| `listen` | `listen(server: RefreshServer, opts: { port: number }): { close(): void }` | Accept connections on `port` for `server`, returning something that can be closed. |
+
+## `bare-refresh-loop/launch`
+
+### Functions
+
+#### `launch(opts: LaunchOptions): Promise<DeviceProcess | null>`
+
+Install and launch the app in `out` on `device`, after making `port` on this machine reachable from the device. Resolves with `null` if the platform of `device` has no app to launch.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `opts` | `LaunchOptions` | — | — |
+
+### Types
+
+#### `LaunchOptions`
+
+```ts
+interface LaunchOptions {
+  device: AppDevice
+  host: string
+  out: string
+  name: string
+  identifier: string
+  port: number
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `out` | `string` | The output directory of the build. |
+| `port` | `number` | The port the server listens on. |
+
+## See also
+
+- Builds on `bare-device`, `bare-os`, `bare-path`, `bare-refresh`, `bare-refresh-build`, `bare-refresh-watch`, and `bare-url`.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

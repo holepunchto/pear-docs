@@ -17,7 +17,7 @@ npm i bare-module
 
 ## Usage
 
-A module is loaded by its WHATWG `URL`. The source may be read through the module's protocol or passed in directly:
+A module is loaded by its WHATWG `URL`. The source may be read through the module's [protocol](https://github.com/holepunchto/bare-module#protocols) or passed in directly:
 
 ```js
 const Module = require('bare-module')
@@ -32,7 +32,7 @@ foo.exports(2, 3)
 // 5
 ```
 
-To resolve and load specifiers relative to a directory, as `require()` does, create a `require()` bound to a parent URL. The default protocol has no backing store of its own and cannot read from the file system, so pass a protocol that serves the source:
+To resolve and load specifiers relative to a directory, as `require()` does, create a `require()` bound to a parent URL. The default protocol has no backing store of its own and cannot read from the file system, so pass a [protocol](https://github.com/holepunchto/bare-module#protocols) that serves the source:
 
 ```js
 const Module = require('bare-module')
@@ -283,7 +283,7 @@ The WHATWG `URL` identifier of the module.
 
 ### ModuleLoader
 
-#### `ModuleLoader.new ModuleLoader(opts?: ModuleLoader.Options)`
+#### `new ModuleLoader(opts?: ModuleLoader.Options)`
 
 **Parameters**
 
@@ -444,7 +444,7 @@ The `ModuleProtocol` modules are resolved and read through, shared with every mo
 
 ### ModuleProtocol
 
-#### `ModuleProtocol.new ModuleProtocol(methods?: Partial<ModuleProtocol>, context?: ModuleProtocol)`
+#### `new ModuleProtocol(methods?: Partial<ModuleProtocol>, context?: ModuleProtocol)`
 
 Defines how modules are resolved, read and loaded; custom protocols can serve modules from outside the file system, such as a `Hyperdrive` or a `bare-bundle`.
 
@@ -575,10 +575,18 @@ Import attributes instructing how a module should be loaded. A `type` that is no
 | `host` | The host to resolve the addons of the module and its dependencies for, such as `wasi-wasm32`. The conditions of the host may then also be targeted alongside those of the native host, in the order a package lists them. See [WebAssembly addons](#webassembly-addons). |
 | `wasi` | The specifier of a module providing the WASI capabilities of the WebAssembly addons of the module and its dependencies, resolved relative to the parent URL. |
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `type?` | `Lowercase<keyof typeof constants>` | How the module should be loaded: one of `'script'`, `'module'`, `'json'`, `'bundle'`, `'addon'`, `'binary'`, or `'text'`. |
+| `imports?` | `string` | The specifier of an `"imports"` map to apply to the module and its dependencies, resolved relative to the parent URL. |
+
 #### `Cache`
 
 ```ts
 interface Cache {
+  [href: string]: Module
 }
 ```
 
@@ -650,6 +658,7 @@ Options for `require()`; `with` holds the import attributes.
 
 ```ts
 interface RequireAddon {
+  (specifier?: string, parentURL?: URL): string
   host: string
   resolve: (specifier: string, parentURL?: URL) => unknown
 }
@@ -657,10 +666,18 @@ interface RequireAddon {
 
 The `require.addon` function: imports addon modules, with `host` and `resolve` attached.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `host` | `string` | The platform and architecture used when resolving addons, following the pattern `<platform>-<arch>[-<environment>]`. |
+| `resolve` | `(specifier: string, parentURL?: URL) => unknown` | Resolve `specifier` relative to `parentURL` as an addon and return the path string. |
+
 #### `Require`
 
 ```ts
 interface Require {
+  (parentURL: string | URL, opts?: RequireOptions): unknown
   main: Module
   cache: Cache
   resolve: {
@@ -674,11 +691,19 @@ interface Require {
 
 The function returned by `Module.createRequire()`: resolves and loads modules relative to its parent URL, with `main`, `cache`, `resolve`, `addon`, and `asset` attached.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `resolve` | `{ (specifier: string, opts?: RequireOptions): string; (specifier: string, parentURL?: string \| URL, opts?: RequireOptions): string }` | Resolve `specifier` relative to `parentURL` without evaluating the matching module. If import attributes are passed, the graph of the module is linked with them so that its resolutions are recorded. |
+| `addon` | [`RequireAddon`](#requireaddon) | Resolve `specifier` relative to `parentURL` and evaluate the matching addon. |
+| `asset` | `(specifier: string, parentURL?: URL) => string` | Resolve `specifier` relative to `parentURL` and return the path of the asset as a string. |
+
 ## `bare-module/protocol`
 
 ### ModuleProtocol
 
-#### `protocol.ModuleProtocol.new ModuleProtocol(methods?: Partial<ModuleProtocol>, context?: ModuleProtocol)`
+#### `new protocol.ModuleProtocol(methods?: Partial<ModuleProtocol>, context?: ModuleProtocol)`
 
 Defines how modules are resolved, read and loaded; custom protocols can serve modules from outside the file system, such as a `Hyperdrive` or a `bare-bundle`.
 
@@ -793,7 +818,7 @@ Resolve a module `URL` to the `URL` that should be linked. The default implement
 
 ### ModuleLoader
 
-#### `loader.ModuleLoader.new ModuleLoader(opts?: ModuleLoader.Options)`
+#### `new loader.ModuleLoader(opts?: ModuleLoader.Options)`
 
 **Parameters**
 
@@ -951,6 +976,12 @@ interface ImportOptions {
   mount?: URL | string
 }
 ```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `attributes?` | [`Attributes`](#attributes) | The import attributes, for example the `{ type: 'json' }` in `import foo from 'foo' with { type: 'json' }`. |
 
 ## CommonJS modules
 

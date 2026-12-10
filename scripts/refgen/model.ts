@@ -13,7 +13,7 @@
 export type MethodKind = 'constructor' | 'method' | 'getter' | 'setter' | 'event' | 'property';
 
 /** Where a symbol was observed — drives drift detection in score.ts. */
-export type SymbolSource = 'ast' | 'readme' | 'jsdoc';
+export type SymbolSource = 'ast' | 'readme' | 'jsdoc' | 'dts';
 
 export interface RefParam {
   name: string;
@@ -216,7 +216,7 @@ export const MODEL_SCHEMA = {
                 source: {
                   type: 'array',
                   minItems: 1,
-                  items: { type: 'string', enum: ['ast', 'readme', 'jsdoc'] },
+                  items: { type: 'string', enum: ['ast', 'readme', 'jsdoc', 'dts'] },
                 },
               },
             },
