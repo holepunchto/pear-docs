@@ -68,7 +68,7 @@ Use this method to generate the required keypair for DHT operations.
 
 #### `node = DHT.bootstrapper(port, host, [options])`
 
-If you want to run your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) network use this method to easily create a bootstrap node. See [Run an isolated DHT network](#run-an-isolated-dht-network) for the nodes the rest of the network needs.
+If you want to run your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) network use this method to easily create a bootstrap node. See [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network) for the nodes the rest of the network needs.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ If you want to run your own [Hyperswarm](/p2p/reference/building-blocks/hyperswa
 - Returns: `HyperDHT`
 - Throws: `Port is required`, `Host is required`, `Invalid host` or `Host must be a IPv4 address` if an argument is missing or not usable.
 
-The node is persistent from the start, so it never waits for the period described in [Run an isolated DHT network](#run-an-isolated-dht-network).
+The node is persistent from the start, so it never waits for the period described in [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent).
 
 #### `node.defaultKeyPair`
 
@@ -399,77 +399,37 @@ Observability counters, including `punches.tryLater` and `punches.tryLaterRelaye
 
 HyperDHT inherits additional lower-level RPC APIs from [`dht-rpc`](https://github.com/mafintosh/dht-rpc). Reach for those when you need custom queries beyond the keyed connection and record helpers above.
 
-## Run an isolated DHT network
+### Node state
 
-By default a node joins the public DHT through the Holepunch bootstrap nodes, which are served on behalf of the commons. To keep your peers on a network of their own, start your own bootstrap node, and give its address as `bootstrap` to every other node. The network needs more than the bootstrap node before it works fully, and the extra node takes time to qualify.
+#### `node.ephemeral`
 
-### Rules for the nodes
+`true` until the node becomes persistent, then `false`. Listen for the change instead of polling it. A node that sleeps goes back to ephemeral. See [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent).
 
-- **A network needs at least one persistent node besides the bootstrap node** to be fully operational. A persistent node joins the routing tables of other nodes, so other nodes must be able to reach it.
-- **A new node starts as ephemeral.** It can look up peers and open connections, but other nodes don't add it to their routing tables. While a node is firewalled, its `address().port` is the port of its client socket, not the `port` you asked for.
-- **After at least 20 minutes online and reachable, a node becomes persistent.** It then joins the routing tables of other nodes and emits `'persistent'`. The `hyperdht` command-line tool logs `Node #0 is persistent, joining remote routing tables`, followed by the node's address. The number is the node's index when you start several with `--nodes`.
-- **Allow about 30 minutes before you rely on the network.** The 20 minutes are counted by `dht-rpc`, the layer HyperDHT builds on, as 240 ticks of 5 seconds that start once the node has bootstrapped. The HyperDHT README says to wait about 30 minutes, which leaves room for the bootstrap and the reachability check that follows.
+- Type: `boolean`
 
-`node.ephemeral` is `true` until the node becomes persistent. Listen for the change instead of polling it:
+#### `node.on('persistent')`
+
+Emitted when the node becomes persistent and joins the routing tables of other nodes. The [`hyperdht`](/p2p/how-to/connect-to-peers/run-your-own-dht-network) command-line tool logs `Node #0 is persistent, joining remote routing tables` followed by the node's address.
 
 ```js
 node.on('persistent', () => console.log('persistent at', node.address()))
 ```
 
-### What reachable means
+#### `node.on('ephemeral')`
 
-When the 20 minutes are up, the node asks other nodes in the network to send it a message on its server socket. It then compares the address and port they saw with its own. It passes if the replies come back and the public address and port are consistent, so the node needs a stable public address and an open port. A node on a home connection, behind a firewall or a router that doesn't forward the port, usually stays ephemeral.
+Emitted when a persistent node goes back to ephemeral, for example after its computer wakes from sleep. It checks again after about an hour.
 
-The check runs once for each public address. A node that doesn't pass is not checked again until its public address changes or the computer wakes from sleep, so open the port and restart the node instead of waiting. A persistent node whose computer sleeps goes back to ephemeral, emits `'ephemeral'`, and waits about an hour before it checks again.
+#### `node.address()`
 
-### Start the network
+The address of the node's socket.
 
-Run the bootstrap node on a server with a public IPv4 address. It listens on port 49737 unless you pass `--port`, and the port must be open:
+- Returns: `{ host, family, port }`, or `null` if it has no socket.
 
-```sh
-hyperdht --bootstrap --host <server-ip>
-```
+While a node is firewalled, `port` is the port of its client socket, not the `port` you asked for.
 
-Then start the first persistent node, on the same server or another one. Its port must be open too:
+#### `await node.fullyBootstrapped()`
 
-```sh
-hyperdht --port 49738 --bootstrap <server-ip>:49737
-```
-
-Leave it running. When it has been online and reachable for long enough it logs the line below, and the network is complete:
-
-```text
-Node #0 is persistent, joining remote routing tables { host: '0.0.0.0', family: 4, port: 49738 }
-```
-
-From then on, start every other node with `bootstrap: ['<server-ip>:49737']`. You can run two or three servers set up this way for redundancy, and persistent nodes in different places make the network more decentralized and resilient.
-
-### Skip the wait for the first persistent node
-
-A brand new network has nobody to wait with, so you can force the first persistent node. `ephemeral: false` skips the adaptive period, and the node emits `'persistent'` during bootstrap as long as it is reachable. `DHT.bootstrapper()` already does this for the bootstrap node.
-
-```js
-const DHT = require('hyperdht')
-
-async function main() {
-  const bootstrapNode = DHT.bootstrapper(49737, '<server-ip>')
-  await bootstrapNode.fullyBootstrapped()
-
-  const bootstrap = ['<server-ip>:49737']
-
-  // The bootstrap node already holds port 49737
-  const persistent = new DHT({ port: 49738, bootstrap, ephemeral: false })
-  await persistent.fullyBootstrapped()
-
-  // Every other node uses the defaults and adapts on its own
-  const node = new DHT({ bootstrap })
-  await node.fullyBootstrapped()
-}
-
-main()
-```
-
-Use `ephemeral: false` only for the node or nodes that seed a new network. Don't use it for nodes that run your app, or you can damage the network's health. If someone later wants to provide more persistent nodes, they wait for their nodes to become persistent on their own.
+Resolves when the node has finished bootstrapping.
 
 ## Types
 
@@ -480,7 +440,7 @@ Options for creating a HyperDHT node.
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bootstrap` | [`Array<string>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array) | — | Bootstrap server addresses (`'host:port'`). Defaults to the Holepunch public bootstrap nodes. |
-| `ephemeral` | `boolean` | adaptive | Leave it out and the node adapts: it starts ephemeral and becomes persistent once it has been online long enough and is reachable. `false` makes it persistent from the start, and `true` keeps it ephemeral. See [Run an isolated DHT network](#run-an-isolated-dht-network). |
+| `ephemeral` | `boolean` | adaptive | Leave it out and the node adapts: it starts ephemeral and becomes persistent once it has been online long enough and is reachable. `false` makes it persistent from the start, and `true` keeps it ephemeral. See [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent). |
 | `keyPair` | [`{publicKey: Buffer, secretKey: Buffer}`](https://nodejs.org/api/buffer.html#class-buffer) | — | Default key pair used for `server.listen()` and `connect()`. |
 | `connectionKeepAlive` | `number\|false` | `5000` | Keep-alive interval in ms for all opened sockets. Set `false` to disable. |
 | `randomPunchInterval` | `number` | `20000` | Minimum ms between random holepunches. |
@@ -543,6 +503,8 @@ Coded errors this module can throw — catch them via `err.code`.
 - [Connect two peers by key with HyperDHT](/p2p/how-to/connect-to-peers/connect-two-peers-by-key-with-hyperdht)—step-by-step direct peer connection flow.
 - [Connect to many peers by topic with Hyperswarm](/p2p/how-to/connect-to-peers/connect-to-many-peers-by-topic-with-hyperswarm)—higher-level topic discovery and connection management.
 - [Hyperswarm](/p2p/reference/building-blocks/hyperswarm)—higher-level swarm abstraction built on HyperDHT.
+- [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network)—start a bootstrap node and the first persistent node.
+- [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent)—why a new node waits, and what the reachability check tests.
 - [`dht-rpc`](https://github.com/holepunchto/dht-rpc)—the layer HyperDHT extends, which decides when a node becomes persistent.
 - [Secretstream](/p2p/reference/helpers/secretstream)—the Noise-encrypted stream layer that wraps all HyperDHT connections.
 - [Hyperbeam](/p2p/reference/tools/hyperbeam)—one-to-one encrypted pipe CLI built on HyperDHT.
