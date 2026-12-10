@@ -353,6 +353,11 @@ export const p2pTree: Node[] = [
           },
           {
             type: 'page',
+            name: 'Hyperdispatch',
+            url: '/p2p/reference/helpers/hyperdispatch',
+          },
+          {
+            type: 'page',
             name: 'blind-peering',
             url: '/p2p/reference/helpers/blind-peering',
           },
