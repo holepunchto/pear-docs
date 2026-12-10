@@ -1,0 +1,153 @@
+---
+title: pear-make
+description: >-
+  Reference for the pear-make CLI behind pear make—flags, host ids, output
+  layout and file naming, signing, the over-the-air updater, and exit codes.
+docType: reference
+product: pear
+schemaType: APIReference
+---
+
+`pear-make` builds a standalone executable of a Bare command-line app. [`pear make`](/pear/reference/pear/cli#pear-make) installs it on the first run and calls it for you, so most people never run it directly. This page covers `pear-make` itself: what it accepts, what it writes, and what [`pear make`](/pear/reference/pear/cli#pear-make) hands it. For the task-oriented steps, see [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
+
+It is a separate Pear terminal app, not part of Pear. It ships as a standalone binary of about 900 MB that updates itself over the air, and it calls [`bare-build`](/bare/how-to/run-on-native/bundle-a-bare-app#standalone-executable-with-bare-build) in standalone mode. The source is [holepunchto/pear-make](https://github.com/holepunchto/pear-make).
+
+<Callout type="info">
+This page documents **pear-make 1.1.0**, the latest release (tag `v1.1.0`, 2026-11-10). It updates itself, so run `pear-make -v` to see the version you have.
+</Callout>
+
+## Install
+
+[`pear make`](/pear/reference/pear/cli#pear-make) installs `pear-make` the first time it needs it. To install it yourself, run [`pear install`](/pear/reference/pear/cli#pear-install) for its link:
+
+```bash
+pear install pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy
+```
+
+This puts the binary in `~/.local/bin` (`%LOCALAPPDATA%\Programs\pear-make\` on Windows). Make sure that folder is on your `PATH`. `npx pear-install pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy` installs the same link without Pear.
+
+## Usage
+
+```text
+pear-make [flags] [entry]
+```
+
+`[entry]` is the JavaScript file to package, resolved from the current directory. `pear-make --help` marks it optional, but a run without one prints the help followed by `missing <entry>` and exits with status 1. `pear-make` never reads the `bin` field of `package.json`; that lookup belongs to [`pear make`](/pear/reference/pear/cli#pear-make).
+
+```text
+  --name <name>   application name
+  --host <host>   host to target (default: the current host)
+  --path <dir>    output directory
+  --version|-v    version
+  --help|-h       Show help
+```
+
+- `--name` is the base name of the output file, after the [renaming rule](#output-file-name) below. Without it the file is called `app`: `bare-build` reads `productName` or `name` from the `package.json` in the current directory, and that read fails inside the `pear-make` binary.
+- `--host` is a [host id](#hosts). Pass it more than once to build several hosts in one run.
+- `--path` is the folder the output goes into, `.` by default. See [Output layout](#output-layout).
+- `--version` and `-v` print `v1.1.0` and exit with status 0. They also start the [updater](#updater).
+
+Three flags are not in the help. `--update-window <ms>` sets how long the updater runs, 30000 by default. `--storage <dir>` moves the updater's storage folder. `--updater` runs the updater daemon alone, with no build, and is what `pear-make` starts for itself. There is no `--json`: under `pear make --json`, Pear wraps what `pear-make` prints in its own JSON objects.
+
+## What `pear make` passes
+
+[`pear make`](/pear/reference/pear/cli#pear-make) resolves the entry file and then runs:
+
+```text
+pear-make [--version] [--host <host>] [--path <dir>/by-arch/<host>/app] [--name <name>] <entry>
+```
+
+Pear 3.8.0 builds the `--path` value from your `--path` and the host. On 3.7.0 it passes your `--path` as is. Pear checks none of the values: an unknown host or a bad name fails inside `pear-make`.
+
+## Hosts
+
+`--host` takes a `<platform>-<arch>` id from `bare-build`. Any other value fails with `Unknown host '<host>'` and exit status 1.
+
+| Platform | Host ids |
+| --- | --- |
+| macOS | `darwin-arm64`, `darwin-x64` |
+| Linux | `linux-arm64`, `linux-x64` |
+| Windows | `win32-arm64`, `win32-x64` |
+| iOS | `ios-arm64`, `ios-arm64-simulator`, `ios-x64-simulator` |
+| Android | `android-arm64`, `android-arm`, `android-ia32`, `android-x64` |
+
+The `pear-make` tests cover the six desktop ids. The iOS and Android ids are accepted and build, but `pear-make` doesn't exercise them. With no `--host`, `pear-make` builds for the machine it runs on.
+
+## Output layout
+
+`--path` is the folder the output goes into. What lands in it depends on the hosts in the run:
+
+| Hosts in the run | Written to |
+| --- | --- |
+| One Linux host | `<path>/<name>` |
+| `linux-x64` and `linux-arm64` | `<path>/x86_64/<name>` and `<path>/aarch64/<name>` |
+| One Windows host | `<path>/<name>.exe` |
+| `win32-x64` and `win32-arm64` | `<path>/x64/<name>.exe` and `<path>/arm64/<name>.exe` |
+| `darwin-arm64`, `darwin-x64`, or both | One Mach-O file at `<path>/<name>`, universal when you pass both |
+| macOS with iOS | `<path>/macos/<name>`, plus `<path>/ios/<name>` or `<path>/ios-simulator/<name>` |
+
+A run that mixes macOS and Linux hosts writes both files to `<path>/<name>`, and the one written last replaces the other, so build them in separate runs with separate `--path` folders. Windows output never collides, because of the `.exe` extension. [`pear make`](/pear/reference/pear/cli#pear-make) passes one host per run and nests each in `by-arch/<host>/app`, which avoids all of this.
+
+On Linux and macOS the file is created executable.
+
+## Output file name
+
+`pear-make` turns the name into a filename. Every run of characters other than ASCII letters and digits becomes one hyphen, a hyphen goes before a capital that follows a lowercase letter or digit, and the result is lowercased. Windows builds then add `.exe`.
+
+| `--name` | File |
+| --- | --- |
+| `Hello CLI` | `hello-cli` |
+| `PearChat` | `pear-chat` |
+| `@scope/pkg` | `-scope-pkg` |
+| `Ünï Ca$e-Foo` | `-n-ca-e-foo` |
+| `foo.exe` on Windows | `foo-exe.exe` |
+
+Hyphens at the start or end are kept, and letters outside ASCII are replaced like any other character. Choose a name that is already lowercase ASCII with hyphens.
+
+## Signing
+
+`pear-make` has no signing options and doesn't notarize. A build run on macOS gets an ad-hoc signature (`codesign --sign -`) on the executable and the add-ons inside it. A build run on Linux or Windows has no signature. A Windows executable never has an Authenticode signature. To sign for distribution, see [Sign the executable](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable#sign-the-executable).
+
+## Updater
+
+Every build and every `--version` run starts a background updater, a detached `bare-daemon` process that joins the swarm for the update drive. It runs for `--update-window` milliseconds, 30000 by default, and if a download is still under way when the window ends, it finishes and applies it first. The update replaces the `pear-make` binary in place, and it takes effect the next time you run it. A failure to start the updater prints `could not start updater: <message>` and doesn't stop the build.
+
+The updater keeps its own copy of the release, a lock file (`updater.lock`) so only one updater runs per folder, and a log (`updates.log`, capped at 1 MiB) in its storage folder:
+
+| OS | Storage folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/pear-make` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/pear-make` |
+| Windows | `%APPDATA%\pear-make` |
+
+On macOS the folder holds about 730 MB, in addition to the 900 MB binary.
+
+## Output and exit codes
+
+A successful build prints a version header, one line per file written, and a closing line:
+
+```text
+pear-make v1.1.0
+/path/to/out/x86_64/hello-cli
+/path/to/out/aarch64/hello-cli
+
+Build finished.
+```
+
+| Case | Output | Exit status |
+| --- | --- | --- |
+| Build succeeds | The lines above, on stdout | 0 |
+| `--version` or `-v` | `v1.1.0` | 0 |
+| `--help` or `-h` | The help, on stdout | 0 |
+| No `[entry]` | The help, then `missing <entry>`, on stderr | 1 |
+| Build error | The error message on stderr, such as `Unknown host '<host>'` | 1 |
+| Unknown flag | `Uncaught (in promise) Bail: UNKNOWN_FLAG: <name>` and a stack trace | 134 |
+
+`pear-make` reads no environment variables. When [`pear make`](/pear/reference/pear/cli#pear-make) runs it and it exits with a non-zero status, Pear fails with `ERR_OPERATION_FAILED` and `pear-make failed with exit code <n>`.
+
+## See also
+
+- [`pear make`](/pear/reference/pear/cli#pear-make)—the Pear command that installs and runs `pear-make`, with its flags and JSON output.
+- [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable)—the task-oriented guide.
+- [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app#standalone-executable-with-bare-build)—`bare-build`, which does the packaging, and the options `pear-make` doesn't expose.
+- [Pear CLI](/pear/reference/pear/cli)—every Pear command.

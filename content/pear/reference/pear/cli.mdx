@@ -15,7 +15,7 @@ The Command Line Interface is the primary interface for Pear Development.
 <include>../../../_snippets/_interactive-menu-callout.mdx</include>
 
 <Callout type="info">
-This page tracks **Pear 3.7.0**. Several commands were removed in v3—most notably `pear run`, which is replaced by embedding the **[Pear OTA](/pear/reference/pear/runtime)** (`pear-runtime`) library. Removed commands are kept below with a badge and migration guidance.
+This page tracks **Pear 3.8.0**. Several commands were removed in v3—most notably `pear run`, which is replaced by embedding the **[Pear OTA](/pear/reference/pear/runtime)** (`pear-runtime`) library. Removed commands are kept below with a badge and migration guidance.
 
 Anything a release adds or removes carries an inline badge—<Since v="3.1.0" /> or <Until v="3.1.0" />—so you can tell whether your build has it. Run `pear versions` to check what you are on, and see the [Release Overview](/pear/release-overview) for the full history.
 </Callout>
@@ -57,7 +57,7 @@ docker run -it --rm tetherto/pear
 
 This bootstraps Pear onto the system. The `curl`/`irm` installers fetch a `checksums.sha256` manifest alongside the platform binary and verify its SHA-256 before moving it into place, so a corrupted or tampered download is rejected rather than installed. Complete the setup by following the `PATH` instructions the installer prints, then run `pear` directly. To install it through Homebrew instead, use `brew install pear`. Homebrew core's `pear` formula installs the same npm launcher as `npm i -g pear`, so it pulls in Node.js; the first `pear` run then downloads the platform binary, as `npx pear` does. That binary updates itself over the air, so `brew upgrade pear` only refreshes the launcher—it isn't how you upgrade Pear. To install it globally through npm instead, use `npm i -g pear`—and every `pear <cmd>` also works as `npx pear <cmd>`, which is handy for running commands from a directory other than the one you installed into. npm and Node.js are only the delivery mechanism: after install, `pear` runs on [Bare](/bare/reference/bare/runtime), not Node.
 
-Both `npx` forms install the same Pear. `npx pear` runs the npm launcher, which downloads the platform binary on its first run and from then on forwards its arguments to it, so on a machine without Pear, `npx pear <command>` installs Pear and exits without running `<command>`. `npx pear-install` is the standalone installer behind [`pear install`](#pear-install): given no link it installs the Pear platform, and given a `pear://` link it installs that application. From `pear-install` v1.6.0, `npx pear-install --arch <arch>` installs the build for another architecture on the same operating system, such as `x64` or `arm64`. It defaults to the architecture of the machine, and `pear install` has no `--arch` flag yet.
+Both `npx` forms install the same Pear. `npx pear` runs the npm launcher, which downloads the platform binary on its first run and from then on forwards its arguments to it, so on a machine without Pear, `npx pear <command>` installs Pear and exits without running `<command>`. `npx pear-install` is the standalone installer behind [`pear install`](#pear-install): given no link it installs the Pear platform, and given a `pear://` link it installs that application. From `pear-install` v1.6.0, `npx pear-install --arch <arch>` installs the build for another architecture on the same operating system, such as `x64` or `arm64`. It defaults to the architecture of the machine. <Since v="3.8.0" /> [`pear install`](#pear-install) takes the same `--arch` flag. <Until v="3.8.0" /> `pear install` has no `--arch` flag.
 
 The [`tetherto/pear`](https://hub.docker.com/r/tetherto/pear) Docker image runs Pear inside Ubuntu 24.04 with `pear` and `pear-install` ready to go—a low-risk way to try out Pear apps without installing anything on the host.
 
@@ -306,7 +306,7 @@ A failed build emits no `final`. Under `--json` it prints one `error` object (`{
 
 <Since v="3.7.0" /> Build a standalone executable of a Pear CLI app.
 
-`pear make` hands the build to the [`pear-make`](https://github.com/holepunchto/pear-make) CLI, a separate Pear app that packages the JavaScript at `[entry]` into a single binary for one host. The sidecar runs `pear-make` with your arguments and writes what it prints on stdout and stderr to Pear's own stdout, so the build output is `pear-make`'s own. To assemble a desktop app's deployment directory instead, use [`pear build`](#pear-build). For a walkthrough, see [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
+`pear make` hands the build to the [`pear-make`](https://github.com/holepunchto/pear-make) CLI, a separate Pear app that packages the JavaScript at `[entry]` into a single binary for one host. The sidecar runs `pear-make` with your arguments and writes what it prints on stdout and stderr to Pear's own stdout, so the build output is `pear-make`'s own. For what `pear-make` accepts and writes on its own, see the [`pear-make` reference](/pear/reference/pear/pear-make). To assemble a desktop app's deployment directory instead, use [`pear build`](#pear-build). For a walkthrough, see [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
 
 ```text
   [entry]           Entry point of the app
@@ -461,6 +461,7 @@ Production signing coordination. Gate production releases behind a quorum of sig
   --config [./pear.json]                 Path to the project's pear.json. Defaults to ./pear.json
   --peer-update-timeout <milliseconds>   How long to wait for peers to update, in milliseconds
   --force                                Skip sanity checks (request)
+  --secret                               Also print the private key in plain text (keys get)
   --vanity <vanity>                      Generate a link starting with this z32 prefix (link)   [!version since=3.1.0]
   --json                                 Newline delimited JSON output
   --help|-h                              Show help
@@ -469,6 +470,8 @@ Production signing coordination. Gate production releases behind a quorum of sig
 `--config` points at a file that must carry a `multisig` field with `publicKeys`, `quorum`, and `namespace`—see [Pear Application Configuration](/pear/reference/pear/configuration).
 
 `--peer-update-timeout` defaults to 5000 milliseconds and only matters when `--force` is not set: it bounds the pre-commit checks that `--force` skips entirely. The wait for remote seeders after a commit takes no timeout at all and can block indefinitely—on any commit, not just the first—with Ctrl-C the only way out. `--force` skips verifying that the source drive's db and blobs cores are reachable and fully seeded at the requested version; without it, that step can block or fail when the source is poorly seeded.
+
+`--secret` applies to `keys get` only. Without it the command prints just the public key. With it, the output also carries the private key—the password-protected key file as stored on disk, or `(no secret key)` when only a public key is known for that name—so make sure nobody can see your screen, and keep it out of logs and shared terminals. Under `--json` it is the `privateKey` field of the `key` object.
 
 `sign`'s `[name]` selects the encrypted private key file created by `keys get <name>`, and signing prompts for the exact password used when that key was generated—there is no recovery if it is forgotten.
 
@@ -506,14 +509,27 @@ A seeder downloads every block of the drive, metadata and file contents, and kee
   --no-tty                          Print plain log lines instead of the live terminal UI
   --until-sync <key>                Exit once this peer has synced. Pass multiple flags to wait for more peers   [!version since=3.2.0]
   --blind-peer <key>                Add the drive being seeded to this blind peer key   [!version since=3.4.0]
+  --tail                            Seed only the latest version instead of the full history   [!version since=3.9.0]
   --stats-interval <milliseconds>   Stats refresh interval in milliseconds
   --json                            Newline delimited JSON output
   --help|-h                         Show help
 ```
 
-`<link>` accepts a versioned verlink, but only its key is used—`pear seed` always replicates the full, latest history and is never pinned to that version. `--stats-interval` defaults to 500 milliseconds with the live UI on, or 3000 milliseconds under `--no-tty`. <Since v="3.7.0" /> The `Seeding:` row, and the `... seeding` line under `--no-tty`, show the link's origin, `pear://<key>`, instead of the argument as typed, so a verlink's version, a path, and any quotes around the link no longer appear in it. On 3.6.0 and earlier both echoed the argument as typed.
+`<link>` accepts a versioned verlink, but only its key is used—`pear seed` replicates the full, latest history and is never pinned to that version. <Since v="3.9.0" /> [`--tail`](#pear-seed) is the exception: it also reads the link's path and version. `--stats-interval` defaults to 500 milliseconds with the live UI on, or 3000 milliseconds under `--no-tty`. <Since v="3.7.0" /> The `Seeding:` row, and the `... seeding` line under `--no-tty`, show the link's origin, `pear://<key>`, instead of the argument as typed, so a verlink's version, a path, and any quotes around the link no longer appear in it. On 3.6.0 and earlier both echoed the argument as typed.
 
 <Since v="3.2.0" /> `--until-sync <key>` takes a peer's public key (z32) and exits automatically once every specified peer has fully synced—pass the flag multiple times to wait for more than one peer. Useful for scripting a seed session that should end on its own instead of running indefinitely. The key to pass is the one printed after each peer join or peer sync line in the log below the stats table—or, for the machine you are on, what [`pear identity seed`](#pear-identity) prints <Since v="3.5.0" />.
+
+<VersionGate since="3.9.0">
+
+<Since v="3.9.0" /> `--tail` seeds only what the link names instead of the drive's full history, so a long-running seeder stops fetching versions that were superseded. The drive's metadata is still downloaded in full, and file contents are fetched only for the part the link selects. The link decides what is seeded:
+
+- `pear://<key>` seeds the latest version and moves on to each new version as it is staged.
+- `pear://<key>/some/path` seeds only that path, at the latest version.
+- `pear://<fork>.<length>.<key>` seeds exactly that version and does not follow updates.
+
+`--tail` cannot be combined with `--until-sync` or `--blind-peer`, which wait for a peer to hold every block. The command fails with `--tail cannot be combined with --until-sync or --blind-peer, which need the full history`.
+
+</VersionGate>
 
 The live view is a stats table above a log of peer and announce lines:
 
@@ -648,6 +664,8 @@ Install a Pear application—or the Pear platform itself—from a `pear://` link
 
 `pear install pear://<key>` installs any application built with [`pear build`](#pear-build), pulling it from the swarm and wiring it up locally so it can be launched and kept up to date over the air. It works for both applications and binaries.
 
+The link must be a bare `pear://` origin with no path: `pear://<key>`, or from 3.8.0 a versioned `pear://<fork>.<length>.<key>`. A link that points inside the drive, such as `pear://<key>/by-arch/linux-x64/app`, is rejected with `Link must not have pathname`.
+
 <Callout type="info">
 <Since v="3.4.0" /> Where an install lands, and the fact that it can edit your shell config, both changed with [`pear-install`](https://www.npmjs.com/package/pear-install) v1.3.0, which ships with Pear 3.4.0:
 
@@ -661,7 +679,7 @@ These are user-level locations, not system ones—no `sudo`, and nothing is writ
 </Callout>
 
 ```text
-  --arch <arch>           Override target architecture (defaults to runtime architecture)
+  --arch <arch>           Override target architecture (defaults to runtime architecture)   [!version since=3.8.0]
   --only <paths>          Advanced. Filter by app filenames
   --timeout <seconds>     Advanced. Override network timeout (30s)
   --to <dir>              Advanced. Override install target directory
@@ -1097,7 +1115,7 @@ Running `pear sidecar` shuts down any existing sidecar and takes over as the new
 </Callout>
 </VersionGate>
 
-`--log-level` accepts either a number (`0`–`3`) or a name (`OFF`, `ERR`, `INF`, `TRC`, matched case-insensitively, so `inf` works too); it defaults to `INF`.
+`--log-level` accepts either a number (`0`–`3`) or a name (`OFF`, `ERR`, `INF`, `TRC`, matched case-insensitively, so `inf` works too, and `ERROR`, `INFO`, and `TRACE` are accepted as well); it defaults to `INF`. Any other value fails with `Unknown log level: <level>`.
 
 #### Persisted logs
 <VersionSection since="3.1.0" />
@@ -1117,6 +1135,14 @@ Running `pear sidecar` shuts down any existing sidecar and takes over as the new
   The terminal prints the same entry with the **timestamp first** (`2026-07-28T18:29:43.869Z INF [ sidecar ] …`), so parse the file rather than captured console output.
 
 Entries above the active `--log-level` are dropped from both the file and the terminal, so raise the level before reproducing a fault you want captured.
+
+### Global `--log-level|-L <level>` flag
+
+<a name="log-level-flag"></a>
+
+`pear` itself takes `--log-level <level>`, or `-L <level>`, ahead of the command name: `pear --log-level trace seed <link>` or `pear -L 3 stage <link> <dir>`. It sets how much the `pear` process you just launched logs, with the same levels and spellings as [`pear sidecar --log-level`](#pear-sidecar), and defaults to `INF`.
+
+It does not reach the sidecar. When a command has to start the sidecar, Pear hands it only its own boot flags, so a sidecar started that way logs at `INF` whatever level you passed. To change the sidecar's level, run it yourself with [`pear sidecar --log-level`](#pear-sidecar).
 
 ### `pear identity [command]`
 <VersionSection since="3.5.0" />
@@ -1249,15 +1275,41 @@ Output version information.
 --help|-h      Show help
 ```
 
-`--modules` lists every package in Pear's own bundled dependencies (`bare-*`, `hypercore-*`, `corestore`, and so on)—not the dependencies of your project.
+`--modules` lists every package in Pear's own bundled dependencies (`bare-*`, `hypercore-*`, `corestore`, and so on)—not the dependencies of your project. For just the platform version, see [`pear -v`](#pear-v).
+
+### `pear -v`
+
+<a name="pear-v"></a>
+
+Print the version of the Pear platform you are running and exit.
+
+```text
+pear -v
+```
+
+`-v` is a flag of `pear` itself, not of a subcommand, and it takes no argument. It prints a header with the platform's versioned link and its SemVer, a blank line, and one `Name=value` row for each part:
+
+```text
+pear://<fork>.<length>.<key> / v3.8.0
+
+Key=pear://<key>
+SemVer=3.8.0
+Fork=<fork>
+Length=<length>
+```
+
+- The header starts with the versioned link, `pear://<fork>.<length>.<key>`. If Pear has no fork or length to report, it starts with the plain key instead.
+- `Key` is the platform's `pear://` link, and `SemVer` is the release.
+- `Fork` and `Length` are the platform drive's fork and length, the two numbers that make up the versioned link. A row is left out when its value is unknown.
+- On a development install (the `PEAR_DEV_ROOT` environment variable is set), the header reads `<key> / v<version>`, `Path=<dev root>` replaces the `Key` row, and there are no `Fork` or `Length` rows.
+
+`pear --version` is not a command-line form: `-v` is the only spelling, and `pear -v --json` is rejected like any other unknown flag, because the root command has no `--json`. For machine-readable output, use [`pear versions --json`](#pear-versions). `pear make -v` is a different flag, one of [`pear make`](#pear-make), and prints the version of `pear-make`.
 
 ### `pear help [command]`
 
 <a name="pear-help"></a>
 
-View help for a command. With no argument, prints the full command overview.
-
-Relatedly, running `pear -v` (no command) prints platform version information: the platform key as a versioned `pear://<fork>.<length>.<key>` link where available, plus the SemVer—or the dev root path on development installs. `pear -v` does not itself accept `--json`; for the machine-readable equivalent use [`pear versions --json`](#pear-versions) instead.
+View help for a command. With no argument, prints the full command overview. To print version information instead, see [`pear -v`](#pear-v).
 
 ## Removed without a direct replacement
 
@@ -1305,5 +1357,6 @@ To scaffold a project, clone the official template instead—[`holepunchto/hello
 - [Manage installed applications](/pear/how-to/manage-installed-applications)—resetting and inspecting installed apps.
 - [Distribute as a binary](/pear/how-to/operate-an-app/build-and-package/distribute-as-binary)—packaging a release built from these commands.
 - [Pear OTA reference](/pear/reference/pear/runtime)—the `pear-runtime` library that replaces `pear run`.
+- [pear-make reference](/pear/reference/pear/pear-make)—the CLI that `pear make` installs and runs.
 - [Blind peering](/p2p/explanation/blind-peering)—the concept behind `pear blind-peer` and `pear seed --blind-peer`.
 - [Peer-to-peer, demystified](/p2p/explanation/peer-to-peer-demystified)—hole punching and the relay paths `pear blind-relay` and `--relay` provide as a fallback.

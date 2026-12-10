@@ -43,4 +43,5 @@ On-device AI terminal template (hello-pear-qvac-tui):
 https://docs.pears.com/p2p/getting-started/from-a-template/start-from-hello-pear-qvac-tui/
 Standalone CLI executable with `pear make` (Pear 3.7.0 and later):
 https://docs.pears.com/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable/
+`pear-make` CLI reference: https://docs.pears.com/pear/reference/pear/pear-make/
 Configuration reference: https://docs.pears.com/pear/reference/pear/configuration/
