@@ -1,0 +1,43 @@
+---
+title: "How a HyperDHT node becomes persistent"
+description: "Why a new HyperDHT node starts ephemeral, what the reachability check tests, how long it takes, and why a network of your own needs a persistent node besides the bootstrap node."
+docType: explanation
+product: p2p
+schemaType: WebPage
+---
+
+By default a [HyperDHT](/p2p/reference/building-blocks/hyperdht) node joins the public DHT through the Holepunch bootstrap nodes, which are served on behalf of the commons. A network of your own has no such help. You start the bootstrap node, and every other node has to qualify before the network treats it as part of its routing tables. This page explains how a node qualifies, so you know what to wait for. To set one up, see [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network).
+
+## Ephemeral and persistent nodes
+
+A new node starts as **ephemeral**. It can look up peers and open connections, but other nodes don't add it to their routing tables. A **persistent** node joins the routing tables of other nodes, so other nodes must be able to reach it.
+
+A network needs at least one persistent node besides the bootstrap node to be fully operational. [`DHT.bootstrapper()`](/p2p/reference/building-blocks/hyperdht#node--dhtbootstrapperport-host-options) starts the bootstrap node as persistent, so it never waits. Every other node waits, unless you [skip the wait](#skipping-the-wait).
+
+## The wait
+
+After at least 20 minutes online and reachable, a node becomes persistent. It then joins the routing tables of other nodes and emits [`'persistent'`](/p2p/reference/building-blocks/hyperdht#node-state). Until then [`node.ephemeral`](/p2p/reference/building-blocks/hyperdht#nodeephemeral) is `true`.
+
+The 20 minutes are counted by [`dht-rpc`](https://github.com/holepunchto/dht-rpc), the layer HyperDHT builds on, as 240 ticks of 5 seconds that start once the node has bootstrapped. The HyperDHT README says to wait about 30 minutes, which leaves room for the bootstrap and the reachability check that follows.
+
+## What reachable means
+
+When the 20 minutes are up, the node asks other nodes in the network to send it a message on its server socket. It then compares the address and port they saw with its own. It passes if the replies come back and the public address and port are consistent, so the node needs a stable public address and an open port. A node on a home connection, behind a firewall or a router that doesn't forward the port, usually stays ephemeral.
+
+The check runs once for each public address. A node that doesn't pass is not checked again until its public address changes or the computer wakes from sleep, so open the port and restart the node instead of waiting.
+
+## When a node goes back to ephemeral
+
+A persistent node whose computer sleeps goes back to ephemeral, emits [`'ephemeral'`](/p2p/reference/building-blocks/hyperdht#node-state), and waits about an hour before it checks again.
+
+## Skipping the wait
+
+A brand new network has nobody to wait with, so you can force the first persistent node. Setting [`ephemeral: false`](/p2p/reference/building-blocks/hyperdht#hyperdhtoptions) skips the adaptive period, and the node emits `'persistent'` during bootstrap as long as it is reachable. `DHT.bootstrapper()` already does this for the bootstrap node.
+
+Use `ephemeral: false` only for the node or nodes that seed a new network. Don't use it for nodes that run your app, or you can damage the network's health. If someone later wants to provide more persistent nodes, they wait for their nodes to become persistent on their own.
+
+## See also
+
+- [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network)—start a bootstrap node and the first persistent node.
+- [HyperDHT](/p2p/reference/building-blocks/hyperdht)—the `ephemeral` option, `node.ephemeral` and the lifecycle events.
+- [Peer-to-peer, demystified](/p2p/explanation/peer-to-peer-demystified)—where the DHT sits among hole punching, discovery and the rest of the stack.

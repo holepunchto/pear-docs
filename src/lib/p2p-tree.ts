@@ -104,6 +104,11 @@ export const p2pTree: Node[] = [
       },
       {
         type: 'page',
+        name: 'How a HyperDHT node becomes persistent',
+        url: '/p2p/explanation/how-a-dht-node-becomes-persistent',
+      },
+      {
+        type: 'page',
         name: 'From append-only logs to files',
         url: '/p2p/explanation/from-logs-to-files',
       },
@@ -138,6 +143,11 @@ export const p2pTree: Node[] = [
             type: 'page',
             name: 'Relay connections through a blind relay',
             url: '/p2p/how-to/connect-to-peers/relay-connections-through-a-blind-relay',
+          },
+          {
+            type: 'page',
+            name: 'Run your own DHT network',
+            url: '/p2p/how-to/connect-to-peers/run-your-own-dht-network',
           },
         ],
       },
