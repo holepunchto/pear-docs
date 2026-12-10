@@ -1,8 +1,8 @@
 # bare-mobile-doctor (documentation snapshot)
 
 Vendored from [holepunchto/bare-mobile-doctor](https://github.com/holepunchto/bare-mobile-doctor),
-branch **`main`**, at commit `e737f5f`
-([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/e737f5fa59570a2ecda5ed492b89f2c52ee63433)).
+branch **`main`**, at commit `a1a3a02`
+([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/a1a3a02aa49ec372dc24b1a51cafa5381ffafdca)).
 Apache-2.0, Copyright 2025 Holepunch Inc (see upstream `LICENSE` and `NOTICE`).
 
 Upstream has since renamed the repository to `holepunchto/bare-native-doctor` (its `package.json` name changed to match). This snapshot keeps the old directory name, but `package.json` is copied as-is, so its package name is `bare-native-doctor`. The guide links rely on GitHub redirecting the old repository URL.
@@ -27,9 +27,9 @@ until upstream moves to `bare-link` 5:
   are `ios-arm64`, `ios-arm64-simulator` and `ios-x64-simulator`, the Android hosts `android-arm`,
   `android-arm64`, `android-ia32` and `android-x64`, which are the hosts of the old `ios` and
   `android` presets.
-- `package.json` depends on `bare-link` `^5.0.0` instead of `^4.0.1`. Its `build:*` scripts and
-  `bare-build` `^1.7.0` are upstream's: they read `native/build.js`, which this snapshot does not
-  vendor, so they were not migrated to bare-build 2.
+- `package.json` depends on `bare-link` `^5.0.0` instead of `^4.0.1`. Its `dev:*`, `build:*` and
+  `native:*` scripts are upstream's: they call `bark` for the native app under `native/`, which
+  this snapshot does not vendor, so they were not tried here.
 
 This is a partial, documentation-only snapshot, so it is not runnable on its own: the rest of the
 app (other screens, assets, native projects) stays upstream. It needs two physical phones and a
