@@ -1,0 +1,346 @@
+---
+title: "gip-remote"
+description: "Git repository database on Hyperbee2 and HyperDB: push and fetch Git objects, read a branch as a drive, pin a version, and write objects back to a .git directory."
+upstreamVersion: "2.4.0"
+seoTitle: "gip-remote: Store Git Repositories on a Hypercore"
+docType: reference
+product: p2p
+schemaType: APIReference
+---
+
+<Status level="experimental" />
+
+[`gip-remote`](https://github.com/holepunchto/gip-remote) stores a Git repository in a [HyperDB](/p2p/reference/building-blocks/hyperdb) database on a [`hyperbee2`](https://github.com/holepunchto/hyperbee2) tree, so the repository replicates like any other [Hypercore](/p2p/reference/building-blocks/hypercore). It keeps Git objects, branches, tags, and `HEAD`, indexes each branch's files so a branch can be read as a drive, and writes objects back into a `.git` directory. A versioned `git+pear://` link opens the repository pinned at a position in its log. It is the database behind [Gip](/p2p/reference/tools/gip), the `git+pear://` remote helper.
+
+`gip-remote` does not manage networking. Replicate the [Corestore](/p2p/reference/helpers/corestore) you give it over your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) connections, and register `remote.core` with [blind-peering](/p2p/reference/helpers/blind-peering) yourself if you want blind peers to keep it available.
+
+<Callout type="warn">
+The upstream README describes the 2.4.0 code, which is also what `main` holds, but it disagrees with the code in four places. This page follows the code.
+
+- The README imports `toDisk` from `gip-remote/lib/git`, which the package's `exports` map rejects with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Use `gip-remote/git`.
+- The README's API section documents `new Remote(opts)` with `opts.store`, `opts.swarm`, and `opts.key`. The constructor is `new Remote(store, link[, opts])`, as in the README's usage section, and `opts` has only `timeout`.
+- The README lists the methods that throw on a pinned remote without [`deleteRef()`](#await-remotedeleterefref-opts), which doesn't check the pin.
+- `index.d.ts` declares `toDisk` as an export of `gip-remote` and a `blind` option for the constructor. The package root doesn't export `toDisk`, and `blind` is ignored.
+</Callout>
+
+## Install
+
+```sh
+npm i gip-remote
+```
+
+## Quickstart
+
+```js
+const Corestore = require('corestore')
+const Hyperswarm = require('hyperswarm')
+const { Remote } = require('gip-remote')
+const { toDisk } = require('gip-remote/git')
+
+const store = new Corestore('./storage')
+const swarm = new Hyperswarm()
+swarm.on('connection', (conn) => store.replicate(conn))
+
+// A new, writable repository named my-repo
+const remote = new Remote(store.namespace('my-repo'), 'my-repo')
+await remote.ready()
+await swarm.join(remote.discoveryKey).flushed() // announce before you share the URL
+
+// objects: Map of oid -> { type, size, data }, every object the commit reaches
+await remote.push('main', commitOid, objects)
+console.log(remote.url) // git+pear://<key>/my-repo
+
+// Read the branch as a drive
+const drive = await remote.toDrive('main')
+console.log((await drive.get('/README.md')).toString())
+
+// Write the branch into an existing repository's .git directory
+const fetched = await remote.getRefObjects(commitOid)
+await toDisk({
+  gitDir: './checkout/.git',
+  objects: fetched,
+  refs: { 'refs/heads/main': commitOid },
+  head: 'main'
+})
+```
+
+`data` is an object's content without the Git header, as `git cat-file <type> <oid>` prints it, and `size` is its length in bytes.
+
+## Exports
+
+| Import | Exports |
+| --- | --- |
+| `gip-remote` | `Remote`, `RemoteDrive`, `GitPearLink`, `parseCommit`, `walkTree` |
+| `gip-remote/git` | `toDisk`, `parseCommit`, `parseTag`, `walkTree`, `treeEntries`, `isUnsafeName`, `objectLinks` |
+| `gip-remote/schema/hyperdb` | The HyperDB definition the database uses |
+| `gip-remote/schema/hyperschema` | The Hyperschema the database uses |
+
+## API Reference
+
+### Constructor and lifecycle
+
+#### `new Remote(store, link[, opts])`
+
+Create a remote. `store` is a [Corestore](/p2p/reference/helpers/corestore) or a namespace of one. The remote closes whatever store it is given when it closes, so pass a session or namespace if you use the store elsewhere.
+
+`link` selects the repository:
+
+- A name such as `'my-repo'` opens the core named `my-repo` in `store`. A new name creates a new, writable repository.
+- A `git+pear://` URL string opens the repository with that key. The name comes from the URL path. Without a `<fork>.<length>.` prefix the remote follows the repository's latest state. With one it is [pinned](#pinned-remotes). The remote is writable only if `store` holds the key's secret key, which means the repository was created with this store.
+- `{ name, key }` opens the repository with that key under that name. Add `fork` and `length` to pin it.
+- A link already parsed by [`GitPearLink.parse()`](#gitpearlink) works like the URL string.
+
+`opts`:
+
+- `timeout`: how long [`waitForPeers()`](#await-remotewaitforpeers) waits, in milliseconds.
+  Default: `240000`
+
+#### `await remote.ready()`
+
+Open the database. Call it before anything else. On a pinned remote it also checks that the log reaches the pin; see [Pinned remotes](#pinned-remotes).
+
+#### `await remote.close()`
+
+Close the database and the store passed to the constructor.
+
+### Pinned remotes
+
+A versioned link, `git+pear://<fork>.<length>.<key>/<name>`, opens a pinned remote: a read-only view of the repository at one position in its append-only log, where `fork` is the truncation count and `length` the block count. A position in a signed log always resolves to the same bytes, whichever peer has them.
+
+```js
+const pinned = new Remote(store.session(), 'git+pear://0.42.<key>/my-repo')
+await pinned.ready()
+
+pinned.pinned // true
+pinned.version // { fork: 0, length: 42 }
+```
+
+- A ref pushed after the pin isn't there. A branch that was force-moved, or a tag that was moved, after the pin still resolves to what it pointed at.
+- Blocks arrive lazily, and nothing past the pin is fetched.
+- [`update()`](#await-remoteupdate) does nothing.
+- `push()`, `pushRef()`, `setHead()`, `deleteBranch()`, and `deleteTag()` throw `Cannot <action>: remote is pinned to <fork>.<length>`, where `<action>` is `push`, `set head`, `delete branch`, or `delete tag`. [`deleteRef()`](#await-remotedeleterefref-opts) doesn't check the pin: on a store that holds the repository's secret key it deletes the ref and appends to the log.
+
+`ready()` rejects a version the log can't satisfy, with `Fork mismatch: pinned to fork <fork>, log is at fork <fork>` or `Version not available: pinned to <fork>.<length>, log is <fork>.<length>`. Replicate the log before you open a pin:
+
+```js
+const core = store.get({ key })
+await core.ready()
+await core.update({ wait: true })
+
+const pinned = new Remote(store.session(), link)
+await pinned.ready() // throws on a fork mismatch or a missing length
+```
+
+### Properties
+
+#### `remote.name`
+
+The repository name.
+
+#### `remote.core`
+
+The Hypercore underneath. Pass it to blind-peering, or read its `length`, `fork`, and `peers`.
+
+#### `remote.key`
+
+The core's public key, a 32-byte buffer.
+
+#### `remote.discoveryKey`
+
+The core's discovery key. Join it on Hyperswarm to find peers for this repository.
+
+#### `remote.availablePeers`
+
+The number of peers the core is connected to.
+
+#### `remote.url`
+
+The remote's own link, with the key z32-encoded: `git+pear://<key>/<name>` while it follows the latest state, and `git+pear://<fork>.<length>.<key>/<name>` when it is pinned. For the versioned link of a remote that isn't pinned, build it from `remote.core.fork` and `remote.core.length`.
+
+#### `remote.version`
+
+`{ fork, length }` for a pinned remote, otherwise `null`.
+
+#### `remote.pinned`
+
+`true` if the remote is [pinned](#pinned-remotes).
+
+### Pushing
+
+#### `await remote.push(name, oid, objects[, opts])`
+
+[`pushRef()`](#await-remotepushrefref-oid-objects-opts) by short name. `name` is a branch name such as `main`, or `tags/<name>` for a tag.
+
+#### `await remote.pushRef(ref, oid, objects[, opts])`
+
+Store `objects` and point `ref` at `oid`.
+
+- `ref` is a full ref name, `refs/heads/<name>` or `refs/tags/<name>`. Any other namespace is rejected with `UNSUPPORTED_REF`.
+- `oid` must be a commit for a branch, otherwise the push throws `Expected commit, got <type>: <oid>`. A tag can point at any object.
+- `objects` is a `Map` from oid to `{ type, size, data }`, or an iterable or async iterable of `{ oid, type, size, data }`. It only needs the objects the remote doesn't have yet. A blob can have `chunks`, an async iterable of buffers, in place of `data`, and it is stored piece by piece, never held whole.
+- Objects are written as they arrive, a bounded batch at a time, so an async iterable is pushed in bounded memory. Everything the pushed objects link to must be in the push or already in the store, or the push throws `MISSING_OBJECTS`.
+- `opts.expect` is a compare-and-swap check on the ref. `null` means the ref must not exist yet, an oid means it must be at that oid, and leaving it out means no check. A mismatch throws `STALE_REF`.
+
+Without `opts.expect`, a push overwrites the branch or tag; there is no fast-forward check. A final small transaction checks `expect` and moves the ref, so the ref is always either where it was or at `oid` with everything `oid` reaches. A push that fails or is killed leaves at most objects that no ref points at, and the next push reuses them. Pushes on one remote run one at a time.
+
+A push to a branch also indexes the commit's files, which [`toDrive()`](#await-remotetodrivename) reads. The index of a very large change is written in several transactions after the ref has moved, and until the last one lands `toDrive()` serves the branch from its tree. A tag isn't indexed, and `toDrive()` reads its tree directly.
+
+The first branch pushed becomes `HEAD`. Until the remote is closed, a push of `main`, else `master`, takes `HEAD` over from that default. A `HEAD` set with [`setHead()`](#await-remotesetheadbranch) stays.
+
+The returned promise rejects with an error whose `code` is one of:
+
+| `code` | Thrown when | Properties |
+| --- | --- | --- |
+| `STALE_REF` | The ref isn't where `opts.expect` says. The message is `Stale ref: expected <oid or null>, found <oid or null>`. | `err.expected`, `err.actual` |
+| `UNSUPPORTED_REF` | `ref` is outside `refs/heads/` and `refs/tags/`. | |
+| `MISSING_OBJECTS` | `oid`, or something an object in the push links to, is in neither the push nor the store, as in a push from a shallow clone. The message is `Missing objects: <oid>, ...`, with the first three oids and then `and <n> more`. | `err.missing`, every missing oid |
+| `DELETE_HEAD` | [`deleteRef()`](#await-remotedeleterefref-opts) on the head branch. | |
+
+#### `await remote.deleteRef(ref[, opts])`
+
+Delete a branch or tag by full ref name. Returns `true` if the ref existed and `false` if it didn't. `opts.expect` works as in [`pushRef()`](#await-remotepushrefref-oid-objects-opts). Rejects with `DELETE_HEAD` for the head branch.
+
+#### `await remote.deleteBranch(name)`
+
+Delete a branch and its file index by short name, the head branch included. Returns `true` if the branch existed, `false` if it didn't. If it was the head branch, [`getHead()`](#await-remotegethead) still returns its name until you call [`setHead()`](#await-remotesetheadbranch), and [`getAllRefs()`](#await-remotegetallrefs) has no `HEAD` entry.
+
+#### `await remote.deleteTag(name)`
+
+Delete a tag by short name. Returns `true` if the tag existed, `false` if it didn't.
+
+### Reading refs and objects
+
+#### `await remote.getHead()`
+
+The branch name `HEAD` points at, or `null`.
+
+#### `await remote.setHead(branch)`
+
+Point `HEAD` at `branch`.
+
+#### `await remote.getAllRefs()`
+
+Every ref, as an array of `{ ref, oid }`. `ref` is a full name, such as `refs/heads/main` or `refs/tags/v1.0.0`. An annotated tag also has `peeled`, the oid of the object it finally points at. When `HEAD` is set and its branch exists, the array starts with `{ ref: 'HEAD', symref: 'refs/heads/<branch>', oid }`.
+
+#### `await remote.getBranchRef(branch)`
+
+`{ ref, oid }` for one branch, or `null`.
+
+#### `await remote.getObject(oid)`
+
+One object as `{ oid, type, size, data }`, or `null`. Large objects are reassembled from their chunks.
+
+#### `await remote.getRefObjects(oid[, onLoad][, opts])`
+
+Every object reachable from `oid`, as an array of `{ id, oid, type, size, data }`, where `id` is the oid. `oid` must be the tip of a branch or tag, and for an annotated tag that is the tag object's oid; any other oid returns `[]`. Large blobs are joined into `data`. The result has what [`toDisk()`](#await-todiskopts) takes.
+
+- `onLoad(size)` is called once per object as it is read.
+- `opts.seen` is a `Set` of oids to leave out. The oids returned are added to it, so sharing one set across calls walks shared history once.
+
+#### `for await (const obj of remote.refObjects(oid[, opts]))`
+
+[`getRefObjects()`](#await-remotegetrefobjectsoid-onload-opts) as an async iterator. It yields each object as the walk reaches it and keeps only the oids it has seen in memory. A blob over 8 MiB has `data: null` and `chunks`, an async iterable of its buffers. [`pushRef()`](#await-remotepushrefref-oid-objects-opts) and [`toDisk()`](#await-todiskopts) both take objects of that shape, so a fetch can be piped into either. `opts.seen` works as in `getRefObjects()`.
+
+### Drives
+
+#### `await remote.toDrive(name)`
+
+A read-only drive over the files of a branch or tag. `name` is a full ref name, or a short name: the branch of that name, else the tag. Returns `null` if there is no such ref, or if it is a tag of something other than a commit. The drive works with [Mirrordrive](/p2p/reference/helpers/mirrordrive), so you can mirror a branch into a [Localdrive](/p2p/reference/helpers/localdrive) or a [Hyperdrive](/p2p/reference/building-blocks/hyperdrive). Paths start with `/`.
+
+Tree entries whose names aren't safe as paths, which are `.git` in any case, `.`, `..`, and names with a slash or backslash, are stored and fetched like any other object but left out of the drive.
+
+| Method | Returns |
+| --- | --- |
+| `await drive.entry(path)` | The entry `{ key, value: { executable, linkname: null, blob: { blockOffset, blockLength, byteOffset, byteLength }, metadata: null } }`, or `null`. Only `byteLength`, the file's size, is filled in. |
+| `await drive.get(path)` | The file's content as a buffer, or `null` |
+| `drive.createReadStream(path)` | A readable stream of the file's content |
+| `drive.list(folder[, { ignore }])` | A readable stream of every entry under `folder`, at any depth. `ignore(path)` returning `true` skips a path. |
+| `drive.readdir(folder)` | A readable stream of the names directly in `folder` |
+| `drive.mirror(out[, opts])` | A [`MirrorDrive`](/p2p/reference/helpers/mirrordrive) from this drive to `out` |
+
+```js
+const Localdrive = require('localdrive')
+
+const drive = await remote.toDrive('main')
+const mirror = drive.mirror(new Localdrive('./checkout'))
+await mirror.done()
+```
+
+### Peers
+
+#### `await remote.update()`
+
+Update the database to the latest length known from connected peers. Does nothing on a [pinned](#pinned-remotes) remote.
+
+#### `await remote.waitForPeers()`
+
+Wait until the core has at least one peer, then update. Rejects with `Timeout waiting for peers after <timeout>ms` once [`opts.timeout`](#new-remotestore-link-opts) passes, or with `Remote closed while waiting for peers` if the remote closes first.
+
+### Writing to disk
+
+#### `await toDisk(opts)`
+
+Import from `gip-remote/git`. Write Git objects, refs, and `HEAD` into a repository's `.git` directory. Each file is written under a temporary name and renamed into place. Fewer than 100 objects are written loose, and 100 or more as one pack with no deltas, written as the objects arrive.
+
+- `gitDir`: the git directory itself. It can be `repo/.git`, a bare repository, a linked worktree's git directory, or a `.git` file that points at one. Required.
+- `objects`: a non-empty array, iterable, or async iterable of `{ type, id, size, data }`, such as the result of [`getRefObjects()`](#await-remotegetrefobjectsoid-onload-opts) or the stream from [`refObjects()`](#for-await-const-obj-of-remoterefobjectsoid-opts). `oid` is read when there is no `id`, and an object can have `chunks` in place of `data`. An array can hold an object twice, but a stream must not repeat one. Required. An object whose hash isn't `id` throws `OID mismatch`.
+- `refs`: an object mapping ref names to oids, for example `{ 'refs/heads/main': oid }`. Existing refs are overwritten.
+- `head`: a branch name to point `HEAD` at.
+- `objectFormat`: only `'sha1'` is supported.
+  Default: `'sha1'`
+- `verifySizes`: check that each `data` is `size` bytes long, and throw `Size mismatch` if not.
+  Default: `true`
+- `fs`: a promise-based `fs` module to write through.
+  Default: the platform's `fs.promises`
+
+Other errors are `gitDir is required`, `No objects supplied.`, and `Only sha1 is supported`.
+
+<Callout type="warn">
+On Node.js, an object with `chunks` is written into a pack that Git can't read: `git fsck` reports `inflate: data stream error (incorrect data check)`, and a checkout fails with `packed object <oid> is corrupt`. The same call produced a valid pack on Bare. `refObjects()` only returns `chunks` for blobs over 8 MiB, but a `chunks` object you pass yourself is affected at any size. `data` objects, and `getRefObjects()` results, are not.
+</Callout>
+
+### Links
+
+#### `GitPearLink`
+
+Parse and serialize `git+pear://` URLs. A link that doesn't start with `git+pear:` is handled as a plain `pear://` link.
+
+- `GitPearLink.parse(link)` returns `{ protocol, origin, pathname, drive: { key, length, fork } }`, with `drive.key` a 32-byte buffer. For `git+pear://0.5.<key>/my-repo`, `drive.fork` is `0`, `drive.length` is `5`, and `pathname` is `/my-repo`. Without a `<fork>.<length>.` prefix, `drive.length` is `-1` and `drive.fork` is `null`.
+- `GitPearLink.serialize(parsed)` turns a parsed link back into a string.
+
+### Git object helpers
+
+#### `parseCommit(data)`
+
+Parse a commit object's content into `{ tree, parents, author, timestamp, message }`. Also exported from `gip-remote/git`.
+
+#### `parseTag(data)`
+
+Import from `gip-remote/git`. Parse an annotated tag object's content into `{ object, type, tag, tagger, timestamp, message }`.
+
+#### `walkTree(objects, treeOid, prefix[, missing])`
+
+List the files under a tree, as an array of `{ path, oid, mode, size }`. `objects` is a `Map` from oid to `{ type, size, data }`. A sub-tree that isn't in `objects` is skipped, and its oid is added to `missing` if you pass an array. `size` is `0` for a blob that isn't in `objects`. Entries with names that aren't safe as paths are left out. Also exported from `gip-remote/git`.
+
+#### `treeEntries(data)`
+
+Import from `gip-remote/git`. The entries of one tree object, as an array of `{ mode, path, oid, type }`, where `type` is `blob`, `tree`, or `commit` for a submodule.
+
+#### `isUnsafeName(name)`
+
+Import from `gip-remote/git`. `true` for a name that can't become a path: an empty name, `.`, `..`, `.git` in any case, or a name with a slash or backslash.
+
+#### `objectLinks(obj)`
+
+Import from `gip-remote/git`. The oids an object links to, which a clone needs: a commit's tree and parents, a tag's object, and a tree's entries other than submodule commits. `obj` is `{ type, data }`.
+
+## Storage format
+
+Object content is stored deflated, unless deflating doesn't make it smaller. An object larger than 8 MiB is split into 8 MiB chunks, each deflated on its own, so that no Hypercore block goes over its size limit. [`getObject()`](#await-remotegetobjectoid) and [`getRefObjects()`](#await-remotegetrefobjectsoid-onload-opts) inflate and reassemble objects, so callers always get the original content. A repository written by 2.2.0 opens with 2.4.0, and you can push to it.
+
+## See also
+
+- [Gip](/p2p/reference/tools/gip)—the CLI and Git remote helper built on this library.
+- [HyperDB](/p2p/reference/building-blocks/hyperdb)—the database layer, opened here with `HyperDB.bee2()` on a [`hyperbee2`](https://github.com/holepunchto/hyperbee2) tree. `hyperbee2` is a separate package from [Hyperbee](/p2p/reference/building-blocks/hyperbee).
+- [Mirrordrive](/p2p/reference/helpers/mirrordrive)—copies a branch's drive to another drive.
+- [blind-peering](/p2p/reference/helpers/blind-peering)—keeps `remote.core` available when you are offline.

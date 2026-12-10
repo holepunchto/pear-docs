@@ -1,0 +1,203 @@
+---
+title: "bare-animation-frame"
+description: "The HTML animation frame API for native apps built with Bare"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.0"
+---
+
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-animation-frame`](https://github.com/holepunchto/bare-animation-frame) — The `requestAnimationFrame()` API of the HTML specification for native apps built with Bare. Callbacks run once, before the next frame is laid out and drawn, and are timed by the frames of the platform itself.
+
+```sh
+npm i bare-animation-frame
+```
+
+## Usage
+
+```js
+const { requestAnimationFrame } = require('bare-animation-frame')
+
+requestAnimationFrame((time) => {
+  // Changes made here are part of the next frame.
+})
+```
+
+`requestAnimationFrame()` returns a request, which can be taken back with `cancel()` or `cancelAnimationFrame()` until its callback has been called, or with `using` at the end of its scope:
+
+```js
+using frame = requestAnimationFrame(callback)
+```
+
+Without a callback, `requestAnimationFrame()` returns a promise that resolves with the time instead:
+
+```js
+const time = await requestAnimationFrame()
+```
+
+Both forms take an `AbortSignal` to take the request back once the signal is aborted, which rejects a promise with the reason of the signal:
+
+```js
+const controller = new AbortController()
+
+requestAnimationFrame(callback, { signal: controller.signal })
+
+await requestAnimationFrame({ signal: controller.signal })
+```
+
+To wait until changes already made have been laid out and drawn, use `afterAnimationFrame()`, which requests a frame from within a frame and returns a request or a promise like `requestAnimationFrame()` does:
+
+```js
+const { afterAnimationFrame } = require('bare-animation-frame')
+
+await afterAnimationFrame()
+```
+
+Frames can also follow a specific target, such as a window on another screen:
+
+```js
+const AnimationFrameProvider = require('bare-animation-frame')
+
+const { requestAnimationFrame, cancelAnimationFrame, afterAnimationFrame } =
+  new AnimationFrameProvider(window)
+```
+
+## API
+
+### AnimationFrameProvider
+
+The animation frame callbacks of a single target, as the `AnimationFrameProvider` of the HTML specification. On Apple, frames follow `target` if given, which is a view, window or screen. On linux, they follow `target` if given, which is a realized widget. Elsewhere, `target` is ignored.
+
+#### `new AnimationFrameProvider(target?: unknown)`
+
+Without `target`, frames follow the main screen on Apple and the active window of the application on Linux.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `target?` | `unknown` | — | — |
+
+#### `afterAnimationFrame`
+
+```ts
+afterAnimationFrame(callback: (time: number) => void, opts?: AnimationFrameOptions): AnimationFrameRequest
+afterAnimationFrame(opts?: AnimationFrameOptions): Promise<number>
+```
+
+Call `callback` once every change made before the call has been laid out and drawn, by requesting a frame from within a frame. It is called with the time that the frame after started.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `callback` | `(time: number) => void` | — | — |
+| `opts?` | [`AnimationFrameOptions`](#animationframeoptions) | — | — |
+
+#### `AnimationFrameProvider.afterAnimationFrame`
+
+```ts
+AnimationFrameProvider.afterAnimationFrame(callback: (time: number) => void, opts?: AnimationFrameOptions): AnimationFrameRequest
+AnimationFrameProvider.afterAnimationFrame(opts?: AnimationFrameOptions): Promise<number>
+```
+
+`afterAnimationFrame()` of the default provider.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `callback` | `(time: number) => void` | — | — |
+| `opts?` | [`AnimationFrameOptions`](#animationframeoptions) | — | — |
+
+#### `AnimationFrameProvider.cancelAnimationFrame(request: AnimationFrameRequest): void`
+
+`cancelAnimationFrame()` of the default provider.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `request` | [`AnimationFrameRequest`](#animationframerequest) | — | — |
+
+#### `AnimationFrameProvider.requestAnimationFrame`
+
+```ts
+AnimationFrameProvider.requestAnimationFrame(callback: (time: number) => void, opts?: AnimationFrameOptions): AnimationFrameRequest
+AnimationFrameProvider.requestAnimationFrame(opts?: AnimationFrameOptions): Promise<number>
+```
+
+`requestAnimationFrame()` of the default provider, which has no target.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `callback` | `(time: number) => void` | — | — |
+| `opts?` | [`AnimationFrameOptions`](#animationframeoptions) | — | — |
+
+#### `cancelAnimationFrame(request: AnimationFrameRequest): void`
+
+Take back a request whose callback has not been called yet, as `request.cancel()` does.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `request` | [`AnimationFrameRequest`](#animationframerequest) | — | — |
+
+#### `requestAnimationFrame`
+
+```ts
+requestAnimationFrame(callback: (time: number) => void, opts?: AnimationFrameOptions): AnimationFrameRequest
+requestAnimationFrame(opts?: AnimationFrameOptions): Promise<number>
+```
+
+Call `callback` once, before the next frame is laid out and drawn, with the time the frame started in milliseconds, as read from `bare-hrtime`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `callback` | `(time: number) => void` | — | — |
+| `opts?` | [`AnimationFrameOptions`](#animationframeoptions) | — | — |
+
+### Types
+
+#### `AnimationFrameOptions`
+
+```ts
+interface AnimationFrameOptions {
+  signal?: AbortSignal
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `signal?` | `AbortSignal` | Take back the request once `signal` is aborted. A promise is then rejected with the reason that `signal` was aborted with. |
+
+#### `AnimationFrameRequest`
+
+```ts
+interface AnimationFrameRequest {
+  cancel(): void
+}
+```
+
+A requested frame, whose callback has yet to be called.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `cancel` | `cancel(): void` | Take back the request, unless its callback has already been called. |
+
+## See also
+
+- Builds on `bare-app-kit`, `bare-core-animation`, `bare-foundation`, `bare-gtk`, `bare-hrtime`, `bare-ndk`, and `bare-win-ui`.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

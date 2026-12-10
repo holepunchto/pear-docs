@@ -1,0 +1,135 @@
+---
+title: "bare-ggwave"
+description: "Data over sound for Bare, native ggwave bindings with custom protocols"
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.1.0"
+---
+
+<mark style={{ backgroundColor: '#8484ff', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>experimental</mark>
+
+[`bare-ggwave`](https://github.com/holepunchto/bare-ggwave) — Data over sound for Bare. Native bindings for [ggwave](https://github.com/ggerganov/ggwave), including custom protocols, for example an inaudible band. It is a native addon.
+
+<Callout type="warn">
+Upstream describes this module as a vibe coded experiment, built quickly with an AI assistant to explore an idea. Expect rough edges and breaking changes; it is not ready for production use.
+</Callout>
+
+```sh
+npm i bare-ggwave
+```
+
+## Usage
+
+```js
+const GGWave = require('bare-ggwave')
+
+const tx = new GGWave({ protocol: GGWave.protocols.AUDIBLE_FASTEST, payloadLength: 16 })
+const samples = tx.encode(payload) // Float32Array, mono, 48 kHz
+
+const rx = new GGWave({ protocol: GGWave.protocols.AUDIBLE_FASTEST, payloadLength: 16 })
+for (let i = 0; i < mic.length; i += rx.samplesPerFrame) {
+  const received = rx.decode(mic.subarray(i, i + rx.samplesPerFrame))
+  if (received) console.log('got', received)
+}
+```
+
+Define your own band before creating instances that use it:
+
+```js
+// 18.75 - 21.7 kHz, inaudible to most people
+GGWave.define(GGWave.protocols.CUSTOM_0, { freqStart: 400, framesPerTx: 3, bytesPerTx: 2 })
+```
+
+## API
+
+### GGWave
+
+Encodes data into audio samples and decodes audio samples back into data, with the protocol and sample rate it was created with.
+
+#### `GGWave`
+
+```ts
+new GGWave(opts?: {
+    sampleRate?: number
+    payloadLength?: number
+    protocol?: number
+    volume?: number
+  })
+```
+
+Create an encoder and decoder.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `opts?` | `{ sampleRate?: number; payloadLength?: number; protocol?: number; volume?: number }` | — | Options: `sampleRate` (default `48000`), `payloadLength` (`-1`, the default, for variable length, or `1` to `64` for fixed length frames without markers, which are faster), `protocol` (default `GGWave.protocols.AUDIBLE_FASTEST`, the protocol to send and receive) and `volume` (default `50`). |
+
+#### `decode(samples: Float32Array): Uint8Array | null`
+
+Feed float32 samples, a whole number of frames of `ggwave.samplesPerFrame`. Returns the payload once one has been received, otherwise `null`.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `samples` | `Float32Array` | — | — |
+
+#### `destroy(): void`
+
+Free the native instance now. An instance that is never destroyed is freed when it is garbage collected.
+
+#### `encode(payload: Uint8Array): Float32Array`
+
+Encode a payload to float32 mono samples.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `payload` | `Uint8Array` | — | — |
+
+#### `GGWave.define`
+
+```ts
+GGWave.define(id: number, opts: { freqStart: number; framesPerTx: number; bytesPerTx: number; extra?: number }): void
+```
+
+Define or redefine a protocol for instances created after. The band starts at `freqStart * sampleRate / 1024` Hz. Each symbol lasts `framesPerTx` frames of 1024 samples and carries `bytesPerTx` bytes. A band is about `bytesPerTx * 1.4` kHz wide.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `number` | — | — |
+| `opts` | `{ freqStart: number; framesPerTx: number; bytesPerTx: number; extra?: number }` | — | — |
+
+#### `GGWave.protocols: Record<string, number>`
+
+Protocol ids: `AUDIBLE_*`, `ULTRASOUND_*`, `DT_*`, `MT_*` (`NORMAL`, `FAST`, `FASTEST`) and `CUSTOM_0` - `CUSTOM_9`.
+
+#### `payloadLength: number`
+
+The length of a payload: `-1` for variable length, the default, or `1` to `64` for fixed length frames without markers, which are faster.
+
+#### `protocol: number`
+
+The protocol the instance sends and receives, one of `GGWave.protocols`. Defaults to `GGWave.protocols.AUDIBLE_FASTEST`.
+
+#### `receiving: boolean`
+
+Whether a transmission is currently being received (variable length mode).
+
+#### `sampleRate: number`
+
+The sample rate of the audio, in hertz. Defaults to `48000`.
+
+#### `samplesPerFrame: number`
+
+The number of samples in a frame: `1024`. `decode()` takes a whole number of frames.
+
+## See also
+
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

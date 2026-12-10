@@ -68,7 +68,18 @@ Use this method to generate the required keypair for DHT operations.
 
 #### `node = DHT.bootstrapper(port, host, [options])`
 
-If you want to run your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) network use this method to easily create a bootstrap node.
+If you want to run your own [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) network use this method to easily create a bootstrap node. See [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network) for the nodes the rest of the network needs.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `port` | `number` | The port to listen on. It must be open to joining nodes. |
+| `host` | `string` | The node's public IPv4 address. `0.0.0.0` and `::` are rejected. |
+| `options` | [`HyperDHTOptions`](#hyperdhtoptions) | Merged over the defaults, which are an empty `bootstrap` array, `ephemeral: false` and `firewalled: false`. |
+
+- Returns: `HyperDHT`
+- Throws: `Port is required`, `Host is required`, `Invalid host` or `Host must be a IPv4 address` if an argument is missing or not usable.
+
+The node is persistent from the start, so it never waits for the period described in [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent).
 
 #### `node.defaultKeyPair`
 
@@ -388,6 +399,38 @@ Observability counters, including `punches.tryLater` and `punches.tryLaterRelaye
 
 HyperDHT inherits additional lower-level RPC APIs from [`dht-rpc`](https://github.com/mafintosh/dht-rpc). Reach for those when you need custom queries beyond the keyed connection and record helpers above.
 
+### Node state
+
+#### `node.ephemeral`
+
+`true` until the node becomes persistent, then `false`. Listen for the change instead of polling it. A node that sleeps goes back to ephemeral. See [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent).
+
+- Type: `boolean`
+
+#### `node.on('persistent')`
+
+Emitted when the node becomes persistent and joins the routing tables of other nodes. The [`hyperdht`](/p2p/how-to/connect-to-peers/run-your-own-dht-network) command-line tool logs `Node #0 is persistent, joining remote routing tables` followed by the node's address.
+
+```js
+node.on('persistent', () => console.log('persistent at', node.address()))
+```
+
+#### `node.on('ephemeral')`
+
+Emitted when a persistent node goes back to ephemeral, for example after its computer wakes from sleep. It checks again after about an hour.
+
+#### `node.address()`
+
+The address of the node's socket.
+
+- Returns: `{ host, family, port }`, or `null` if it has no socket.
+
+While a node is firewalled, `port` is the port of its client socket, not the `port` you asked for.
+
+#### `await node.fullyBootstrapped()`
+
+Resolves when the node has finished bootstrapping.
+
 ## Types
 
 ### HyperDHTOptions
@@ -397,6 +440,7 @@ Options for creating a HyperDHT node.
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bootstrap` | [`Array<string>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array) | — | Bootstrap server addresses (`'host:port'`). Defaults to the Holepunch public bootstrap nodes. |
+| `ephemeral` | `boolean` | adaptive | Leave it out and the node adapts: it starts ephemeral and becomes persistent once it has been online long enough and is reachable. `false` makes it persistent from the start, and `true` keeps it ephemeral. See [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent). |
 | `keyPair` | [`{publicKey: Buffer, secretKey: Buffer}`](https://nodejs.org/api/buffer.html#class-buffer) | — | Default key pair used for `server.listen()` and `connect()`. |
 | `connectionKeepAlive` | `number\|false` | `5000` | Keep-alive interval in ms for all opened sockets. Set `false` to disable. |
 | `randomPunchInterval` | `number` | `20000` | Minimum ms between random holepunches. |
@@ -459,6 +503,9 @@ Coded errors this module can throw — catch them via `err.code`.
 - [Connect two peers by key with HyperDHT](/p2p/how-to/connect-to-peers/connect-two-peers-by-key-with-hyperdht)—step-by-step direct peer connection flow.
 - [Connect to many peers by topic with Hyperswarm](/p2p/how-to/connect-to-peers/connect-to-many-peers-by-topic-with-hyperswarm)—higher-level topic discovery and connection management.
 - [Hyperswarm](/p2p/reference/building-blocks/hyperswarm)—higher-level swarm abstraction built on HyperDHT.
+- [Run your own DHT network](/p2p/how-to/connect-to-peers/run-your-own-dht-network)—start a bootstrap node and the first persistent node.
+- [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent)—why a new node waits, and what the reachability check tests.
+- [`dht-rpc`](https://github.com/holepunchto/dht-rpc)—the layer HyperDHT extends, which decides when a node becomes persistent.
 - [Secretstream](/p2p/reference/helpers/secretstream)—the Noise-encrypted stream layer that wraps all HyperDHT connections.
 - [Hyperbeam](/p2p/reference/tools/hyperbeam)—one-to-one encrypted pipe CLI built on HyperDHT.
 - [Hypershell](/p2p/reference/tools/hypershell)—encrypted remote shell and file-copy tools built on HyperDHT.

@@ -1,0 +1,356 @@
+---
+title: "pear-electron"
+description: "Reference for pear-electron, the Pear v2 user-interface library for Electron: the runtime starter, the ui.app, ui.media, ui.Window and ui.View APIs, and the pear.gui options."
+seoTitle: "pear-electron: Pear UI Library for Electron"
+docType: reference
+product: pear
+schemaType: APIReference
+---
+
+# pear-electron
+
+[`pear-electron`](https://github.com/holepunchto/pear-electron) is the user-interface library for Electron apps that ran on the `pear run` platform. It starts a prebuilt Electron runtime from your app's entrypoint, and inside that runtime it exposes the `ui` API for windows, views, the tray, badges and media permissions.
+
+<Callout type="warn">
+
+**Legacy: Pear v2 only.** The upstream repository is archived and its last release is `1.7.28` (February 2026). That release depends on the Pear v2 stack (`pear-api`, `pear-state`, `pear-ipc`, `pear-run`) and on the `pear.pre` and `pear.assets` configuration, which Pear v3 no longer reads (see [`pear.pre`](/pear/reference/pear/configuration#pear-pre) and [`pear.assets`](/pear/reference/pear/configuration#pear-assets)). It does not work in a Pear v3 app.
+
+For a new Electron app, start from [hello-pear-electron](/p2p/getting-started/from-a-template/start-from-hello-pear-electron) and embed [Pear OTA](/pear/reference/pear/runtime). To move an existing `pear-electron` app, see [Migrate from pear run to Pear OTA](/pear/how-to/operate-an-app/migration).
+
+</Callout>
+
+This page documents `pear-electron@1.7.28`, checked against the published package. Two methods the upstream README lists, `runtime.ready()` and the `getMediaSourceId()` family, are not in that package and are left out here. The `ui.power` API exists only in the `1.9.0-rc.0` prerelease and is marked where it appears.
+
+## How it works
+
+`pear-electron` has two halves, and `require('pear-electron')` returns the one that fits where the code runs:
+
+- **In the app entrypoint** (a Bare process started by `pear run`), it returns the runtime starter, a class that spawns the prebuilt Electron runtime and opens your UI.
+- **Inside the Electron runtime** (your HTML and renderer scripts), it returns the `ui` API.
+
+Because both halves share one import specifier, the examples name the starter `Runtime` and the UI API `ui`. Swapping in another UI library then only means changing the two import specifiers.
+
+The `pear-electron/pre` script keeps the configuration in step with the package. Before an app runs from disk or is staged, it reads the `pear.gui.main` HTML file, finds its `<script src>` tags and adds them to `pear.stage.entrypoints`, then sets `pear.assets` to the runtime build pinned by the installed `pear-electron` version, unless the app declares its own `pear.assets`.
+
+## Install and configure
+
+```sh
+npm install pear-electron pear-bridge
+```
+
+Point `pear.pre` at the pre script. Set `pear.gui` options in the same object (see [`pear.gui` options](#peargui-options)).
+
+```json
+{
+  "pear": {
+    "pre": "pear-electron/pre",
+    "gui": {
+      "width": 800,
+      "height": 600
+    }
+  }
+}
+```
+
+Start the runtime from the app entrypoint. The runtime serves the UI through [`pear-bridge`](https://github.com/holepunchto/pear-bridge):
+
+```js
+import Runtime from 'pear-electron'
+import Bridge from 'pear-bridge'
+
+const runtime = new Runtime()
+
+const bridge = new Bridge()
+await bridge.ready()
+
+const pipe = await runtime.start({ bridge })
+Pear.teardown(() => pipe.end())
+```
+
+In the page that the runtime loads, import the UI API:
+
+```html
+<script src="./app.js" type="module"></script>
+```
+
+```js
+import ui from 'pear-electron'
+
+await ui.app.focus({ steal: true })
+```
+
+## Runtime API
+
+### new Runtime()
+
+Create a runtime starter. The constructor throws `ERR_INVALID_CONFIG` if `pear.assets.ui` or `pear.assets.ui.name` is missing, which is what `pear-electron/pre` sets for you.
+
+### runtime.start
+
+```js
+const pipe = await runtime.start([options])
+```
+
+Spawn the Electron runtime and open the UI. Resolves to the pipe connected to the runtime process. Keep the pipe and end it on teardown, as in the example above.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `bridge` | `<Bridge>` | A started [`pear-bridge`](https://github.com/holepunchto/pear-bridge) instance. Its address is passed to the runtime. |
+
+The runtime's exit code becomes `Pear.exitCode`.
+
+## User-interface API
+
+Everything below is on the default export of `pear-electron` inside the runtime. Methods that act on a window or view resolve to a `<Boolean>` that is `true` on success unless noted.
+
+### ui.app
+
+Controls for the current window or view.
+
+| Member | Resolves to | Description |
+| --- | --- | --- |
+| `ui.app.id` | | Identifier of the current window or view. |
+| `ui.app.parent` | `<Parent>` | The parent window or view, see [ui.app.parent](#uiappparent). |
+| `ui.app.focus([options])` | `<Boolean>` | Foreground the window. Option `steal` (default `false`) also takes input focus. |
+| `ui.app.blur()` | `<Boolean>` | Blur the window. |
+| `ui.app.show()` | `<Boolean>` | Show the window. |
+| `ui.app.hide()` | `<Boolean>` | Hide the window. |
+| `ui.app.minimize()` | `<Boolean>` | Minimize the window. |
+| `ui.app.maximize()` | `<Boolean>` | Maximize the window. |
+| `ui.app.fullscreen()` | `<Boolean>` | Enter fullscreen. |
+| `ui.app.restore()` | `<Boolean>` | Undo a minimize or maximize. |
+| `ui.app.close()` | `<Boolean>` | Close the window. |
+| `ui.app.quit()` | `<Boolean>` | Quit the application. |
+| `ui.app.dimensions([options])` | `<Object>` or `null` | Get or set the window bounds, see [dimensions](#dimensions). |
+| `ui.app.isVisible()` | `<Boolean>` | Whether the window is visible. |
+| `ui.app.isMinimized()` | `<Boolean>` | Whether the window is minimized. |
+| `ui.app.isMaximized()` | `<Boolean>` | Whether the window is maximized. |
+| `ui.app.isFullscreen()` | `<Boolean>` | Whether the window is fullscreen. |
+| `ui.app.find(options)` | `<Found>` | Search the page text, see [Find in page](#find-in-page). |
+| `ui.app.badge(count)` | `<Boolean>` | Set the dock or launcher badge, see [ui.app.badge](#uiappbadge). |
+| `ui.app.tray(options[, listener])` | `<Function>` | Add a tray icon, see [ui.app.tray](#uiapptray). |
+
+### ui.app.badge
+
+```js
+const success = await ui.app.badge(count)
+```
+
+Set the badge number for the application on Linux and macOS. `0` hides the badge. `null` shows a plain dot, on macOS only. `count` must be an integer or `null`, otherwise the call throws. Resolves to `true` if the call succeeded.
+
+### ui.app.tray
+
+```js
+const untray = await ui.app.tray(options[, listener])
+```
+
+Add a tray icon. Resolves to an `untray()` function that removes it. Calling `tray()` again removes the previous tray first.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `icon` | `<String>` | Path to the icon, relative to the project root. PNG or JPEG. Defaults to the Pear icon. |
+| `menu` | `<Object>` | Menu items. Each key is passed to `listener` when clicked and each value is the label. Defaults to `{ show: 'Show <app name>', quit: 'Quit' }`. |
+| `os` | `<Object>` | Which platforms show the tray, keyed by `process.platform` (`win32`, `linux`, `darwin`). Defaults to all three. |
+
+`listener(key)` runs when a menu item or the tray icon is clicked. `key` is the menu key, or `'click'` for the icon. Without a `listener`, `'click'` and `'show'` show and focus the window and `'quit'` quits.
+
+Set [`pear.gui.closeHides`](#peargui-options) to `true` when you use a tray.
+
+<Callout type="warn">
+
+Linux tray support varies. When it does not work and `closeHides` is on, closing the window hides the app with no way to bring it back. Avoid a tray with `closeHides` on Linux, and set `pear.gui.linux.closeHides` to `false`.
+
+</Callout>
+
+### ui.app.parent
+
+`ui.app.parent` controls the window or view that opened the current one. It extends `EventEmitter` and emits `message` for each message sent from the parent. It has `send(...args)`, `find(options)`, `dimensions([options])`, and the same `focus`, `blur`, `show`, `hide`, `minimize`, `maximize`, `fullscreen`, `restore`, `isVisible`, `isMinimized`, `isMaximized`, `isFullscreen` and `isClosed` methods as a [window or view](#uiwindow-and-uiview).
+
+Arguments passed to `send` are serialized with `JSON.stringify` and arrive deserialized.
+
+<Callout type="info">
+
+`ui.Window.parent`, `ui.View.parent`, `ui.Window.self` and `ui.View.self` still exist but log a deprecation warning. Use `ui.app.parent` and `ui.app` instead.
+
+</Callout>
+
+### ui.media
+
+Permission checks and capture sources.
+
+| Member | Resolves to | Description |
+| --- | --- | --- |
+| `ui.media.status.microphone()`<br />`ui.media.status.camera()`<br />`ui.media.status.screen()` | `<String>` | Current access: `'granted'`, `'not-determined'`, `'denied'`, `'restricted'` or `'unknown'`. |
+| `ui.media.access.microphone()`<br />`ui.media.access.camera()`<br />`ui.media.access.screen()` | `<Boolean>` | Ask the user for access. `true` if granted. |
+| `ui.media.desktopSources(options)` | `<Array>` | Capturable screens and windows, see below. |
+| `ui.media.getPathForFile(file)` | `<String>` | The file system path of a web `File` object. |
+
+`desktopSources` resolves to objects shaped `{ id, name, thumbnail, display_id, appIcon }`. `id` is the window or screen identifier, `name` is the window title (or `Screen <index>`, or `Entire Screen`), `display_id` identifies the screen, and `thumbnail` is a scaled [`NativeImage`](https://www.electronjs.org/docs/latest/api/native-image) of it. See Electron's [`desktopCapturer.getSources`](https://www.electronjs.org/docs/latest/api/desktop-capturer#desktopcapturergetsourcesoptions).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `types` | `<Array<String>>` | `'screen'`, `'window'` or both. Default `['screen', 'window']`. |
+| `thumbnailSize` | `<Object>` | Thumbnail size in pixels. Default `{ width: 150, height: 150 }`. |
+| `fetchWindowIcons` | `<Boolean>` | Fill `appIcon` with window icons, otherwise `null`. Default `false`. |
+
+### ui.Window and ui.View
+
+Desktop apps only. A `Window` is a native window. A `View` is a frameless, chromeless view that you embed inside a window or another view. Both share one constructor and one set of methods.
+
+```js
+const win = new ui.Window(entry[, options])
+const view = new ui.View(entry[, options])
+```
+
+`entry` is the path of the HTML file to load and is required. Nothing opens until you call `open()`.
+
+| Method | Resolves to | Description |
+| --- | --- | --- |
+| `open([options])` | `<Boolean>` | Open it. Takes the same options as the constructor. |
+| `close()` | `<Boolean>` | Close it. |
+| `show()`, `hide()` | `<Boolean>` | Show or hide it. |
+| `focus([options])` | `<Boolean>` | Foreground it. Option `steal` also takes input focus. |
+| `blur()` | `<Boolean>` | Blur it. |
+| `minimize()`, `maximize()`, `fullscreen()` | `<Boolean>` | Window only. Throws on a `View`. |
+| `restore()` | `<Boolean>` | Undo a minimize or maximize. |
+| `isVisible()`, `isClosed()` | `<Boolean>` | Current state. |
+| `isMinimized()`, `isMaximized()`, `isFullscreen()` | `<Boolean>` | Window only. Throws on a `View`. |
+| `dimensions([options])` | `<Object>` or `null` | Get or set the bounds, see [dimensions](#dimensions). |
+| `send(...args)` | | Send arguments to the page. They are serialized with `JSON.stringify`. |
+| `find(options)` | `<Found>` | Search the page text, see [Find in page](#find-in-page). |
+
+A `Window` or `View` extends `EventEmitter`. It emits `message` with the arguments the page sent to it, deserialized with `JSON.parse`.
+
+#### Window and view options
+
+Pass these to the constructor or to `open()`.
+
+| Option | Type | Window | View | Description |
+| --- | --- | :---: | :---: | --- |
+| `x`, `y` | `<Integer>` | ✓ | ✓ | Position in pixels. |
+| `width`, `height` | `<Integer>` | ✓ | ✓ | Size in pixels. |
+| `backgroundColor` | `<String>` | ✓ | ✓ | Any CSS color: hex, RGB, RGBA, HSL or HSLA. |
+| `show` | `<Boolean>` | ✓ | | Show as soon as it opens. Default `true`. |
+| `animate` | `<Boolean>` | ✓ | | Animate a dimension change. macOS only. Default `false`. |
+| `center` | `<Boolean>` | ✓ | | Center on open. |
+| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | `<Integer>` | ✓ | | Size limits in pixels. |
+| `resizable`, `movable`, `minimizable`, `maximizable`, `closable`, `focusable` | `<Boolean>` | ✓ | | Window capabilities. |
+| `alwaysOnTop`, `fullscreen`, `kiosk` | `<Boolean>` | ✓ | | Window state on open. |
+| `autoHideMenuBar` | `<Boolean>` | ✓ | | Hide the menu bar until Alt is pressed. Linux and Windows. |
+| `hasShadow` | `<Boolean>` | ✓ | | Window shadow. |
+| `opacity` | `<Number>` | ✓ | | 0.0 to 1.0. Windows and macOS. |
+| `transparent` | `<Boolean>` | ✓ | | Window transparency. Must be set for `opacity` to work. |
+| `autoresize` | `<Object>` | | ✓ | Which dimensions follow the container, `{ width, height, vertical, horizontal }`. Default `{ width: true, height: true, vertical: false, horizontal: false }`. |
+
+#### dimensions
+
+`dimensions()` with no argument resolves to `{ x, y, width, height }` in pixels relative to the screen, or `null` if the window is closed (or, for a view, its parent window is). With an options object it sets the bounds and resolves to `undefined`.
+
+```js
+const win = new ui.Window('./some.html', { x: 10, y: 450, width: 300, height: 350 })
+await win.open()
+
+await win.dimensions({ x: 20, y: 50, width: 550, height: 300, animate: true })
+```
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `x`, `y`, `width`, `height` | `<Integer>` | New bounds in pixels. |
+| `animate` | `<Boolean>` | Animate the change. macOS only. Default `false`. |
+| `position` | `<String>` | `'center'` centers the window on the screen. |
+
+### Find in page
+
+`find(options)` on `ui.app`, a window, a view or the parent resolves to a `Found`, a [`streamx.Readable`](https://github.com/mafintosh/streamx) that emits each match result as a data event.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `text` | `<String>` | The search term. |
+| `forward` | `<Boolean>` | Search forward (`true`) or backward. Default `true`. |
+| `matchCase` | `<Boolean>` | Case-sensitive search. Default `false`. |
+
+| Method | Description |
+| --- | --- |
+| `found.proceed()` | Select the next match and emit its result. |
+| `found.clear()` | Stop searching and clear the selection. Destroys the stream. |
+| `found.keep()` | Stop searching and turn the selection into a highlight. Destroys the stream. |
+| `found.activate()` | Stop searching and click the selected match. Destroys the stream. |
+
+### ui.power
+
+<Status level="experimental" /> Available only in `pear-electron@1.9.0-rc.0`.
+
+| Member | Description |
+| --- | --- |
+| `ui.power.monitor` | A stream. Emits `{ status }` on `suspend`, `resume`, `lock-screen` and `unlock-screen`. |
+| `ui.power.suspension(prevent)` | When `prevent` is `true`, keep the system awake even with the screen off. |
+| `ui.power.screenLock(prevent)` | When `prevent` is `true`, keep the display from sleeping. |
+
+```js
+ui.power.monitor.on('data', ({ status }) => {
+  // status is the new power or session state
+})
+```
+
+## pear.gui options
+
+Set these on the `pear.gui` object in the app's `package.json`. They configure the main window.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `main` | `<String>` | The HTML entrypoint, read by `pear-electron/pre`. Default `index.html`. |
+| `width`, `height` | `<Number>` | Window size in pixels. |
+| `x`, `y` | `<Number>` | Window position in pixels. |
+| `minWidth`, `minHeight`, `maxWidth`, `maxHeight` | `<Number>` | Size limits in pixels. |
+| `center` | `<Boolean>` | Center the window. Default `false`. |
+| `resizable`, `movable`, `minimizable`, `maximizable`, `closable`, `focusable` | `<Boolean>` | Window capabilities. Default `true`. |
+| `closeHides` | `<Boolean>` | Keep the app running, hidden, when all windows are closed. Default `false`. |
+| `alwaysOnTop`, `fullscreen`, `kiosk` | `<Boolean>` | Window state on start. Default `false`. |
+| `autoHideMenuBar` | `<Boolean>` | Hide the menu bar until Alt is pressed. Linux and Windows. Default `false`. |
+| `hasShadow` | `<Boolean>` | Window shadow. Default `true`. |
+| `opacity` | `<Number>` | 0.0 to 1.0. Windows and macOS. Default `1`. |
+| `transparent` | `<Boolean>` | Enable transparency. Must be set for `opacity` to work. Default `false`. |
+| `backgroundColor` | `<String>` | Any CSS color: hex, RGB, RGBA, HSL or HSLA. |
+| `userAgent` | `<String>` | User agent sent on the runtime's web requests. |
+
+Nest options under `darwin`, `linux` or `win32` to set them for one platform. This makes the macOS window non-resizable:
+
+```json
+{
+  "pear": {
+    "gui": {
+      "darwin": {
+        "resizable": false
+      }
+    }
+  }
+}
+```
+
+## Web API differences
+
+Most [Web APIs](https://developer.mozilla.org/en-US/docs/Web/API) work as in a browser. These differ:
+
+- **`window.open`** only uses its URL argument and opens that URL in the default system browser. The `target` and `windowFeatures` arguments are ignored. To open an application window, use [`ui.Window`](#uiwindow-and-uiview).
+- **Modules.** There is no CommonJS (`require`) in the page. Native ES modules work: load them with `<script type="module" src="...">`. A plain `<script src="...">` loads a classic script with no module support.
+
+## Replacing the removed Pear globals
+
+Pear v3 removed the `Pear` global's UI members. In a Pear v2 app they map to `pear-electron` like this:
+
+| Removed global | `pear-electron` |
+| --- | --- |
+| `Pear.media` | [`ui.media`](#uimedia) |
+| `Pear.badge` | [`ui.app.badge`](#uiappbadge) |
+| `Pear.tray` | [`ui.app.tray`](#uiapptray) |
+| `Pear.Window` | [`ui.Window`](#uiwindow-and-uiview) |
+| `Pear.View` | [`ui.View`](#uiwindow-and-uiview) |
+
+See the [Pear API reference](/pear/reference/pear/api) for the rest of the removed `Pear` surface.
+
+## See also
+
+- [Pear modules](/pear/reference/modules/pear-modules)—the catalog of `pear-*` packages.
+- [Pear OTA](/pear/reference/pear/runtime)—the v3 replacement for running and updating an Electron app.
+- [Migrate from pear run to Pear OTA](/pear/how-to/operate-an-app/migration)
+- [Pear configuration](/pear/reference/pear/configuration)—`pear.pre`, `pear.assets` and `pear.gui` as Pear v2 read them.

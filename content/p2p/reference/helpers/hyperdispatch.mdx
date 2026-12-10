@@ -1,0 +1,269 @@
+---
+title: "Hyperdispatch"
+description: "Generated operation routing: register named commands against Hyperschema types, then encode each as one compact message and route it to a handler."
+upstreamVersion: "1.6.0"
+seoTitle: "Hyperdispatch: Typed Operation Routing for P2P Apps"
+docType: reference
+product: p2p
+schemaType: APIReference
+---
+
+<Status level="stable" />
+
+`Hyperdispatch` turns a list of named commands into a wire format and a router. You register each command against a [Hyperschema](/p2p/reference/helpers/hyperschema) request type, and Hyperdispatch gives it a numeric id and generates a module with `encode()`, `decode()` and a `Router`. A sender encodes a command into one buffer, the route id followed by the request body. The receiver passes the buffer to `router.dispatch()`, which decodes it and calls the handler registered for that command.
+
+It fits where peers append commands to a log and every peer applies them, such as the `apply` function of an [Autobase](/p2p/reference/building-blocks/autobase). Dispatch is one way: the handler's return value goes to whoever called `dispatch()`, and nothing travels back to the sender. For request and response between a host and a worker, use [HRPC](/p2p/reference/helpers/hrpc). See [RPC and schemas](/bare/explanation/rpc-and-schemas) for where each fits. For upstream source and releases, see the [Hyperdispatch repository](https://github.com/holepunchto/hyperdispatch).
+
+## Install
+
+```sh
+npm i hyperdispatch hyperschema
+```
+
+Generated code imports `hyperdispatch/runtime`, so keep `hyperdispatch` installed wherever the generated code runs, not only where you build it.
+
+## Quickstart
+
+Define the request type with Hyperschema, then register a command that uses it and write both to disk:
+
+```js
+const Hyperschema = require('hyperschema')
+const Hyperdispatch = require('hyperdispatch')
+
+const schema = Hyperschema.from('./spec/hyperschema')
+const example = schema.namespace('example')
+
+example.register({
+  name: 'greet',
+  fields: [
+    { name: 'id', type: 'uint', required: true },
+    { name: 'text', type: 'string' }
+  ]
+})
+
+Hyperschema.toDisk(schema)
+
+const hyperdispatch = Hyperdispatch.from('./spec/hyperschema', './spec/hyperdispatch')
+const commands = hyperdispatch.namespace('example')
+
+commands.register({ name: 'say-hello', requestType: '@example/greet' })
+
+Hyperdispatch.toDisk(hyperdispatch)
+```
+
+`toDisk()` writes `./spec/hyperdispatch/dispatch.json`, which records the commands and their ids, `index.js`, which holds the router and the encoder, and `messages.js`, the Hyperschema encodings the router uses. Load the module, add a handler for each command, and send a message through it:
+
+```js
+const { Router, encode, decode } = require('./spec/hyperdispatch')
+
+const router = new Router()
+
+router.add('@example/say-hello', (request, context) => {
+  console.log(context.user, 'says', request.text)
+  return { ok: true }
+})
+
+const message = encode('@example/say-hello', { id: 1, text: 'hi' })
+console.log(message) // <Buffer 00 01 01 02 68 69>
+console.log(decode(message)) // { id: 0, name: '@example/say-hello', value: { id: 1, text: 'hi' } }
+
+router.dispatch(message, { user: 'ana' }).then(console.log)
+// ana says hi
+// { ok: true }
+```
+
+The first byte of the message is the route id, `0` for the first command. To add a command later, put its `register()` call after the existing ones and run the build again. Read [Evolving the dispatch table](#evolving-the-dispatch-table) first, because a new command's id depends on the `register()` calls that run before it.
+
+## API Reference
+
+### Building a dispatch table
+
+#### `Hyperdispatch.from(schema[, dispatch][, opts])`
+
+Create a dispatch table over a schema. With a directory as `dispatch` it loads `dispatch.json` from there when the file exists, so the build continues from the last one.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `schema` | `string\|object` | The Hyperschema source, passed to [`Hyperschema.from()`](/p2p/reference/helpers/hyperschema#hyperschemafromsource-opts): a directory path or an object in the `SchemaJSON` shape. Command request types are resolved against it. |
+| `dispatch` | `string\|object\|null` | A directory path, an object in the [`DispatchJSON`](#dispatchjson) shape, or `null` for an empty table. A directory also becomes the default output directory of `toDisk()`, and `schema` becomes the schema directory. |
+| `opts` | `object` | `{ offset }`. |
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `offset` | `number` | `0` | The id of the first command. Once a table has been written it is part of `dispatch.json` and cannot change. |
+
+- Returns: `Hyperdispatch`
+- Throws: `Cannot change the hyperdispatch offset once it has been defined once` if a non-zero `offset` differs from the one in the loaded `dispatch.json`.
+
+`new Hyperdispatch(schema, dispatchJson, opts)` takes a `Hyperschema` instance and a `DispatchJSON` object, and never reads a directory.
+
+#### `hyperdispatch.namespace(name)`
+
+Create a namespace. Commands registered through it get the `@name/` prefix, so `commands.register({ name: 'say-hello' })` defines `@example/say-hello`. The namespace is only a naming prefix and doesn't have to match the Hyperschema namespace of the request type.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | The namespace name. |
+
+- Returns: `Namespace`, whose only method is `register()`.
+
+#### `ns.register(description)`
+
+Register a command. Call it once per command, and put new commands after the existing ones. A command without an `id` takes the next number from a counter, as [Evolving the dispatch table](#evolving-the-dispatch-table) explains.
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | The command name. The fully qualified name is `@<namespace>/<name>`. |
+| `requestType` | `string` | The fully qualified name of a Hyperschema type, such as `@example/greet`. The message body is encoded with it. |
+| `id` | `number` | Optional. Fix the command's id instead of taking the next counter value. |
+| `version` | `number` | Optional. The table version the command was added at. Leave it out and the build sets it. |
+
+- Returns: `void`
+- Throws: `Invalid request type` if `requestType` isn't in the schema. `Cannot alter the request type for a handler` if an existing command is registered again with a different type. `Cannot change the assigned ID for handler: <name>` and `ID/Name mismatch for handler: <name>` if an `id` contradicts the one already recorded.
+
+#### `hyperdispatch.toJSON()`
+
+The table as it is written to `dispatch.json`.
+
+- Returns: [`DispatchJSON`](#dispatchjson)
+
+#### `hyperdispatch.toCode([opts])`
+
+Generate the source of the router module without writing it.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `opts` | `object` | `{ esm }`. Generate ES module output with `true` or CommonJS with `false`. The default follows [`Hyperdispatch.esm`](#hyperdispatchesm). |
+
+- Returns: `string`
+
+#### `Hyperdispatch.toDisk(hyperdispatch[, dir][, opts])`
+
+Write `dispatch.json`, `index.js` and `messages.js` to `dir`, creating the directory if needed. `messages.js` is the schema's own generated code, so the dispatch directory works without the `spec/hyperschema` one. `toDisk(hyperdispatch, opts)` also works and writes to the directory that `from()` was given.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hyperdispatch` | `Hyperdispatch` | — | The table to write. |
+| `dir` | `string` | The directory given to `from()` | The output directory. |
+| `opts` | `object` | `{}` | `{ esm }`, as for `toCode()`. |
+
+- Returns: `void`
+
+`toDisk()` doesn't write the Hyperschema directory itself. Call [`Hyperschema.toDisk()`](/p2p/reference/helpers/hyperschema#hyperschematodiskschema-dir-opts) as well, so its `schema.json` is kept and the next build can continue from it.
+
+#### `Hyperdispatch.esm`
+
+Whether `toCode()` and `toDisk()` generate ES modules by default. It is `false` when you load the package with `require('hyperdispatch')` and `true` when you load it with `import Hyperdispatch from 'hyperdispatch'`. Generated ES modules use `import` and `export` instead of `require` and `module.exports`.
+
+#### `hyperdispatch.version` / `hyperdispatch.offset`
+
+`version` is the table version. It starts at `0` and goes up by one in each build that registers a new command. `offset` is the id of the first command.
+
+### The generated module
+
+`toDisk()` writes a module that exports the following. Its `index.js` imports `./messages.js` and `hyperdispatch/runtime`.
+
+#### `encode(name, message[, opts])`
+
+Encode a command into one buffer: the route id as a [compact-encoding](/p2p/reference/helpers/compact-encoding) `uint`, followed by the request type's encoding of `message`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | — | The fully qualified command name, such as `@example/say-hello`. |
+| `message` | `object` | — | A value of the command's request type. |
+| `opts` | `object` | `{}` | `{ version }`. Encode with the layout of that Hyperschema version. The default is the module's [`version`](#version). |
+
+- Returns: [`Buffer`](https://nodejs.org/api/buffer.html#class-buffer)
+- Throws: `ROUTE_NOT_FOUND_BY_NAME` if no command has that name.
+
+#### `decode(buffer[, opts])`
+
+Read a buffer that `encode()` produced.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `buffer` | `Buffer` | — | An encoded message. |
+| `opts` | `object` | `{}` | `{ version }`, as for `encode()`. |
+
+- Returns: `{ id, name, value }`, with the route `id`, the command `name` and the decoded request `value`.
+- Throws: `HANDLER_NOT_FOUND_BY_ID` if the route id at the start of the buffer is unknown.
+
+#### `new Router()`
+
+An empty router for this table. It holds one handler per command.
+
+#### `router.add(name, handler)`
+
+Set the handler for a command.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | The fully qualified command name. |
+| `handler` | `function` | `(request, context) => result`. May be `async`. `request` is the decoded request value and `context` is whatever you pass to `dispatch()`. |
+
+- Returns: `void`
+- Throws: `NONEXISTENT_ROUTE` if the table has no command with that name.
+
+#### `router.dispatch(message, context)`
+
+Decode a message and run its handler.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `message` | `Buffer\|object` | An encoded message, or an already decoded `{ id, value }` object such as `decode()` returns. |
+| `context` | `any` | Passed to the handler as its second argument. |
+
+- Returns: `Promise`, resolved with whatever the handler returns.
+- Throws: `HANDLER_NOT_FOUND_BY_ID` if the id is unknown. An `AssertionError` with the message `Missing handler for "<name>"` if a command still has no handler.
+
+Every command needs a handler before the first dispatch. The check runs only while the number of `add()` calls is below the number of commands, and it counts calls rather than distinct names. Adding one command twice can therefore hide a command that has no handler, and dispatching that command then fails with a `TypeError` because there is nothing to call.
+
+#### `version`
+
+The Hyperschema version the module was generated from. It is the default for the `version` option of `encode()` and `decode()`, and `dispatch()` always decodes with it. It isn't the [table version](#hyperdispatchversion--hyperdispatchoffset) in `dispatch.json`, which counts new commands and can be higher.
+
+#### `DispatchError` / `ERRORS`
+
+The errors above are `DispatchError` instances. The `message` starts with the code, as in `NONEXISTENT_ROUTE: @example/nope`, and the `code` property holds the code on its own. `DispatchError.isDispatchError(err)` is `true` for them, and `ERRORS` maps each code name to its string.
+
+| Code | Thrown by | Meaning |
+| --- | --- | --- |
+| `NONEXISTENT_ROUTE` | `router.add()` | The name isn't a command in this table. |
+| `ROUTE_NOT_FOUND_BY_NAME` | `encode()` | The name isn't a command in this table. |
+| `HANDLER_NOT_FOUND_BY_ID` | `decode()`, `router.dispatch()` | The id isn't a command in this table. This is what a message from a newer table looks like to a peer that is still on an older one. |
+
+The `Missing handler` check throws an `AssertionError`, not a `DispatchError`.
+
+## Evolving the dispatch table
+
+Ids are part of the wire format, so a command's id must never change once a message with it exists. Hyperdispatch keeps them stable by recording each command in `dispatch.json`. A command that has no recorded id gets the next number from a counter that starts at `offset` and goes up by one for every `register()` call that runs without an `id`, including calls for commands that are already recorded.
+
+- **Commit `dispatch.json`.** The next build loads it, and commands already in it keep their ids.
+- **Keep every earlier `register()` call, and put new commands after all of them.** Registering a known command again is harmless, and a build that adds no commands writes the same `dispatch.json`.
+- **Don't remove an earlier call, and don't put a new command before one.** The counter only moves past an id when a `register()` call runs for it. Skip one, and a new command is numbered with an id that is already taken. `dispatch.json` then lists two commands on one id, and the generated `index.js` fails to load with a duplicate declaration. If you do have to drop a call, give each new command an explicit `id`.
+- **A command's request type is fixed.** To change the shape of a message, add a field to its Hyperschema type, which is append-only, and let the schema version carry the change. See [Schema updates](/p2p/reference/helpers/hyperschema#schema-updates).
+- **`offset` reserves the ids below it.** Use it when another dispatch table shares the same stream and the two must not overlap. It is fixed once `dispatch.json` exists.
+
+The table `version` goes up by one in a build that adds commands, and each command records the version it was added at. That number is bookkeeping in `dispatch.json`. Encoding follows the Hyperschema version instead, through the `version` option of `encode()` and `decode()`.
+
+## Types
+
+### DispatchJSON
+
+The content of `dispatch.json`.
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `version` | `number` | The table version. |
+| `offset` | `number` | The id of the first command. |
+| `schema` | `Array<object>` | The commands in registration order. Each entry is `{ id, name, requestType, version }`: the route id, the fully qualified command name, the fully qualified request type and the table version it was added at. |
+
+## See also
+
+- [RPC and schemas](/bare/explanation/rpc-and-schemas)—why Pear apps generate their wire format from one schema.
+- [Hyperschema](/p2p/reference/helpers/hyperschema)—the request types a command carries, and the rules for updating them.
+- [HRPC](/p2p/reference/helpers/hrpc)—typed request and response between a host and a worker.
+- [Autobase](/p2p/reference/building-blocks/autobase)—the multi-writer log that dispatched commands are usually appended to.
+- [A production Autobase-backed chat room](/p2p/explanation/autobase-backed-chat-room)—a worked example that dispatches `@pear-chat/add-message` and two more commands from `apply`.
+- [compact-encoding](/p2p/reference/helpers/compact-encoding)—the encodings that the route id and the request body are built from.
+- [Upstream Hyperdispatch repository](https://github.com/holepunchto/hyperdispatch)—source and releases.

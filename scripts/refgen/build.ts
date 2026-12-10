@@ -7,11 +7,12 @@
 // returns and examples. Symbols seen in only one source are still emitted, tagged
 // via `source`, so score.ts can report drift.
 
-import type { ApiModel, RefClass, RefMethod, RefParam, RefSection, MethodKind } from './model';
+import type { ApiModel, RefClass, RefMethod, RefParam, RefSection, RefTypedef, MethodKind } from './model';
 import type { AstResult, AstClass, AstMethod } from './extract-ast';
 import type { ReadmeEntry, ReadmeSection } from './extract-readme';
 import { eventName } from './extract-readme';
 import { githubBlobUrl, type RepoConfig } from './repos';
+import type { DtsResult } from './extract-dts';
 
 function astParamsToRef(m: AstMethod): RefParam[] {
   return m.params.map((p) => ({ name: p.name, optional: p.optional, default: p.default }));
@@ -36,6 +37,21 @@ function overlayJsDocParams(
       type: p.type ?? j.type,
       description: p.description ?? (j.description || undefined),
     };
+  });
+}
+
+/**
+ * Overlay `.d.ts`-declared param types onto params by name — authoritative,
+ * so a dts type wins even over one JSDoc already supplied (a hand-written
+ * `@param {object}` is routinely less precise than the shipped declaration).
+ * Structural fields (name/optional/default) and any description stay as-is;
+ * this tier never carries prose.
+ */
+function overlayDtsParams(params: RefParam[], dtsParams: RefParam[]): RefParam[] {
+  const byName = new Map(dtsParams.map((p) => [p.name, p]));
+  return params.map((p) => {
+    const d = byName.get(p.name);
+    return d?.type ? { ...p, type: d.type } : p;
   });
 }
 
@@ -90,7 +106,8 @@ function buildClassMethods(
   className: string,
   receiver: string | null,
   cfg: RepoConfig,
-  tag: string
+  tag: string,
+  dts: DtsResult | null
 ): RefMethod[] {
   const readmeStatic = (e: ReadmeEntry) => staticFromSignature(e.signature, className);
 
@@ -142,25 +159,34 @@ function buildClassMethods(
     let params: RefParam[] = doc?.params.length ? mergeParams(astParamsToRef(m), doc.params) : astParamsToRef(m);
     if (jsdoc?.params.length) params = overlayJsDocParams(params, jsdoc.params);
 
+    // A shipped `.d.ts` is authoritative for types — it wins over JSDoc too
+    // (a hand-written `@param {object}` is routinely less precise than the
+    // real declaration). Never supplies prose.
+    const dtsMember = dts?.members.get(mapKey(m.name, m.static));
+    if (dtsMember?.params.length) params = overlayDtsParams(params, dtsMember.params);
+
     const returns = doc?.returns ?? jsdoc?.returns;
-    const returnType = jsdoc?.returnType;
+    const returnType = dtsMember?.returnType ?? jsdoc?.returnType;
     const description = doc?.description ?? jsdoc?.description;
     const examples = doc?.examples?.length ? doc.examples : (jsdoc?.examples ?? []);
     // `@throws` only comes from JSDoc — the README has no structured equivalent.
     const throws = jsdoc?.throws ?? [];
-    // Record jsdoc in `source` only when it actually supplied something the
-    // README didn't — so drift/provenance tooling sees where facts came from.
+    // Record jsdoc/dts in `source` only when either actually supplied
+    // something the README didn't — so drift/provenance tooling sees where
+    // facts came from.
     const usedJsDoc =
       !!jsdoc &&
       ((!doc?.description && !!jsdoc.description) ||
         (!doc?.returns && !!jsdoc.returns) ||
-        !!jsdoc.returnType ||
+        (!dtsMember?.returnType && !!jsdoc.returnType) ||
         !!jsdoc.throws.length ||
         (!doc?.examples?.length && !!jsdoc.examples.length) ||
         jsdoc.params.some((p) => p.type || p.description));
-    const source: ('ast' | 'readme' | 'jsdoc')[] = ['ast'];
+    const usedDts = !!dtsMember && (!!dtsMember.returnType || dtsMember.params.some((p) => p.type));
+    const source: ('ast' | 'readme' | 'jsdoc' | 'dts')[] = ['ast'];
     if (doc) source.push('readme');
     if (usedJsDoc) source.push('jsdoc');
+    if (usedDts) source.push('dts');
 
     methods.push({
       name: m.name,
@@ -218,6 +244,30 @@ function buildClassMethods(
     });
   }
 
+  // 3) .d.ts-only symbols — declared upstream but seen by neither the AST
+  // walk nor the README (the value the declaration tier is actually FOR:
+  // "declarations become authoritative for symbol existence", not just
+  // types on symbols the other two sources already found). No prose is
+  // available for these; that arrives once the module's JSDoc/README catch
+  // up, same as any other dts-sourced field.
+  if (dts) {
+    for (const dm of dts.members.values()) {
+      const k = mapKey(dm.name, dm.static);
+      if (methods.some((x) => mapKey(x.name, x.static, x.event) === k)) continue;
+      methods.push({
+        name: dm.name,
+        signature: dm.signature,
+        kind: dm.kind,
+        static: dm.static,
+        async: false, // a .d.ts return type of Promise<T> could infer this, but that's a future refinement, not a claim to make speculatively now
+        params: dm.params,
+        ...(dm.returnType ? { returnType: dm.returnType } : {}),
+        examples: [],
+        source: ['dts'],
+      });
+    }
+  }
+
   return methods;
 }
 
@@ -230,8 +280,10 @@ export function buildModel(opts: {
   ast: AstResult;
   readme: ReadmeEntry[];
   sections: ReadmeSection[];
+  /** From extract-dts.ts's extractDtsModel(), or null when the repo ships no .d.ts (the common case today — see that module's header). */
+  dts?: DtsResult | null;
 }): ApiModel {
-  const { slug, cfg, tag, sha, description, ast, readme, sections } = opts;
+  const { slug, cfg, tag, sha, description, ast, readme, sections, dts = null } = opts;
 
   const astClasses: AstClass[] = ast.classes.length ? ast.classes : [{ name: null, methods: [], main: true }];
   const mainAst = astClasses.find((c) => c.main) ?? astClasses[0];
@@ -289,13 +341,20 @@ export function buildModel(opts: {
     groups[idx].push(e);
   }
 
+  // dts.members is a flat, class-agnostic bag (compact-encoding, the only
+  // module using this tier today, has just one class). Only route it to the
+  // MAIN class so a future multi-class .d.ts module can't have a dts-only
+  // symbol silently duplicated across sub-object classes too.
   const refClasses: RefClass[] = astClasses
-    .map((c, i) => ({ name: classNameOf(c), methods: buildClassMethods(c, groups[i], classNameOf(c), classReceiver[i], cfg, tag) }))
+    .map((c, i) => ({
+      name: classNameOf(c),
+      methods: buildClassMethods(c, groups[i], classNameOf(c), classReceiver[i], cfg, tag, i === mainIdx ? dts : null),
+    }))
     // Keep the main class always; drop sub-object classes that resolved empty.
     .filter((rc, i) => astClasses[i].main || rc.methods.length > 0);
 
   const refSections: RefSection[] = sections.map((s) => ({ title: s.title, markdown: s.markdown }));
-  const typedefs = (ast.typedefs ?? []).map((t) => ({
+  const astTypedefs: RefTypedef[] = (ast.typedefs ?? []).map((t) => ({
     name: t.name,
     ...(t.description ? { description: t.description } : {}),
     properties: t.properties.map((p) => ({
@@ -306,6 +365,13 @@ export function buildModel(opts: {
       ...(p.description ? { description: p.description } : {}),
     })),
   }));
+  // .d.ts-derived shapes (e.g. compact-encoding's `State`, `Encoder`) are more
+  // precise than a JSDoc @typedef guess — they win on a name collision.
+  const dtsTypedefNames = new Set((dts?.typedefs ?? []).map((t) => t.name));
+  const typedefs: RefTypedef[] = [
+    ...astTypedefs.filter((t) => !dtsTypedefNames.has(t.name)),
+    ...(dts?.typedefs ?? []),
+  ];
   return {
     slug,
     repo: { org: cfg.org, repo: cfg.repo },
