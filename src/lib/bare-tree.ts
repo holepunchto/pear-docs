@@ -41,6 +41,11 @@ export const bareTree: Node[] = [
       },
       {
         type: 'page',
+        name: 'Cable and the Bare tooling ladder',
+        url: '/bare/explanation/cable-and-the-tooling-ladder',
+      },
+      {
+        type: 'page',
         name: 'Native addons',
         url: '/bare/explanation/native-addons',
       },
@@ -114,6 +119,33 @@ export const bareTree: Node[] = [
             type: 'page',
             name: 'Migrate to Bare Kit 3',
             url: '/bare/how-to/run-on-native/migrate-to-bare-kit-3',
+          },
+        ],
+      },
+      {
+        type: 'folder',
+        name: 'Build cores with Cable',
+        index: { type: 'page', name: 'Build cores with Cable', url: '/bare/how-to/build-cores-with-cable' },
+        children: [
+          {
+            type: 'page',
+            name: 'Set up Cable in an app',
+            url: '/bare/how-to/build-cores-with-cable/set-up-cable-in-an-app',
+          },
+          {
+            type: 'page',
+            name: 'Reload a core while you develop',
+            url: '/bare/how-to/build-cores-with-cable/reload-a-core-while-you-develop',
+          },
+          {
+            type: 'page',
+            name: 'Test a core',
+            url: '/bare/how-to/build-cores-with-cable/test-a-core',
+          },
+          {
+            type: 'page',
+            name: 'Call a core from the command line',
+            url: '/bare/how-to/build-cores-with-cable/call-a-core-from-the-command-line',
           },
         ],
       },
@@ -202,6 +234,11 @@ export const bareTree: Node[] = [
             type: 'page',
             name: 'Bare Kit',
             url: '/bare/reference/bare/bare-kit',
+          },
+          {
+            type: 'page',
+            name: 'Cable',
+            url: '/bare/reference/bare/cable',
           },
           {
             type: 'folder',

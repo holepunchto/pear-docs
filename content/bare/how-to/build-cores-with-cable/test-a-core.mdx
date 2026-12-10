@@ -1,0 +1,147 @@
+---
+title: "Test a core"
+description: "Test the commands of a core in Bare on your machine with cable test and the start() helper, then test the core as the app runs it, with its harness, engine and addons, from the language of the app."
+docType: how-to
+product: bare
+schemaType: TechArticle
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps'
+
+A core is tested at two levels. Its modules, and the commands it answers, are tested in Bare on your machine with `cable test`, which is quick and needs no app. The core as the app runs it, with the harness, the engine and the addons of the target, is tested from the language of the app against a build. This guide does the first, then the second. It assumes you have [set up Cable in an app](/bare/how-to/build-cores-with-cable/set-up-cable-in-an-app).
+
+<include>../../../_snippets/_cable-prerelease-callout.mdx</include>
+
+## Test a core in Bare
+
+<Steps>
+
+<Step>
+
+### Install a test runner
+
+`cable test` bundles your tests as it bundles a core, so they can be written with [`brittle`](https://github.com/holepunchto/brittle) or anything else that runs in Bare:
+
+```console skip="install-instruction"
+npm i -D brittle
+```
+
+</Step>
+
+<Step>
+
+### Write a test that starts the core
+
+`start()` from `cable/test` starts the core in the same process and connects an RPC client to it, as the app would. It resolves once the core is ready, and the core is stopped once the test has ended:
+
+```js skip="snippet-illustration"
+// test.js
+const test = require('brittle')
+const { start } = require('cable/test')
+
+test('echo', async (t) => {
+  const { rpc } = await start(t, require('./core'))
+
+  const req = rpc.request(1)
+  req.send('hello')
+
+  t.alike(await req.reply(), Buffer.from('hello'))
+})
+```
+
+`start(t, core, { handlers })` takes `handlers`, which register what the app answers when the core sends requests or events of its own. To stop the core before the test ends, such as to start it again on the same storage, call `stop()` on what `start()` resolves with.
+
+</Step>
+
+<Step>
+
+### Run the tests
+
+`cable test` reads the tests from `test`, with any of the extensions of a module, such as `test.js` or `test/index.js`, and exits with their outcome. Pass an `entry` to run another file:
+
+```console skip="install-instruction"
+npx cable test
+```
+
+```console skip="sample-output"
+TAP version 13
+
+# echo
+    ok 1 - should deep equal
+ok 1 - echo # time = 3ms
+
+1..1
+# tests = 1/1 pass
+# asserts = 1/1 pass
+# time = 8ms
+
+# ok
+```
+
+Nothing but what the tests print reaches stdout, so the TAP of `brittle` can be piped to a reporter.
+
+</Step>
+
+<Step>
+
+### Test a core with a schema
+
+For a core that declares its commands in a schema, pass the schema as `schema`. The core then receives the class of its role, `rpc` is the class of the role of the app, and `handlers` are the handlers of that class:
+
+```js skip="snippet-illustration"
+const { rpc } = await start(t, require('./core'), { schema: require('./schema') })
+
+t.is(await rpc.echo('hello'), 'hello')
+```
+
+</Step>
+
+<Step>
+
+### Catch what an engine can't load
+
+The tests run on V8 in Bare. The phone targets can run a core on a smaller engine, so `--engine` lowers the tests as for `javascriptcore` or `quickjs`, which catches syntax and modules that the engine can't load before they reach a device:
+
+```console skip="install-instruction"
+npx cable test --engine quickjs
+```
+
+The tests still run on V8, so this checks what the engine can load, not how it behaves.
+
+</Step>
+
+</Steps>
+
+## Test the core as the app runs it
+
+Tests in the language of the app start the core as the app does, so run `cable build` before them. A development build only runs while `cable dev` serves it, so tests of the app wait for it, which `cable doctor` points out.
+
+- `ios` and `macos`: write XCTest tests in a test target that adds the `Cable` library, and run them with `xcodebuild test`, for `ios` on a simulator.
+- `android`: write instrumented tests in `androidTest`, and run them on an emulator or a device with `connectedAndroidTest`. Tests on the JVM can't load Bare Kit.
+- `jvm`, `python` and the JavaScript targets: the core runs on your machine, so JUnit, pytest or any test runner of JavaScript starts it as the app does.
+
+For example, in Swift:
+
+```swift skip="snippet-illustration"
+import Cable
+import XCTest
+
+final class CoreTests: XCTestCase {
+  func testEcho() async throws {
+    let core = try await Core.start()
+
+    let reply = try await core.rpc.request(1, data: Data("hello".utf8))
+
+    XCTAssertEqual(reply, Data("hello".utf8))
+
+    await core.ipc.terminate()
+  }
+}
+```
+
+Only these tests run the core on the engine of the target.
+
+## See also
+
+- [`cable test`](/bare/reference/bare/cable#cable-test)—its flags.
+- [Call a core from the command line](/bare/how-to/build-cores-with-cable/call-a-core-from-the-command-line)—try a command by hand.

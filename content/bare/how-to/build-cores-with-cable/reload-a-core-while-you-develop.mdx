@@ -1,0 +1,135 @@
+---
+title: "Reload a core while you develop"
+description: "Serve your cores to a running app with cable dev so a change to a module refreshes the core in place, return stop() so reloads are clean, and re-subscribe in the app when a new core is ready."
+docType: how-to
+product: bare
+schemaType: TechArticle
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps'
+
+`cable dev` builds your cores for development and refreshes them in the running app as their files change, so you don't rebuild and restart the app to try a change. This guide starts it, makes a core safe to reload, and has the app set itself up again when a new core is ready. It assumes you have [set up Cable in an app](/bare/how-to/build-cores-with-cable/set-up-cable-in-an-app).
+
+<include>../../../_snippets/_cable-prerelease-callout.mdx</include>
+
+<Steps>
+
+<Step>
+
+### Start the dev server
+
+Run `cable dev` in the root of the app, and leave it running:
+
+```console skip="install-instruction"
+npx cable dev
+```
+
+```console skip="sample-output"
+Building core for Node.js into cable/node/cores/core
+Serving core for Node.js on port 9300
+Watching 2 files
+```
+
+A development build is written where `cable build` writes the cores, so the app runs it without any change. Each core of each target is served on a port of its own, counting up from 9300, or from the `--port` you pass. To build only some targets, name them with `--target`.
+
+</Step>
+
+<Step>
+
+### Run the app
+
+Start the app as you always do. A development build only runs while `cable dev` serves it. When it isn't running, the core waits for it and the app says so in its output.
+
+</Step>
+
+<Step>
+
+### Return `stop()` from the core
+
+When a file changes, Cable stops the core and starts the new one over the same connection to the app. A core that returns `stop()` from `start()` lets that happen cleanly. Without it, what the core leaves open, such as timers, sockets and storage, outlives it and can keep the next one from starting, and `cable dev` warns about it once:
+
+```js skip="snippet-illustration"
+module.exports = function start({ rpc }) {
+  const timer = setInterval(() => {
+    // Do some periodic work.
+  }, 1000)
+
+  rpc.respond(1, (req, data) => data)
+
+  return function stop() {
+    clearInterval(timer)
+  }
+}
+```
+
+A core that takes longer than `grace` to stop is left behind, and the new one starts anyway. `grace` is 5000 milliseconds by default, and you can set it in `cable.config.js`. An uncaught exception or an unhandled rejection stops the core rather than the app, and the next change starts it again. Failures are printed as they happen.
+
+</Step>
+
+<Step>
+
+### Refresh modules without restarting the core
+
+When a module of a core changes, the modules that accept the change are evaluated again in place, as described by [`bare-refresh`](https://github.com/holepunchto/bare-refresh). Any other change stops the core and starts it again. Accept changes with `cable/hot`, which does nothing outside a development build:
+
+```js skip="snippet-illustration"
+const hot = require('cable/hot')
+
+hot.hot(module).accept()
+```
+
+</Step>
+
+<Step>
+
+### Set the app up again after a reload
+
+Requests that the old core had not answered once it stopped fail with an error that the app can retry on. What the app sends while no core is ready, such as while a core is broken, waits for the next one.
+
+Once the new core is ready, the app is told, so that it can set up again what it kept in the core, such as subscriptions. The `ipc` that the app gets from starting a core emits `reload` in JavaScript, yields on `ipc.reloads` in Swift and Kotlin, and on `ipc.reloads()` in Python:
+
+```swift skip="snippet-illustration"
+let core = try await Core.start()
+
+Task {
+  for await _ in core.ipc.reloads {
+    // Subscribe again.
+  }
+}
+```
+
+The new core registers its handlers again, and those of the old one are dropped.
+
+</Step>
+
+<Step>
+
+### Stop, and put the release build back
+
+Press Ctrl+C to stop `cable dev`. The app no longer runs its development build, so build the release build again before you test, commit or ship:
+
+```console skip="install-instruction"
+npx cable build
+```
+
+`cable dev` marks a development build with a `.cable-dev` file in the output of its target, and `cable doctor` points out one that is left behind:
+
+```console skip="sample-output"
+Node.js
+  fail  cable/node holds a development build, so run cable build unless cable dev is running
+```
+
+What a development build writes is kept out of git just as what `cable build` writes is, so it never shows up as a change.
+
+</Step>
+
+</Steps>
+
+## Develop on a phone or another machine
+
+An app on another machine, such as a phone, reaches the dev server over the local network, so the device must be on the same network as the machine that runs `cable dev`. For `ios`, `android` and `react-native`, the build is also reachable from an Android emulator. An app on another machine is built with the addons that `cable dev` links when it starts. An update that brings in another addon isn't sent, and `cable dev` says to restart it and build the app again.
+
+## See also
+
+- [`cable dev`](/bare/reference/bare/cable#cable-dev)—its flags and the ports it serves on.
+- [Test a core](/bare/how-to/build-cores-with-cable/test-a-core)—run the commands of a core in Bare, without an app.

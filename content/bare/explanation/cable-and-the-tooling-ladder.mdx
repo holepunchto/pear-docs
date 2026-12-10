@@ -1,0 +1,65 @@
+---
+title: "Cable and the Bare tooling ladder"
+description: "How Cable, bare-stow and the tools beneath them stack, what each rung adds, and how to climb up to Cable or drop down to bare-stow when you need to."
+seoTitle: "Cable and the Bare Tooling Ladder: Cable, bare-stow, bare-pack"
+docType: explanation
+product: bare
+schemaType: WebPage
+---
+
+A Bare app keeps its [core](/bare/explanation/bare-on-native)—the JavaScript that holds its protocol logic—in one place and runs it on every platform. Getting that core to run takes work on each platform: pack its modules into a bundle, link the native addons it needs, generate the code that boots it from a Swift, Kotlin, Python or JavaScript host, and add all of it to the app.
+
+Bare's tools for that job form a ladder. Each rung builds on the one below, and the rungs are meant to be used on their own: you can stand on whichever one fits, and move up or down when it stops fitting. This page explains what each rung does and how to choose between them.
+
+<include>../../_snippets/_cable-prerelease-callout.mdx</include>
+
+```mermaid
+flowchart TB
+  cable["<b>Cable</b><br/>create, init, dev, build, test, call"]
+  stow["<b>bare-stow</b><br/>a bundle and a harness for a target and a language"]
+  pack["<b>bare-pack, bare-link</b><br/>a bundle of a module graph, linked native addons"]
+  bare["<b>Bare, Bare Kit</b><br/>the runtime that runs the bundle"]
+  cable --> stow --> pack --> bare
+```
+
+## Cable: the whole workflow
+
+[Cable](/bare/reference/bare/cable) is the top rung and the one most apps should start on. It is an opinionated frontend over `bare-stow` that gathers the common workflows under one command. You describe your cores and the platforms you ship to in a single `cable.config.js`, and Cable does the rest:
+
+- **Scaffolding.** `cable init` sets Cable up in an app it detects the platform of, and `cable create` starts a core of its own to share between apps.
+- **Building and wiring.** `cable build` stows every core for every target, then adds the result to the app: a dependency in `package.json`, a Swift package, a Gradle include. Adding, renaming or removing a core doesn't change the app again.
+- **A development loop.** `cable dev` serves your cores to a running app and refreshes them as their files change.
+- **Testing and debugging.** `cable test` runs your tests in Bare on your machine, `cable call` sends a core a request from the command line, and `cable doctor` and `cable inspect` say what is missing and what a bundle holds.
+
+What you get in exchange is a set of conventions: a core is a module that exports `start()`, its output lives in one folder per target, and the folder is committed to version control. If those fit, there is nothing to assemble.
+
+## bare-stow: a bundle and a harness
+
+[`bare-stow`](/bare/reference/bare/modules/bare-stow) is the rung Cable stands on. It takes an entry module and a target, packs the module graph with `bare-pack`, runs it through any transforms, lowers and compresses it, and writes a package that holds the bundle together with a harness. The harness is generated code in the language of the host (JavaScript, Kotlin, Python or Swift) that boots the bundle and gives the host an IPC stream and, optionally, an RPC client.
+
+`bare-stow` has a command line and an API, and neither is going anywhere. It also doesn't know anything about your app: it writes a package and leaves adding it to you. That is the choice to make when you want that control, for example when you need a target or a harness layout that Cable doesn't offer, when you're adding a bundle to a build you already have, or when you're writing tooling of your own.
+
+## bare-pack and bare-link: a bundle, and linked addons
+
+[`bare-pack`](/bare/reference/bare/modules/bare-pack) packs a module graph into a single bundle with addons and assets embedded, and `bare-link` links native addons ahead of time for platforms that can't load them from disk. This is what `bare-stow` calls to make a bundle, and it is the rung to use when a bundle is all you need and you'd write the code that loads it yourself. [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app) shows that path.
+
+## Climbing up and dropping down
+
+Cable doesn't hide the rungs beneath it. What `cable build` writes for a core is a `bare-stow` harness package, and the core is the same `start()` function that `bare-stow` documents, so you can build one target with `bare-stow pack` and the rest with Cable, and the app can't tell them apart. `cable.config.js` also takes `transforms`, which it passes to `bare-stow`, so a custom transform doesn't need you to leave Cable. And the commands are exported as an API, so other tools can build on Cable the way Cable builds on `bare-stow`.
+
+Pick the rung from what you need:
+
+| You want | Use |
+| :-- | :-- |
+| A new app or core, a development loop with reloading, tests, and the cores wired into the app for you | Cable |
+| A target, harness or layout Cable doesn't offer, one core added to a build you already have, or tooling of your own | `bare-stow` |
+| Only a bundle, or a standalone executable, with no harness | `bare-pack` and [`bare-build`](/bare/how-to/run-on-native/bundle-a-bare-app) |
+
+Moving between rungs costs little because the contract stays the same on all of them. A core is a module that exports `start()`, which receives its IPC stream and, when an RPC server is requested, an RPC instance bound to it, and may return a `stop()` to run before the bundle exits. The same RPC choices apply too: raw `bare-rpc` requests, or a schema that types the commands on both sides, as described in [Structured RPC and schema-first design](/bare/explanation/rpc-and-schemas).
+
+## See also
+
+- [Build cores with Cable](/bare/how-to/build-cores-with-cable)—the guides, from setting up an app to testing a core.
+- [Cable reference](/bare/reference/bare/cable)—the commands, the configuration and the targets.
+- [bare-stow reference](/bare/reference/bare/modules/bare-stow)—the bundle and harness API underneath.
+- [One core, many platforms](/bare/explanation/bare-on-native)—why the core is kept apart from the UI.
