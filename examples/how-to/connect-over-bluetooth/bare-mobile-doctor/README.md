@@ -19,6 +19,18 @@ Only the files behind the Bluetooth chat screen are vendored. They back code imp
 - `package.json`: the `gen:bluetooth` bundling script and the dependency versions.
 - `scripts/link.mjs`: links the worklets' native addons with `bare-link`.
 
+Two deviations from upstream, both for `bare-link` 5.0.0, which removed presets and requires
+`xcframework: true` to link the iOS device and simulators together. Preserve them when refreshing,
+until upstream moves to `bare-link` 5:
+
+- `scripts/link.mjs` passes `hosts` and `xcframework` where upstream passes `preset`. The iOS hosts
+  are `ios-arm64`, `ios-arm64-simulator` and `ios-x64-simulator`, the Android hosts `android-arm`,
+  `android-arm64`, `android-ia32` and `android-x64`, which are the hosts of the old `ios` and
+  `android` presets.
+- `package.json` depends on `bare-link` `^5.0.0` instead of `^4.0.1`. Its `build:*` scripts and
+  `bare-build` `^1.7.0` are upstream's: they read `native/build.js`, which this snapshot does not
+  vendor, so they were not migrated to bare-build 2.
+
 This is a partial, documentation-only snapshot, so it is not runnable on its own: the rest of the
 app (other screens, assets, native projects) stays upstream. It needs two physical phones and a
 radio, so it is not in `scripts/test-examples.ts`.
