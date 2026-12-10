@@ -406,7 +406,7 @@ By default a node joins the public DHT through the Holepunch bootstrap nodes, wh
 ### Rules for the nodes
 
 - **A network needs at least one persistent node besides the bootstrap node** to be fully operational. A persistent node joins the routing tables of other nodes, so other nodes must be able to reach it.
-- **A new node starts as ephemeral.** It can look up peers and open connections, but other nodes don't add it to their routing tables. While a node is ephemeral its `address().port` is not the `port` you asked for.
+- **A new node starts as ephemeral.** It can look up peers and open connections, but other nodes don't add it to their routing tables. While a node is firewalled, its `address().port` is the port of its client socket, not the `port` you asked for.
 - **After at least 20 minutes online and reachable, a node becomes persistent.** It then joins the routing tables of other nodes and emits `'persistent'`. The `hyperdht` command-line tool logs `Node #0 is persistent, joining remote routing tables`, followed by the node's address. The number is the node's index when you start several with `--nodes`.
 - **Allow about 30 minutes before you rely on the network.** The 20 minutes are counted by `dht-rpc`, the layer HyperDHT builds on, as 240 ticks of 5 seconds that start once the node has bootstrapped. The HyperDHT README says to wait about 30 minutes, which leaves room for the bootstrap and the reachability check that follows.
 
@@ -451,17 +451,22 @@ A brand new network has nobody to wait with, so you can force the first persiste
 ```js
 const DHT = require('hyperdht')
 
-const bootstrapNode = DHT.bootstrapper(49737, '<server-ip>')
-await bootstrapNode.fullyBootstrapped()
+async function main() {
+  const bootstrapNode = DHT.bootstrapper(49737, '<server-ip>')
+  await bootstrapNode.fullyBootstrapped()
 
-const bootstrap = ['<server-ip>:49737']
+  const bootstrap = ['<server-ip>:49737']
 
-const persistent = new DHT({ bootstrap, ephemeral: false })
-await persistent.fullyBootstrapped()
+  // The bootstrap node already holds port 49737
+  const persistent = new DHT({ port: 49738, bootstrap, ephemeral: false })
+  await persistent.fullyBootstrapped()
 
-// Every other node uses the defaults and adapts on its own
-const node = new DHT({ bootstrap })
-await node.fullyBootstrapped()
+  // Every other node uses the defaults and adapts on its own
+  const node = new DHT({ bootstrap })
+  await node.fullyBootstrapped()
+}
+
+main()
 ```
 
 Use `ephemeral: false` only for the node or nodes that seed a new network. Don't use it for nodes that run your app, or you can damage the network's health. If someone later wants to provide more persistent nodes, they wait for their nodes to become persistent on their own.
