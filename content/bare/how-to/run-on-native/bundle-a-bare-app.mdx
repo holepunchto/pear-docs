@@ -43,20 +43,72 @@ npm i -g bare-build
 ```console skip="native-build"
 bare-build \
   --host darwin-arm64 --host darwin-x64 \
-  --standalone \
-  --identifier com.example.App \
+  --format executable \
+  --out out \
   app.js
 ```
 
-The output format depends on platform and mode—`--standalone` emits a self-extracting executable (Mach-O on macOS/iOS, ELF on Linux/Android, PE on Windows), while `--package` emits an installer (`.pkg`, `.AppImage`, `.msix`, …).
+`--format` chooses what to build, and defaults to `app`:
+
+| `--format` | Output |
+| --- | --- |
+| `executable` | A self-extracting executable: Mach-O on macOS and iOS, ELF on Linux and Android, PE on Windows. |
+| `app` | A native application bundle: `.app` on macOS and iOS, `.AppDir` on Linux, `.apk` on Android, an MSIX content directory with its `AppxManifest.xml` on Windows. |
+| `package` | A package for distribution: `.pkg` on macOS and iOS, `.AppImage` on Linux, `.aab` on Android, `.msix` on Windows. |
+
+Each build is written to a folder of its own in `--out`. macOS builds go in `darwin`, and iOS builds in `ios` and `ios-simulator`, each holding all of its architectures in one output. Android apps and packages go in `android`, as one `.apk` or `.aab` for all of the Android hosts. Every other build, Android executables included, gets a folder named after the host, such as `linux-x64` or `win32-arm64`. An executable is named after `--name`, or else `productName` or `name` in `package.json`, in lowercase with hyphens between words, so `My App` and `MyApp` both become `my-app`. The build above writes the macOS executable to `out/darwin/<name>`.
+
+`--identifier` is required for `app` and `package` builds, and is used as given, so it must be valid on every platform you build for. The version comes from `package.json`, or `--app-version`, and must be a semantic version such as `1.0.0`. An `executable` build needs neither.
 
 <Callout type="info">
 The portable runtimes run only Bare's I/O event loop, which suits headless CLIs and services. A native GUI app needs tight integration with the system event loop—pass a native runtime such as `--runtime bare-app-kit/runtime` (macOS) or `--runtime bare-ndk/runtime` (Android) instead.
 </Callout>
 
-This is the path the [`hello-pear-bare`](/p2p/getting-started/from-a-template/start-from-hello-pear-bare) template wires behind `npm run make`, which detects your host and builds the matching target.
+Options that only apply to one platform start with its name: `--darwin-minimum-version 13.0`, `--android-keystore app.keystore`, `--win32-thumbprint <sha1>`. In JavaScript, the same options are grouped under `darwin`, `ios`, `android`, `linux`, and `win32`. A build that targets several platforms can set each platform's options independently, and `--sign`, `--runtime`, `--icon`, and `--identifier` can also be set for one platform, as `--linux-runtime` for example.
 
-From Pear 3.7.0, [`pear make`](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable) runs a standalone build for one host from the `bin` in `package.json`, with no build scripts in the project. It doesn't expose `bare-build`'s other options, such as `--identifier`, signing, `--package`, or `--runtime`.
+From JavaScript, `build()` yields an object with a `type` and a `path` for each thing it writes, rather than a bare path. What the build makes has the type of its format: `app`, `package`, or `executable`.
+
+```js skip="snippet-illustration"
+const build = require('bare-build')
+
+for await (const resource of build('app.js', {
+  format: 'executable',
+  hosts: ['linux-x64'],
+  out: 'out'
+})) {
+  if (resource.type === 'executable') console.log('Built', resource.path)
+}
+```
+
+To build executables and nothing else, import `bare-build/executable` instead. It leaves out the code for apps and packages, which keeps tools that only need executables small.
+
+The [`hello-pear-bare`](/p2p/getting-started/from-a-template/start-from-hello-pear-bare) template wires this path behind `npm run make`, which detects your host and builds the matching target. The hello-pear templates still pin `bare-build` 1, so their scripts pass `--standalone`; the [migration table](#migrate-from-bare-build-1) maps it to `--format executable`.
+
+From Pear 3.7.0, [`pear make`](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable) runs a standalone build for one host from the `bin` in `package.json`, with no build scripts in the project. It doesn't expose `bare-build`'s other options, such as `--identifier`, signing, the `app` and `package` formats, or `--runtime`.
+
+### Migrate from bare-build 1
+
+`bare-build` 2.0.0 changed these options:
+
+| bare-build 1 | bare-build 2 |
+| --- | --- |
+| `--standalone`, `standalone: true` | `--format executable`, `format: 'executable'` |
+| `--package`, `package: true` | `--format package`, `format: 'package'` |
+| Neither option, for an unpackaged build | `--format app`, the default |
+| `--minimum-version`, `--info-plist`, `--keystore`, `--thumbprint`, and the other options of one platform | The same flag with the platform in front: `--darwin-minimum-version`, `--darwin-info-plist`, `--android-keystore`, `--win32-thumbprint`. In JavaScript, `minimumVersion` and the rest move into `darwin`, `ios`, `android`, `linux`, or `win32`. |
+| `--identity`, which was the default for both identities | `--darwin-application-identity`, or `--ios-application-identity`. Signing a package also needs `--darwin-installer-identity` or `--ios-installer-identity`, which no longer falls back to the application identity. |
+| `--compatibility snap` | `--linux-snap` |
+| `--hardened-runtime` | `--darwin-hardened-runtime` |
+| `bare-build app.js preflight.js`, with the preflight entry as a second argument | `bare-build --preflight preflight.js app.js` |
+| `build(entry, preflight, options)` | `build(entry, options)`, with `preflight` in the options |
+| `bare-build/standalone` | `bare-build/executable` |
+| `bare-build/constants` | Removed. A runtime's prebuilds use the strings `'executable'` and `'shared-library'` as their `type`. |
+| Paths yielded by the build | `{ type, path }` objects |
+| Build written straight to `--out` for one target, and to a folder per operating system (`macos`, `ios`, `ios-simulator`) or per architecture only when one platform's hosts span several | Every build written to a folder of its own in `--out`, even for one target, with `darwin` in place of `macos`: `out/darwin/<name>` |
+| `identifier` and `version` optional | `identifier` required for apps and packages, and `version` must be a semantic version |
+| Nothing signed without `--sign` | iOS device builds (`ios-arm64`) signed by default, since an iPhone or iPad only runs signed code. `sign: false` turns it off from JavaScript. |
+
+In scripts that read the executable back, such as one that signs or notarizes it, point at the new path or use the `path` of the resource that the build yields.
 
 ## Native addons and prebuilt runtimes
 

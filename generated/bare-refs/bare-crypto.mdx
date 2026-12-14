@@ -301,7 +301,7 @@ Decrypt a chunk. Same semantics as `cipher.update()`.
 
 #### `createHash(algorithm: HashAlgorithm | number, opts?: TransformOptions<Hash>): Hash`
 
-Create a new `Hash` instance with the specified `algorithm`. `algorithm` may be a string (for example `'sha256'`, `'sha-256'`) or a numeric constant from `constants.hash`. The `options` are forwarded to the `Transform` constructor from `bare-stream` (\<https://github.com/holepunchto/bare-stream>).
+Create a new `Hash` instance with the specified `algorithm`. `algorithm` may be a string (for example `'sha256'`, `'sha-256'`) or a numeric constant from `constants.hash`. The `options` are forwarded to the `Transform` constructor from `bare-stream` ([`bare-stream`](https://github.com/holepunchto/bare-stream)).
 
 **Parameters**
 
@@ -399,6 +399,9 @@ randomBytes(size: number, callback: (err: Error | null, buffer: Buffer) => void)
 
 ```ts
 randomFill<B extends ArrayBuffer | ArrayBufferView>(buffer: B, offset?: number, size?: number): B
+randomFill<B extends ArrayBuffer | ArrayBufferView>(buffer: B, callback: (err: Error | null, buffer: B) => void): void
+randomFill<B extends ArrayBuffer | ArrayBufferView>(buffer: B, offset: number, callback: (err: Error | null, buffer: B) => void): void
+randomFill<B extends ArrayBuffer | ArrayBufferView>(buffer: B, offset: number, size: number, callback: (err: Error | null, buffer: B) => void): void
 ```
 
 Fill `buffer` with cryptographically secure random bytes, optionally restricted to `[offset, offset + size)`. `offset` defaults to `0` and `size` to `buffer.byteLength - offset`. Returns the same `buffer`.
@@ -425,6 +428,7 @@ Generate a random RFC 4122 version-4 UUID string.
 
 ```ts
 pbkdf2(password: string | ArrayBuffer | ArrayBufferView, salt: string | ArrayBuffer | ArrayBufferView, iterations: number, keylen: number, digest: HashAlgorithm | number): Buffer
+pbkdf2(password: string | ArrayBuffer | ArrayBufferView, salt: string | ArrayBuffer | ArrayBufferView, iterations: number, keylen: number, digest: HashAlgorithm | number, callback: (err: Error | null, buffer: Buffer) => void): void
 ```
 
 Derive a key from `password` and `salt` using the specified `digest` algorithm and number of `iterations`. Returns a `keylen`-byte `Buffer`. `password` and `salt` may be strings or `ArrayBufferView`s.
@@ -528,7 +532,7 @@ The supported algorithm constants: `hash` (hash algorithms), `cipher` (symmetric
 
 #### `webcrypto`
 
-A namespace implementing a subset of the W3C Web Crypto API (\<https://w3c.github.io/webcrypto>). Exposes `Crypto`, `SubtleCrypto`, `CryptoKey`, `getRandomValues`, `randomUUID`, and `subtle` (a pre-constructed `SubtleCrypto` instance). Supports HMAC, Ed25519, PBKDF2, and SHA-1 / SHA-256 / SHA-384 / SHA-512.
+A namespace implementing a subset of the W3C Web Crypto API ([https://w3c.github.io/webcrypto](https://w3c.github.io/webcrypto)). Exposes `Crypto`, `SubtleCrypto`, `CryptoKey`, `getRandomValues`, `randomUUID`, and `subtle` (a pre-constructed `SubtleCrypto` instance). Supports HMAC, Ed25519, PBKDF2, and SHA-1 / SHA-256 / SHA-384 / SHA-512.
 
 ## `bare-crypto/web`
 
@@ -619,6 +623,13 @@ interface SubtleCrypto {
 }
 ```
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `sign` | `sign(algorithm: 'HMAC' \| 'Ed25519', key: CryptoKey, data: Buffer): Promise<ArrayBuffer>` | Sign `data` using `key`. `algorithm` selects the signing algorithm and must match the algorithm of `key`. Resolves with an `ArrayBuffer` containing the signature. |
+| `verify` | `verify(algorithm: 'HMAC' \| 'Ed25519', key: CryptoKey, signature: ArrayBuffer, data: Buffer): Promise<boolean>` | Verify that `signature` is a valid signature over `data` for `key`. `algorithm` selects the signature algorithm and must match the algorithm of `key`. Resolves with `true` or `false`. |
+
 #### `Crypto`
 
 ```ts
@@ -628,6 +639,13 @@ interface Crypto {
   randomUUID(): string
 }
 ```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `randomUUID` | `randomUUID(): string` | Generate a random RFC 4122 version-4 UUID string. |
+| `getRandomValues` | `getRandomValues<B extends ArrayBuffer \| ArrayBufferView>(array: B): B` | Fill `array` with cryptographically secure random bytes and return the same `array`. Equivalent to `randomFillSync(array)`. |
 
 #### `JWK`
 
@@ -658,6 +676,20 @@ type HashArg = 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512' | { name: HashArg }
 #### `crypto`
 
 Installed as a global by importing `bare-crypto/global`, along with `Crypto`, `CryptoKey`, and `SubtleCrypto`.
+
+## Errors
+
+Failures throw a `CryptoError`. Its `code` property is one of:
+
+| Code | Thrown when |
+| --- | --- |
+| `UNKNOWN_HASH` | A hash algorithm name is not supported. |
+| `UNKNOWN_CIPHER` | A cipher algorithm name is not supported. |
+| `UNKNOWN_KEY_TYPE` | A key type name is not supported. |
+| `INVALID_ACCESS` | A `subtle` operation is refused for the key: the key is not extractable, its usages do not allow signing, verifying, or deriving, its algorithm does not match the one passed, or an Ed25519 operation is given the wrong kind of key (a private key to verify, a public key to sign). |
+| `INVALID_DATA` | Key material is malformed: an Ed25519 key that is not 256 bits, a JWK of the wrong key type, curve, algorithm, or usage, or an empty HMAC key. |
+| `OPERATION_ERROR` | An operation's parameters are invalid: an unknown HMAC hash, a derived length that is not a multiple of 8, or zero PBKDF2 iterations. |
+| `NOT_SUPPORTED` | The algorithm, key format, or operation is not supported by `subtle`. |
 
 ## See also
 

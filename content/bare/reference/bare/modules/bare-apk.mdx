@@ -4,9 +4,12 @@ description: "Reference for bare-apk: Android APK and app-bundle packaging tools
 docType: reference
 product: bare
 schemaType: APIReference
+upstreamVersion: "0.2.1"
 ---
 
-[`bare-apk`](https://github.com/holepunchto/bare-apk) provides Android packaging tools for [Bare](/bare/reference/bare/runtime): build an Android App Bundle (`.aab`) from a manifest, derive an APK set, and produce an installable `.apk`. It's pure JavaScript (it shells out to the Android build tools) and is used in the Android packaging path of [`bare-build`](https://github.com/holepunchto/bare-build).
+<mark style={{ backgroundColor: '#7dde9a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85em', fontWeight: 500 }}>stable</mark>
+
+[`bare-apk`](https://github.com/holepunchto/bare-apk) provides Android packaging tools for [Bare](/bare/reference/bare/runtime): build an Android App Bundle (`.aab`) from a manifest for Google Play, derive an APK set from a bundle, and produce an installable `.apk` straight from a manifest. It's pure JavaScript, shelling out to the Android build tools, and an optional dependency of [`bare-build`](https://github.com/holepunchto/bare-build), which uses it to package Android apps.
 
 ```sh
 npm i bare-apk
@@ -17,70 +20,161 @@ npm i bare-apk
 ```js
 const { createAppBundle, createAPK } = require('bare-apk')
 
+// For distribution through Google Play
 await createAppBundle('./path/to/AndroidManifest.xml', './app.aab')
-await createAPK('./app.aab', './app.apk')
+
+// For installing directly, such as during development
+await createAPK('./path/to/AndroidManifest.xml', './app.apk')
 ```
 
 ## API
 
-#### `await createAppBundle(manifest, out[, options])`
+### Functions
 
-Build an Android App Bundle (`.aab`) from an `AndroidManifest.xml`.
+#### `createAPK(manifest: string, out: string, opts?: PackageOptions & SigningOptions): Promise<void>`
 
-Options include:
+Create a universal APK for the app described by the manifest at `manifest`, without an app bundle, for installing directly. Each entry of `include` is added at the root of the APK under its own name. Native libraries are stored uncompressed and aligned to 16 KB pages.
 
-```js
-options = {
-  targetSDK: DEFAULT_TARGET_SDK,
-  // Additional files and directories to include in uncompressed format
-  include: [],
-  // Resource directory to compile and compress
-  resources
-}
+Uses `zipalign` and `apksigner` from the newest build tools in `ANDROID_HOME`. Without `sign`, the APK is signed with the debug keystore at `~/.android/debug.keystore`, which is created if it does not exist.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `manifest` | `string` | — | The path of the `AndroidManifest.xml` to package. |
+| `out` | `string` | — | The path to write the `.apk` to. Missing parent directories are created. |
+| `opts?` | `PackageOptions & SigningOptions` | — | Options: the [`PackageOptions`](#packageoptions) and [`SigningOptions`](#signingoptions). |
+
+#### `createAPKSet`
+
+```ts
+createAPKSet(bundle: string, out: string, opts?: SigningOptions & {
+    /** Whether to create a single APK for every device. Defaults to `false`. */
+    universal?: boolean
+    /** Whether to write an `.apks` archive rather than a directory. Defaults to `true`. */
+    archive?: boolean
+  }): Promise<void>
 ```
 
-#### `await createAPKSet(bundle, out[, options])`
+Create the APKs for the app bundle at `bundle` with `bundletool`. Without `sign`, `bundletool` signs with the debug keystore if it exists.
 
-Produce an APK set from an app bundle.
+**Parameters**
 
-Options include:
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bundle` | `string` | — | The path of the `.aab` to build the APKs from. |
+| `out` | `string` | — | The path to write to: an `.apks` archive, or with `archive: false` a directory. Missing parent directories are created. |
+| `opts?` | `` SigningOptions & { /** Whether to create a single APK for every device. Defaults to `false`. */; universal?: boolean; /** Whether to write an `.apks` archive rather than a directory. Defaults to `true`. */; archive?: boolean } `` | — | Options: the [`SigningOptions`](#signingoptions), `universal` and `archive`. |
 
-```js
-options = {
-  universal: false,
-  archive: true,
-  sign: false,
-  keystore,
-  keystoreKey,
-  keystorePassword
-}
+#### `createAppBundle(manifest: string, out: string, opts?: PackageOptions): Promise<void>`
+
+Create an app bundle for the app described by the manifest at `manifest`, for distribution through Google Play.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `manifest` | `string` | — | The path of the `AndroidManifest.xml` to package. |
+| `out` | `string` | — | The path to write the `.aab` to. Missing parent directories are created. |
+| `opts?` | [`PackageOptions`](#packageoptions) | — | Options; see [`PackageOptions`](#packageoptions). An app bundle only accepts files under the module's pre-defined directories, such as `assets`, `lib` and `dex`, so an `include` entry that is a file at the root fails with `Module files can be only in pre-defined directories`. |
+
+#### `readManifest`
+
+```ts
+readManifest(apk: string): Promise<{
+  packageName: string | null
+  versionCode: string | null
+  versionName: string | null
+  launchableActivity: string | null
+  permissions: string[]
+}>
 ```
 
-#### `await createAPK(bundle, out[, options])`
+Read the manifest of the APK at `apk`. Each string field is `null` if the manifest does not say.
 
-Produce an installable `.apk`.
+**Parameters**
 
-Options include:
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `apk` | `string` | — | The path of the `.apk` to read. |
 
-```js
-options = {
-  sign: false,
-  keystore,
-  keystoreKey,
-  keystorePassword
-}
-```
+**Returns** `Promise<{ packageName: string | null; versionCode: string | null; versionName: string | null; launchableActivity: string | null; permissions: string[] }>` — The manifest of the `.apk`. `launchableActivity` is `null` when the app has none. `permissions` lists the permissions the APK requests, and is empty when it requests none.
+
+### Constants and variables
 
 #### `constants`
 
-| Constant              | Description                                |
-| :-------------------- | :----------------------------------------- |
-| `ANDROID_HOME`        | The Android SDK root directory.            |
-| `DEFAULT_MINIMUM_SDK` | The default minimum Android SDK API level. |
-| `DEFAULT_TARGET_SDK`  | The default target Android SDK API level.  |
+```ts
+constants: {
+  /** The Android SDK, from `ANDROID_HOME` or `~/.android/sdk`. */
+  ANDROID_HOME: string
+  /** The default minimum SDK level. */
+  DEFAULT_MINIMUM_SDK: number
+  /** The default target SDK level. */
+  DEFAULT_TARGET_SDK: number
+}
+```
+
+`DEFAULT_MINIMUM_SDK` is `31` and `DEFAULT_TARGET_SDK` is `36`. The functions here take the minimum SDK from the manifest; [`bare-build`](https://github.com/holepunchto/bare-build) uses `DEFAULT_MINIMUM_SDK` as the default for the manifest it generates.
+
+### Types
+
+#### `PackageOptions`
+
+```ts
+interface PackageOptions {
+  targetSDK?: number
+  include?: string[]
+  resources?: string
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `targetSDK?` | `number` | The SDK level to compile against. Defaults to `DEFAULT_TARGET_SDK`. |
+| `include?` | `string[]` | Files and directories to include uncompressed. |
+| `resources?` | `string` | A resource directory to compile and include. |
+
+#### `SigningOptions`
+
+```ts
+interface SigningOptions {
+  sign?: boolean
+  keystore?: string
+  keystoreKey?: string
+  keystorePassword?: string
+}
+```
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `sign?` | `boolean` | Whether to sign with `keystore`. Defaults to `false`. |
+| `keystore?` | `string` | The path of the keystore to sign with. |
+| `keystoreKey?` | `string` | The alias of the key in `keystore` to sign with. |
+| `keystorePassword?` | `string` | The password of `keystore`, such as `pass:<password>`, `env:<name>` or `file:<path>`. |
+
+## Requirements
+
+`bare-apk` bundles `aapt2` (for macOS, Linux x64 and Windows x64) and `bundletool`. The rest comes from the machine it runs on:
+
+- Java: `java` for `createAppBundle()`, `createAPKSet()` and `createAPK()`, `jar` for `createAppBundle()` and for `createAPK()` with `include`, and `keytool` for the debug keystore that `createAPK()` creates when `sign` is off and `~/.android/debug.keystore` does not exist. `readManifest()` runs only `aapt2`.
+- An Android SDK at `ANDROID_HOME` (`~/.android/sdk` when the variable is not set). `createAppBundle()` and `createAPK()` compile against `platforms/android-<targetSDK>/android.jar`, and `createAPK()` uses `zipalign` and `apksigner` from the newest `build-tools` version. `createAPKSet()` and `readManifest()` need no SDK.
+
+Signing with `createAPK()` always uses APK Signature Scheme v3. It adds the JAR scheme (v1) when the manifest's minimum SDK is below 24, and never adds v4.
+
+## Errors
+
+A function rejects with an `Error` whose message is `Command '<command> <arguments>' failed` when a tool it runs exits non-zero, and whose `cause` is that tool's standard error. For example, a `targetSDK` with no platform under `ANDROID_HOME` fails in `aapt2` with `Unable to open '…/platforms/android-30/android.jar'`. `createAPK()` also rejects with `No build tools found in '<ANDROID_HOME>/build-tools'` when there are no build tools to use.
+
+A tool that is not on `PATH` is not a failed command. On Bare, the promise rejects with `no such file or directory`. On Node.js, the spawn's `'error'` event goes unhandled, the promise never settles, and the process dies with `spawn java ENOENT`.
 
 ## See also
 
-- [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app)—where app packaging fits in the build flow.
-- [Bare modules](/bare/reference/bare/modules)—the full `bare-*` catalog.
-- [Bare runtime API](/bare/reference/bare/runtime)—the runtime this targets.
+- Builds on `bare-env`, `bare-fs`, `bare-os`, `bare-path`, and `bare-subprocess`.
+- [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app) — where app packaging fits in the build flow.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.

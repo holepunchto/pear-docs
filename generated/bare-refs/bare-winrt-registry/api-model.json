@@ -1,0 +1,260 @@
+{
+  "name": "bare-winrt-registry",
+  "version": "0.1.0",
+  "description": "A registry of live WinRT objects, shared by Bare addons",
+  "repoUrl": "https://github.com/holepunchto/bare-winrt-registry",
+  "npmUrl": "https://www.npmjs.com/package/bare-winrt-registry",
+  "minBare": null,
+  "native": false,
+  "dependencies": [],
+  "usage": "### Setting up an addon\n\nAdd the header to the include path of the addon in `CMakeLists.txt`:\n\n```cmake\ntarget_include_directories(\n  ${my_addon}\n  PRIVATE\n    node_modules/bare-winrt-registry/lib\n)\n```\n\nCreate a registry when the addon loads, and pass it as the data pointer of every function the addon exports. Export the five functions of the registry next to your own:\n\n```cpp\n#include \"registry.h\"\n\nstatic js_value_t *\nmy_addon_exports(js_env_t *env, js_value_t *exports) {\n  int err;\n\n  bare_winrt_registry_t *registry = bare_winrt_registry_create(env, exports);\n\n#define V(name, fn) \\\n  { \\\n    js_value_t *val; \\\n    err = js_create_function(env, name, -1, fn, registry, &val); \\\n    assert(err == 0); \\\n    err = js_set_named_property(env, exports, name, val); \\\n    assert(err == 0); \\\n  }\n\n  V(\"claim\", bare_winrt_claim)\n  V(\"wrapper\", bare_winrt_wrapper)\n  V(\"handle\", bare_winrt_handle)\n  V(\"adopt\", bare_winrt_adopt)\n  V(\"registrySize\", bare_winrt_registry_size)\n\n  // Your own functions go here\n\n#undef V\n\n  return exports;\n}\n```\n\n### Giving WinRT objects to JavaScript\n\nYour functions get the registry back from their data pointer. Give an object a tag before you return it, and turn a tag back into an object when JavaScript passes one in:\n\n```cpp\n#include <js.h>\n\n#include \"registry.h\"\n\n#include <winrt/Microsoft.UI.Xaml.Controls.h>\n\nusing namespace winrt::Microsoft::UI::Xaml::Controls;\n\nstatic js_value_t *\nmy_addon_text_block_init(js_env_t *env, js_callback_info_t *info) {\n  int err;\n\n  bare_winrt_registry_t *registry;\n  err = js_get_callback_info(env, info, nullptr, nullptr, nullptr, (void **) &registry);\n  assert(err == 0);\n\n  js_value_t *result;\n  err = js_create_uint32(env, bare_winrt_tag(registry, TextBlock()), &result);\n  assert(err == 0);\n\n  return result;\n}\n\nstatic js_value_t *\nmy_addon_text_block_set_text(js_env_t *env, js_callback_info_t *info) {\n  int err;\n\n  size_t argc = 2;\n  js_value_t *argv[2];\n\n  bare_winrt_registry_t *registry;\n  err = js_get_callback_info(env, info, &argc, argv, nullptr, (void **) &registry);\n  assert(err == 0);\n\n  TextBlock block{nullptr};\n  err = bare_winrt_read_type(env, registry, argv[0], \"block\", &block);\n  if (err < 0) return nullptr;\n\n  // Read the text from argv[1] and set it with block.Text()\n\n  return nullptr;\n}\n```\n\n### Wrapping WinRT objects in JavaScript\n\nOn the JavaScript side, wrap each tag in an object and claim it. Claiming tells the registry which object wraps the tag, and returns a token that keeps the object alive until the wrapper is garbage collected.\n\nThe wrapper gives its tag to the registry through the `registry.tag` symbol. Where it keeps the tag is up to you:\n\n```js\nconst binding = require('./binding')\nconst registry = require('bare-winrt-registry')\n\nclass Label {\n  constructor(tag) {\n    this._tag = tag\n    this._token = binding.claim(tag, this)\n  }\n\n  get [registry.tag]() {\n    return this._tag\n  }\n}\n```\n\nWhen the addon returns a tag that JavaScript has seen before, reuse the wrapper it already has:\n\n```js\nfunction wrap(tag) {\n  if (tag === null) return null\n\n  return binding.wrapper(tag) || new Label(tag)\n}\n```\n\n### Passing WinRT objects between addons\n\nA wrapper that other addons may use also gives out a handle through the `registry.handle` symbol. A handle carries the object itself rather than a tag, so another addon can take it into its own registry:\n\n```js\nclass Label {\n  // ...\n\n  get [registry.handle]() {\n    return binding.handle(this._tag)\n  }\n}\n```\n\nAn addon that takes an object from JavaScript adopts it before it passes it to native code. Adopting returns a tag in its own registry, whichever addon the object came from:\n\n```js\nconst binding = require('./binding')\nconst registry = require('bare-winrt-registry')\n\nclass Box {\n  set child(child) {\n    binding.boxSetChild(this._tag, registry.adopt(binding, child))\n  }\n}\n```",
+  "extraSections": [],
+  "exports": [
+    {
+      "key": "adopt",
+      "name": "adopt",
+      "kind": "function",
+      "static": false,
+      "signatures": [
+        "adopt(binding: Binding, object: Wrapper): number",
+        "adopt(binding: Binding, object: null | undefined): null"
+      ],
+      "description": "Return the tag of `object` in the registry of `binding`. If `object` belongs to another\naddon, take its handle and adopt it into the registry of `binding` first.",
+      "deprecated": null,
+      "params": [
+        {
+          "name": "binding",
+          "type": "Binding",
+          "optional": false,
+          "default": null,
+          "description": null
+        },
+        {
+          "name": "object",
+          "type": "Wrapper",
+          "optional": false,
+          "default": null,
+          "description": null
+        }
+      ],
+      "returns": {
+        "type": "number",
+        "description": null
+      },
+      "throws": [
+        {
+          "type": null,
+          "condition": "A `TypeError` when `object` has no handle."
+        }
+      ],
+      "members": []
+    },
+    {
+      "key": "tag",
+      "name": "tag",
+      "kind": "variable",
+      "static": false,
+      "signatures": [
+        "tag: unique symbol"
+      ],
+      "description": "The symbol that a wrapper uses to give its tag. All addons that use this module share it, as\n`Symbol.for('bare.winrt.tag')`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": []
+    },
+    {
+      "key": "handle",
+      "name": "handle",
+      "kind": "variable",
+      "static": false,
+      "signatures": [
+        "handle: unique symbol"
+      ],
+      "description": "The symbol that a wrapper uses to give out a handle to its WinRT object. All addons that use this\nmodule share it, as `Symbol.for('bare.winrt.handle')`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": []
+    },
+    {
+      "key": "Handle",
+      "name": "Handle",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Handle {\n}"
+      ],
+      "description": "A WinRT object on its way from one addon to another. Only native code can read it.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": []
+    },
+    {
+      "key": "Wrapper",
+      "name": "Wrapper",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Wrapper {\n  readonly [tag]: number\n  readonly [handle]: Handle\n}"
+      ],
+      "description": "A wrapper that other addons may adopt. Where it keeps its tag is up to the addon.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": []
+    },
+    {
+      "key": "Binding",
+      "name": "Binding",
+      "kind": "interface",
+      "static": false,
+      "signatures": [
+        "interface Binding {\n  claim(tag: number, wrapper: object): object\n  wrapper(tag: number): object | null\n  handle(tag: number): Handle\n  adopt(handle: Handle): number\n  registrySize(): number\n}"
+      ],
+      "description": "The JavaScript object of an addon that exports the functions of `registry.h`.",
+      "deprecated": null,
+      "params": [],
+      "returns": null,
+      "throws": [],
+      "members": [
+        {
+          "key": "Binding.adopt",
+          "name": "adopt",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "adopt(handle: Handle): number"
+          ],
+          "description": "Return a tag for the WinRT object in `handle`.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "handle",
+              "type": "Handle",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "number",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Binding.claim",
+          "name": "claim",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "claim(tag: number, wrapper: object): object"
+          ],
+          "description": "Return a token that keeps the WinRT object alive until the token is garbage collected. A tag\ncan be claimed more than once, and the object stays alive until every token is gone.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "tag",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            },
+            {
+              "name": "wrapper",
+              "type": "object",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "object",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Binding.handle",
+          "name": "handle",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "handle(tag: number): Handle"
+          ],
+          "description": "Return a handle that another addon can adopt.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "tag",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "Handle",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Binding.registrySize",
+          "name": "registrySize",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "registrySize(): number"
+          ],
+          "description": "Return the number of WinRT objects in the registry. Useful for finding leaks in tests.",
+          "deprecated": null,
+          "params": [],
+          "returns": {
+            "type": "number",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        },
+        {
+          "key": "Binding.wrapper",
+          "name": "wrapper",
+          "kind": "method",
+          "static": false,
+          "signatures": [
+            "wrapper(tag: number): object | null"
+          ],
+          "description": "Return the first wrapper of `tag` that is still alive, or `null` if there is none. A tag\nthe registry does not know is not an error.",
+          "deprecated": null,
+          "params": [
+            {
+              "name": "tag",
+              "type": "number",
+              "optional": false,
+              "default": null,
+              "description": null
+            }
+          ],
+          "returns": {
+            "type": "object | null",
+            "description": null
+          },
+          "throws": [],
+          "members": []
+        }
+      ]
+    }
+  ],
+  "subpaths": [],
+  "generatedAt": "2026-10-07T13:32:30.238Z"
+}

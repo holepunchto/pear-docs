@@ -1,0 +1,90 @@
+---
+title: "Run your own DHT network"
+description: "Start a bootstrap node and a first persistent node with the hyperdht command so your peers form a HyperDHT network of their own, apart from the public one."
+docType: how-to
+product: p2p
+schemaType: TechArticle
+---
+
+By default a node joins the public DHT through the Holepunch bootstrap nodes. To keep your peers on a network of their own, start your own bootstrap node and give its address as `bootstrap` to every other node. The network needs more than the bootstrap node before it works fully, and the extra node takes time to qualify. [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent) explains why.
+
+## Before you start
+
+You need a server with a public IPv4 address and two open ports: 49737 for the bootstrap node and 49738 for the first persistent node. Install [`hyperdht`](/p2p/reference/building-blocks/hyperdht) there so the `hyperdht` command is on your `PATH`:
+
+```sh skip="install-instruction"
+npm i -g hyperdht
+```
+
+## Start the bootstrap node
+
+Run the bootstrap node on the server. It listens on port 49737 unless you pass `--port`, and the port must be open:
+
+```sh skip="live-dht"
+hyperdht --bootstrap --host <server-ip>
+```
+
+## Start the first persistent node
+
+Start the node on the same server or another one. Its port must be open too:
+
+```sh skip="live-dht"
+hyperdht --port 49738 --bootstrap <server-ip>:49737
+```
+
+Leave it running. When it has been online and reachable for long enough it logs the line below, and the network is complete:
+
+```text skip="sample-output"
+Node #0 is persistent, joining remote routing tables { host: '0.0.0.0', family: 4, port: 49738 }
+```
+
+The number is the node's index when you start several with `--nodes`. Allow about 30 minutes. If the line never appears, the node is probably not reachable: open its port and restart it instead of waiting longer. See [what reachable means](/p2p/explanation/how-a-dht-node-becomes-persistent#what-reachable-means).
+
+## Point your peers at the network
+
+Start every other node with the bootstrap address:
+
+```js skip="snippet-illustration"
+const DHT = require('hyperdht')
+
+async function main() {
+  const node = new DHT({ bootstrap: ['<server-ip>:49737'] })
+  await node.fullyBootstrapped()
+}
+
+main()
+```
+
+You can run two or three servers set up this way for redundancy. Persistent nodes in different places make the network more decentralized and resilient.
+
+## Skip the wait for the first persistent node
+
+On a brand new network nobody can wait with you, so you can force the first persistent node. `ephemeral: false` skips the adaptive period, and the node emits [`'persistent'`](/p2p/reference/building-blocks/hyperdht#node-state) during bootstrap as long as it is reachable:
+
+```js skip="snippet-illustration"
+const DHT = require('hyperdht')
+
+async function main() {
+  const bootstrapNode = DHT.bootstrapper(49737, '<server-ip>')
+  await bootstrapNode.fullyBootstrapped()
+
+  const bootstrap = ['<server-ip>:49737']
+
+  // The bootstrap node already holds port 49737
+  const persistent = new DHT({ port: 49738, bootstrap, ephemeral: false })
+  await persistent.fullyBootstrapped()
+
+  // Every other node uses the defaults and adapts on its own
+  const node = new DHT({ bootstrap })
+  await node.fullyBootstrapped()
+}
+
+main()
+```
+
+Use `ephemeral: false` only for the node or nodes that seed a new network. Don't use it for nodes that run your app, or you can damage the network's health. If someone later wants to provide more persistent nodes, they wait for their nodes to become persistent on their own.
+
+## See also
+
+- [How a HyperDHT node becomes persistent](/p2p/explanation/how-a-dht-node-becomes-persistent)—what the wait is for, and what the reachability check tests.
+- [HyperDHT](/p2p/reference/building-blocks/hyperdht)—`DHT.bootstrapper()`, the `bootstrap` and `ephemeral` options, and the node state events.

@@ -13,8 +13,10 @@
 //     scripts/bare-refgen/fetch.ts's `resolveEntryDts` candidate order:
 //     exports["."].types/.typings, pkg.types, pkg.typings, main's .d.ts
 //     sibling, index.d.ts), falling back to the actual entry JS file for
-//     repos that ship no declarations at all (bare-cli's bin/bare.js, the
-//     12 building-blocks/helpers repos, Pear's cmd/index.js).
+//     repos that ship no declarations at all — bare-cli's bin/bare.js,
+//     Pear's cmd/index.js, and most (not all — see
+//     holepunchto/compact-encoding#58) of the 12 building-blocks/helpers
+//     repos, PROBED the same way, not assumed.
 //
 // Every candidate is VERIFIED to exist via the GitHub Contents API before
 // being written — no path is guessed and left unverified, unlike hand-typing
@@ -183,8 +185,16 @@ async function resolveRefgenModules(): Promise<CommitWatchEntry[]> {
     const repo = `${cfg.org}/${cfg.repo}`;
     try {
       const branch = cfg.branch ?? (await defaultBranch(repo));
-      // These repos ship no .d.ts (pure-JS, AST-extracted) — package.json's
-      // `main` is the closest thing to an authoritative entry file.
+      // Most of these 12 ship no .d.ts (pure-JS, AST-extracted) — but not all,
+      // as of holepunchto/compact-encoding#58: PROBE for one the same way
+      // resolveBareRefgenModules does, rather than assuming none exists.
+      // package.json's `main` remains the fallback entry file for the rest.
+      const dts = await resolveDtsEntry(repo, branch);
+      if (dts) {
+        out.push({ key: `building-block:${slug}`, name: slug, repo, branch, file: dts, dts: true });
+        console.log(`  ✓ ${slug} -> ${repo}@${branch}:${dts} (.d.ts)`);
+        continue;
+      }
       const raw = await fetch(
         `https://api.github.com/repos/${repo}/contents/package.json?ref=${branch}`,
         { headers: apiHeaders('application/vnd.github.raw') },

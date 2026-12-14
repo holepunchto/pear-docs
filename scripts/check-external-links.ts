@@ -58,9 +58,8 @@ async function checkLink(url: string): Promise<{
 
     clearTimeout(timeout);
 
-    // Some servers don't support HEAD requests, fall back to GET
-    // 405 = Method Not Allowed
-    if (response.status === 405) {
+    // Some servers reject HEAD (405) or answer it 404 while GET works; let GET decide
+    if (response.status >= 400) {
       const getResponse = await fetch(url, {
         method: 'GET',
         signal: controller.signal,

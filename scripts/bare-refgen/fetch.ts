@@ -34,7 +34,7 @@ export interface FetchedPackage {
   cleanup: () => Promise<void>;
 }
 
-interface Pkg {
+export interface Pkg {
   name?: string;
   version?: string;
   description?: string;
@@ -69,7 +69,7 @@ function findTypesInExports(node: unknown): string | null {
 }
 
 /** Resolve the declaration entry from package.json fields, with fallbacks. */
-function resolveEntryDts(pkgDir: string, pkg: Pkg): string | null {
+export function resolveEntryDts(pkgDir: string, pkg: Pkg): string | null {
   const candidates: (string | null)[] = [
     findTypesInExports(pkg.exports),
     pkg.types ?? null,

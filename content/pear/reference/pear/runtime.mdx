@@ -64,10 +64,40 @@ pear.on('error', console.error) // network errors etc.
 - `app` `<String>` - Path to the app bundle (`.app`, `.AppImage`, and so on); used by `applyUpdate()` for bundled apps.
 - `updates` `<Boolean>` - Set to `false` to opt out of updates. Defaults to `true`.
 - `storage` `<String>` - Override the peer-to-peer application storage path. Defaults to `<dir>/app-storage`.
-- `store` `<Corestore>` & `swarm` `<Hyperswarm>` - Supply an existing [Corestore](/p2p/reference/helpers/corestore) and [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) for update replication. Both must be passed together; when omitted, `pear-runtime` creates and swarms its own.
+- `store` `<Corestore>` & `swarm` `<Hyperswarm>` - Supply an existing [Corestore](/p2p/reference/helpers/corestore) and [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) for update replication. Both must be passed together; when omitted, `pear-runtime` creates and swarms its own. When you pass `swarm`, `pear-runtime` does not replicate `store` over it and does not join the update drive for you. Replicate `store` over the swarm's connections and, once `pear.ready()` resolves, join `pear.updater.drive.core.discoveryKey` with `{ client: true, server: false }`. Without the join, no update arrives. See [Supply your own swarm](#supply-your-own-swarm).
+- `bootstrap` `<Array>` - Override the [HyperDHT](/p2p/reference/building-blocks/hyperdht) bootstrap nodes used for update replication. Each node is a `'host:port'` string. It defaults to the HyperDHT default bootstrap nodes. `pear-runtime` applies `bootstrap` to the Hyperswarm it creates, so it is ignored when you pass `swarm`. In that case, set `bootstrap` on your own Hyperswarm.
 - `bundled` `<Boolean>` - Whether the application is bundled. Defaults to `!!app`.
 - `delay` `<Integer>` - Maximum random delay in milliseconds before a detected update is fetched. Defaults to one hour—see [Tune `delay` for live OTA visibility](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#tune-pearruntime-delay-for-live-ota-visibility).
 - `skipUpdate` `<Function>` - <Since v="3.3.0" /> Async predicate called before each update check. Return a truthy value to skip that check—useful for holding updates back while the app is mid-task. Defaults to `null` (never skip). Available from `pear-runtime-updater` v3.4.0, which ships with Pear 3.3.0.
+
+### Use a private HyperDHT
+
+Pass `bootstrap` to replicate updates over your own HyperDHT instead of the public one. `pear-runtime` creates its Hyperswarm with these nodes:
+
+```js
+const bootstrap = ['203.0.113.10:49737'] // your HyperDHT bootstrap nodes
+const pear = new PearRuntime({ dir, version, upgrade, name, app, bootstrap })
+```
+
+### Supply your own swarm
+
+When you pass `store` and `swarm`, you own the replication. `pear-runtime` does not replicate `store` over your swarm, does not join the update drive, and ignores `bootstrap`. If you use a private HyperDHT, set `bootstrap` on your own Hyperswarm. Replicate the store over each connection, and join the update drive's discovery key as a client:
+
+```js
+const path = require('path')
+const Corestore = require('corestore')
+const Hyperswarm = require('hyperswarm')
+
+const store = new Corestore(path.join(dir, 'pear-runtime', 'corestore'))
+const swarm = new Hyperswarm({ bootstrap }) // bootstrap as in the previous example, or omit it
+const pear = new PearRuntime({ dir, version, upgrade, name, app, store, swarm })
+
+swarm.on('connection', (connection) => store.replicate(connection))
+await pear.ready()
+swarm.join(pear.updater.drive.core.discoveryKey, { client: true, server: false })
+```
+
+Without the `swarm.join()` call, no update arrives, even when `bootstrap` is set and the store is replicated over the swarm. The [`hello-pear-electron`](/pear/how-to/operate-an-app/integrate-pear-ota/electron#add-a-dedicated-updater-worker) updater worker follows this pattern.
 
 ## Updates
 

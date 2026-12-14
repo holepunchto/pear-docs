@@ -9,11 +9,16 @@
 //   - docs/bare-modules-research.md    (readable digest + catalog corrections)
 //
 // Run: npx tsx scripts/research-bare-modules.ts
+//      npx tsx scripts/research-bare-modules.ts --only bare-yoga,bare-wasi
+//
+// With `--only`, just those modules are researched and merged into the existing
+// dossier: every other record, and so every page generated from it, is left as it was.
 // Requires `gh` authenticated on PATH (same dependency as source.config.ts).
 
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 
 const execFile = promisify(execFileCb);
 
@@ -186,8 +191,18 @@ function esc(s: string): string {
   return s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
+/** The `--only a,b` modules, or null for the whole org. */
+function onlyModules(): Set<string> | null {
+  const i = process.argv.indexOf('--only');
+  if (i === -1) return null;
+  const names = (process.argv[i + 1] ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  if (names.length === 0) throw new Error('--only needs a comma-separated list of modules');
+  return new Set(names);
+}
+
 async function main(): Promise<void> {
-  console.log('🔬 Researching all Bare modules...\n');
+  const only = onlyModules();
+  console.log(only ? `🔬 Researching ${[...only].join(', ')}...\n` : '🔬 Researching all Bare modules...\n');
 
   const allRepos = JSON.parse(
     await gh(['repo', 'list', ORG, '--limit', '600', '--json', 'name,stargazerCount,description,pushedAt,primaryLanguage']),
@@ -198,9 +213,10 @@ async function main(): Promise<void> {
   // Discover every bare-* module, most-starred first.
   const inScope = allRepos
     .map((r) => r.name)
-    .filter((name) => /^bare-/.test(name) && !EXCLUDE.has(name))
+    .filter((name) => /^bare-/.test(name) && !EXCLUDE.has(name) && (only === null || only.has(name)))
     .sort((a, b) => metaByName.get(b)!.stargazerCount - metaByName.get(a)!.stargazerCount);
   console.log(`Found ${inScope.length} bare-* modules to research.\n`);
+  if (only) for (const name of only) if (!inScope.includes(name)) throw new Error(`${name} is not a bare-* repo in ${ORG}, or is excluded`);
 
   const records: Record_[] = [];
 
@@ -253,6 +269,12 @@ async function main(): Promise<void> {
     process.stdout.write('.');
   }
   console.log('\n');
+
+  // A narrowed run replaces only its own records in the committed dossier.
+  if (only && existsSync(OUT_JSON)) {
+    const kept = (JSON.parse(await readFile(OUT_JSON, 'utf8')) as Record_[]).filter((r) => !only.has(r.name));
+    records.push(...kept);
+  }
 
   // Foundational signal: how many in-scope modules depend on each one.
   const inboundCount = new Map<string, number>();

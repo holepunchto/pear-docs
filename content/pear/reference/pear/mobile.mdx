@@ -65,10 +65,21 @@ pear.on('minver-required', ({ minver, version }) => {
 - `dir` `<String>` - Directory to store runtime data. Defaults to the platform's persistent app-data directory (resolved via [`bare-storage`](/bare/reference/bare/modules)'s `persistent()`—iOS: the app's Application Support directory; Android: the app's `files` directory).
 - `storage` `<String>` - Override the peer-to-peer application storage path. Defaults to `<dir>/app-storage`.
 - `app` `<String>` - Path to the installed OTA bundle, as booted by the native code. `applyUpdate()` swaps the staged payload into it; staging itself happens under `<dir>/pear-runtime/next/`. Defaults to `<dir>/pear-runtime/ota`.
-- `store` `<Corestore>` & `swarm` `<Hyperswarm>` - Supply an existing [Corestore](/p2p/reference/helpers/corestore) and [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) for update replication. Both must be passed together; when omitted, `pear-mobile` creates and swarms its own.
+- `store` `<Corestore>` & `swarm` `<Hyperswarm>` - Supply an existing [Corestore](/p2p/reference/helpers/corestore) and [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) for update replication. Both must be passed together; when omitted, `pear-mobile` creates and swarms its own. When you pass `swarm`, `pear-mobile` does not replicate `store` over it and does not join the update drive for you. Replicate `store` over the swarm's connections and join `pear.updater.drive.core.discoveryKey` with `{ client: true, server: false }`, as in [Supply your own swarm](/pear/reference/pear/runtime#supply-your-own-swarm) for desktop.
 - `updates` `<Boolean>` - Set to `false` to opt out of updates.
-- `bootstrap` `<Array>` - Override the [HyperDHT](/p2p/reference/building-blocks/hyperdht) bootstrap nodes used for update replication.
+- `bootstrap` `<Array>` - Override the [HyperDHT](/p2p/reference/building-blocks/hyperdht) bootstrap nodes used for update replication. `pear-mobile` applies `bootstrap` to the Hyperswarm it creates, so it is ignored when you pass `swarm`. In that case, set `bootstrap` on your own Hyperswarm.
 - `skipUpdate` `<Function>` - Optional async hook, checked before the built-in `minver` gate. Return `true` to skip an available update for a reason of your own.
+
+## What can travel in an OTA
+
+A mobile OTA replaces only the React Native bundle—the file the native app's JS engine (usually [Hermes](https://hermesengine.dev)) loads and executes, produced by its bundler (usually [Metro](https://metrobundler.dev)). Only code and assets reachable from that bundle's entrypoint can ship this way:
+
+- UI JavaScript/TypeScript
+- JavaScript dependencies
+- Bare worker bundles imported by the React Native app (packed separately—see [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app))
+- Imported assets, such as images and fonts
+
+A dependency with native bindings (Swift/Kotlin code) only contributes its **JS half** to the bundle, and only when something above imports it—its native code ships in the store build and can't travel over OTA. This is the boundary [the `minver` gate](#the-minver-gate) exists to protect: anything outside this list needs a new native release, not an OTA.
 
 ## Updates
 
@@ -94,7 +105,9 @@ Mobile adds one event desktop doesn't have. Before taking an update, `pear-mobil
 That comparand is the native build's version only until the first OTA activates. `version` comes from the `package.json` baked into whichever JS bundle is currently executing, so once an OTA has booted, it is that payload's version, not the installed binary's. Follow the sequencing rules linked below and the two stay ordered; deviate from them and a `minver` floor can be satisfied by an active OTA rather than by the native build it was meant to gate.
 </Callout>
 
-This exists because a mobile OTA replaces the **JavaScript bundle only**—native code changes still require an App Store / Play Store release, so an OTA payload can require a newer native build than the one it's about to update. Set `pear.json` `updates.minver` whenever a release changes the native/OTA contract; see [Version management](https://github.com/holepunchto/hello-pear-react-native#version-management) in the `hello-pear-react-native` README for the full sequencing rules.
+This exists because a mobile OTA replaces the **JavaScript bundle only** (see [What can travel in an OTA](#what-can-travel-in-an-ota))—native code changes still require an App Store / Play Store release, so an OTA payload can require a newer native build than the one it's about to update.
+
+For an ordinary JS-only release, leave `updates.minver` unchanged. Set it to that release's own version only when the release adds native code, a native dependency, native configuration, or otherwise changes the native/OTA contract in a way that needs a newer store build first. Keep `pear.json` at the root of the distribution folder you stage and seed with Pear—`pear build` enforces this for mobile targets via its `--config` flag, see [`pear build`](/pear/reference/pear/cli#pear-build). See [Version management](https://github.com/holepunchto/hello-pear-react-native#version-management) in the `hello-pear-react-native` README for the full sequencing rules.
 
 ## Lifecycle
 
