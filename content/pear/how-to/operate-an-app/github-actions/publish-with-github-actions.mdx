@@ -65,7 +65,7 @@ Add it to your repository as a secret named `PEAR_PRIMARY_KEY` (**Settings → S
 The primary key is the **write key** for your drive—anyone who has it can publish updates that your users will receive over the air. Keep it in a repository (or organization) secret, never commit it, and rotate it if it leaks. Rotating the key changes the derived `pear://` link, so you would need to update the `upgrade` field and re-onboard users.
 </Callout>
 
-One primary key with different namespaces gives a different link for each, such as `my-app` and `my-app-beta`. The action keeps one `ci/snapshot.json` on `main`, so publish each namespace from its own repository.
+One primary key with different namespaces gives a different link for each, such as `my-app` and `my-app-beta`. Publish each namespace from its own repository. The action reads and commits the same `ci/snapshot.json` on `main` for every namespace, so two namespaces in one repository share one snapshot, and each run waits for a peer of every drive it lists.
 
 ## Commit an empty snapshot
 
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check the target
         run: test -n "$(ls -A dist)"
-      - uses: holepunchto/actions/pear-ci@v1
+      - uses: holepunchto/actions/pear-ci@d506e0e94a8b8f8284eefd8c7fb12a76116e0fd5 # v1
         id: pear-ci
         with:
           primary-key: ${{ secrets.PEAR_PRIMARY_KEY }}
@@ -121,12 +121,12 @@ jobs:
           dry-run: true
 ```
 
-Set `namespace` to your chosen name and `target` to the repo-relative path of the directory you want to publish. The `concurrency` group prevents two runs from racing to commit `ci/snapshot.json` at the same time. While one run is in progress, GitHub keeps only the newest pending run, so when pushes arrive in quick succession, the release for a push in the middle can be skipped. The snapshot commit uses the default `GITHUB_TOKEN`, so it doesn't [start another run](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs). The workflow starts with `dry-run: true`, and you switch it to `false` once a seeder is online.
+Set `namespace` to your chosen name and `target` to the repo-relative path of the directory you want to publish. The `concurrency` group prevents two runs from racing to commit `ci/snapshot.json` at the same time. It doesn't make a push during a run safe. The run in progress then can't push its snapshot to `main`, so it opens a pull request instead, and every later run fails until you merge it (see [When the snapshot lands in a pull request](#when-the-snapshot-lands-in-a-pull-request)). Wait for a run to finish before you push to `main` again. While one run is in progress, GitHub also keeps only the newest pending run and cancels the others. With the default `github-token`, the snapshot commit doesn't [start another run](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs). With a personal access token or a GitHub App token, it starts one, which has nothing new to stage. The workflow starts with `dry-run: true`, and you switch it to `false` once a seeder is online.
 
-The **Check the target** step stops the job when `target` is missing or empty. `pear-ci` mirrors whatever is in `target` into the drive and removes every file that is no longer there, so with a missing `target` it removes every file from the drive and commits the snapshot, and the next update check from an installed build finds a release with no files. Replace `dist` in that step with your `target`.
+The **Check the target** step stops the job when `target` is missing or empty. Put it after any step that builds `target`, and replace `dist` in it with your `target`. `pear-ci` mirrors whatever is in `target` into the drive and removes every file that is no longer there. On a drive that has releases, a missing `target` removes every file from the drive, the run commits the snapshot, and the next update check from an installed build finds a release with no files. On a new drive, the run waits after staging until the job times out.
 
 <Callout type="warning">
-The action passes your primary key to code that you don't control. `@v1` is a tag that moves, and the action installs the latest `pear-ci` from npm on every run, so a moved tag or a new `pear-ci` release runs with your key. Pin the action to a full commit SHA, as [GitHub's guidance on third-party actions](https://docs.github.com/en/actions/reference/security/secure-use#using-third-party-actions) describes, and review a new SHA before you update it. The action has no input that pins the `pear-ci` version, so a pin covers the action's steps only.
+The action passes your primary key to code that you don't control. `@v1` is a tag that moves. On every run, the action also installs the latest `pear-ci` from npm, with no lockfile, so each of its dependencies resolves to its latest matching release. A moved tag, a new `pear-ci` release, or a new release of any of its dependencies runs with your key. Pin the action to a full commit SHA, as [GitHub's guidance on third-party actions](https://docs.github.com/en/actions/reference/security/secure-use#using-third-party-actions) describes, and review a new SHA before you update it. The workflow above pins the commit that `v1` pointed to on 2026-12-14. A pin covers the action's steps only: the action has no input that pins `pear-ci` or its dependencies. To pin those too, install `pear-ci` from a lockfile and run it yourself (see [Underlying CLI](/pear/reference/ci-and-release/pear-ci-action#underlying-cli)).
 </Callout>
 
 `timeout-minutes` ends a run that waits for a peer that never comes. Without it, GitHub lets the job run for 360 minutes. Set it well over the time your largest release takes to reach the seeder, so the timeout never ends a run while the seeder is still downloading.
@@ -167,7 +167,7 @@ Before the first real run, start a peer that holds the drive. On a machine that 
 pear seed pear://<drive-key>
 ```
 
-The seeder downloads each release while a run stages it. The runner and the seeder find each other on the distributed hash table (DHT), which can take several seconds. Every later run, dry runs included, first waits for it to report the lengths in `ci/snapshot.json`, so keep it running for as long as you publish from CI. For higher availability, seed the link on more than one machine (see [Seeding with `pear seed`](/pear/explanation/availability-and-blind-peering#seeding-with-pear-seed)).
+The seeder downloads each release while a run stages it. Every later run, dry runs included, first waits for the seeder to report the lengths in `ci/snapshot.json`, so keep it running for as long as you publish from CI. For higher availability, seed the link on more than one machine (see [Seeding with `pear seed`](/pear/explanation/availability-and-blind-peering#seeding-with-pear-seed)). The runner finds the seeder through the distributed hash table (DHT), where the seeder announces the link.
 
 Then set `dry-run: false` in the workflow, commit, and push. In the job log, **Stage** should end with `all remote peers synced`, and **Commit snapshot to main** should commit the updated `ci/snapshot.json`. Every later push to `main` then stages and publishes automatically, as long as each run's snapshot commit lands on `main`.
 
@@ -178,7 +178,7 @@ If no peer with the drive is online, the log stops at one of these lines:
 
 In both cases, start the seeder while the run waits. The run carries on once the seeder connects. If the job timed out while no seeder or other peer was online, re-run the most recent run once the seeder is up.
 
-If the seeder is running and the log still stops at `syncing <key> to length <n>`, restart `pear seed`. On Pear 3.8.0, a `pear info`, `pear install`, or `pear dump` of the link on the seeding machine stops the seeder from announcing the link, with no warning, and fresh runners can't find it until `pear seed` restarts. Run those commands on another machine.
+If the seeder is running and the log still stops at either line, restart `pear seed`. On Pear 3.8.0, a `pear info`, `pear install`, or `pear dump` of the link on the seeding machine stops the seeder from announcing the link, with no warning, and fresh runners can't find it until `pear seed` restarts. Pear 3.7.0 has the same code. Run those commands on another machine.
 
 ## Record each release's verlink
 
@@ -194,11 +194,24 @@ The action's `length` output is the length of the drive after the run, the same 
           echo "Verlink: pear://0.$LENGTH.$KEY" >> "$GITHUB_STEP_SUMMARY"
 ```
 
-A dry run sets no `length`, so the step is skipped. The seeder's `Verlink:` row shows the same verlink after it downloads the release.
+A dry run sets no `length`, so the step is skipped. The seeder's `Verlink:` row, `... verlink` when its output isn't a terminal, shows the same verlink after it downloads the release.
 
 ## When the snapshot lands in a pull request
 
-The action commits the snapshot on top of the commit the run checked out. If someone pushes to `main` during the run, or branch protection blocks direct pushes, the direct push fails, and the action opens a `pear-ci/snapshot-<run-id>` pull request instead. Until you merge it, `main` holds an older snapshot than the drive, so every run fails before it stages with `Core <key> length (<n>) is higher than length in snapshot.json`. Merge the pull request before the next run. Merging is a push to `main`, so it starts a run that stages the latest commit. The job still succeeds when the action opens the pull request, so a green run doesn't mean the snapshot reached `main`: check the action's `pr-url` output.
+The action commits the snapshot on top of the commit the run checked out. If someone pushes to `main` during the run, or branch protection blocks direct pushes, the direct push fails, and the action opens a `pear-ci/snapshot-<run-id>` pull request instead. Until you merge it, `main` holds an older snapshot than the drive, so every run fails before it stages with `Core <key> length (<n>) is higher than length in snapshot.json`. Merge the pull request before the next run. Merging is a push to `main`, so it starts a run that stages the latest commit. The job still succeeds when the action opens the pull request, so a green run doesn't mean the snapshot reached `main`. To fail the job instead, add a step that checks the action's `pr-url` output. Put it last, after the verlink step if you have one:
+
+```yaml skip="ci-config"
+      - name: Fail when the snapshot went to a pull request
+        if: steps.pear-ci.outputs.pr-url != ''
+        env:
+          PR_URL: ${{ steps.pear-ci.outputs.pr-url }}
+        run: |
+          echo "Snapshot pull request: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The snapshot didn't reach main. Merge $PR_URL before the next run."
+          exit 1
+```
+
+The release is already staged and on the seeder by then, so the failure only flags the pull request.
 
 ## Check which platforms reached the link
 
