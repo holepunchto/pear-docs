@@ -18,8 +18,10 @@ schemaType: APIReference
 Install it into a React Native or Expo app:
 
 ```sh
-npm install pear-mobile
+npm install pear-mobile react-native-bare-kit@^0.16.0
 ```
+
+`pear-mobile` runs on `react-native-bare-kit` but does not declare it, so list it in the app's own `dependencies`. React Native autolinking compiles only the native modules the app lists, and a copy pulled in by another package fails at runtime. Pin it to 0.16, as [Integrate Pear OTA on mobile](/pear/how-to/operate-an-app/integrate-pear-ota/mobile#install-the-dependencies) explains.
 
 ## Two entry points, one package
 
@@ -96,12 +98,12 @@ pear.updater.on('updated', () => {
 
 ### The `minver` gate
 
-Mobile adds one event, emitted on the instance itself rather than on `pear.updater`. Before taking an update, `pear-mobile` reads `/pear.json` from the update drive and compares its `updates.minver` against the running build's version—the `version` option this instance was constructed with:
+Mobile adds one event on the instance itself. Before taking an update, `pear-mobile` reads `/pear.json` from the update drive and compares its `updates.minver` against the running build's version—the `version` option this instance was constructed with:
 
 - running version is `>=` `minver` — the update proceeds as normal.
 - running version is `<` `minver` — nothing is downloaded, and the instance emits `minver-required` with `{ minver, version }` instead.
 
-Desktop `pear-runtime` gets a similar check from `pear-runtime-updater` v3.5.0, but emits the event on `pear.updater`—see [Minimum version](/pear/reference/pear/runtime#minimum-version).
+`pear-runtime-updater` v3.5.0, which a fresh install of `pear-mobile` v4.4.0 gets, also runs its own check and emits `minver-required` on `pear.updater`. That second event only fires when a gated payload lands between the two checks, so listen on `pear.updater` too to catch it. Desktop `pear-runtime` has only the updater's check—see [Minimum version](/pear/reference/pear/runtime#minimum-version).
 
 <Callout type="info">
 That comparand is the native build's version only until the first OTA activates. `version` comes from the `package.json` baked into whichever JS bundle is currently executing, so once an OTA has booted, it is that payload's version, not the installed binary's. Follow the sequencing rules linked below and the two stay ordered; deviate from them and a `minver` floor can be satisfied by an active OTA rather than by the native build it was meant to gate.
