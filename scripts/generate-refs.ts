@@ -33,6 +33,7 @@ import { REPOS, type RepoConfig } from './refgen/repos';
 import { resolveLatestStable, isUpToDate, writeCacheEntry } from './refgen/cache';
 import { ensureCheckout } from './refgen/clone';
 import { extractAst } from './refgen/extract-ast';
+import { extractDtsModel } from './refgen/extract-dts';
 import { extractReadme, extractSections } from './refgen/extract-readme';
 import { buildModel } from './refgen/build';
 import { validateModel } from './refgen/validate';
@@ -98,6 +99,10 @@ function generate(slug: string, cfg: RepoConfig, args: Args): 'generated' | 'ski
   const repoDir = ensureCheckout(slug, cfg, tag, sha);
 
   const ast = extractAst(repoDir);
+  // Declaration tier — only compact-encoding ships a merged .d.ts today; null
+  // for every other repo until its `chore/add-js-doc` PR lands (see
+  // scripts/refgen/extract-dts.ts's module header).
+  const dts = extractDtsModel(repoDir);
   const readmeText = existsSync(join(repoDir, 'README.md'))
     ? readFileSync(join(repoDir, 'README.md'), 'utf8')
     : '';
@@ -111,8 +116,11 @@ function generate(slug: string, cfg: RepoConfig, args: Args): 'generated' | 'ski
       (subs.length ? ` (+${subs.length} sub-object: ${subs.map((s) => s.name).join(', ')})` : '') +
       ` · README: ${readme.length} API entries, ${sections.length} narrative sections`
   );
+  if (dts) {
+    console.log(`  .d.ts: ${dts.members.size} typed member(s), ${dts.typedefs.length} typedef(s) — authoritative for types`);
+  }
 
-  const model = buildModel({ slug, cfg, tag, sha, description, ast, readme, sections });
+  const model = buildModel({ slug, cfg, tag, sha, description, ast, readme, sections, dts });
   validateModel(model);
 
   mkdirSync(outDir, { recursive: true });

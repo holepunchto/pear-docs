@@ -233,14 +233,14 @@ Release things from the top down:
 `destroy()` does part of this itself. On Apple, a [`Server`](/bare/reference/bare/modules/bare-bluetooth#server)'s `destroy()` stops advertising and removes its services. On Android, it unpublishes its channels.
 
 <Callout type="warn">
-On iOS, test teardown on a real device before you rely on `destroy()`. Two upstream consumers avoid it there. A comment in `bare-mobile-doctor` says that the native module's cleanup at runtime teardown frees the same handle a second time after an explicit `destroy()`, and the app skips `destroy()` on every platform when it exits. `ble-swarm` never calls `destroy()` on a normal close. When it retires its managers after a power cycle, it calls `destroy()` on macOS and Android and [`server.removeAllServices()`](/bare/reference/bare/modules/bare-bluetooth#serverremoveallservices) on iOS, for the same reason.
+On iOS, test teardown on a real device before you rely on `destroy()`. The upstream consumers disagree. The native app in `bare-mobile-doctor` calls `central.destroy()` or `server.destroy()` from a `Bare.on('exit')` handler, on every platform. Its Expo worklet skips both on every platform: a comment there says that the native module's cleanup at runtime teardown frees the same handle a second time after an explicit `destroy()`, and leaves a TODO to restore them. `ble-swarm` never calls `destroy()` on a normal close. When it retires its managers after a power cycle, it calls `destroy()` on macOS and Android and [`server.removeAllServices()`](/bare/reference/bare/modules/bare-bluetooth#serverremoveallservices) on iOS, for the same reason.
 </Callout>
 
 That workaround may be out of date:
 
 - `bare-bluetooth-apple` made this cleanup safe in July 2026 ([#53](https://github.com/holepunchto/bare-bluetooth-apple/pull/53), [#56](https://github.com/holepunchto/bare-bluetooth-apple/pull/56) and [#58](https://github.com/holepunchto/bare-bluetooth-apple/pull/58)), and the fix has shipped since 0.3.x. Its tests include `destroy then exit does not double-free`.
-- Both consumers' comments are newer than those fixes, and `bare-bluetooth` 0.6.2 and later require `bare-bluetooth-apple` 0.7.0 or later. So both consumers already have the fixes.
-- These docs haven't confirmed on a device that the crash is gone.
+- The comments in the Expo worklet and in `ble-swarm` are newer than those fixes, and `bare-bluetooth` 0.6.2 and later require `bare-bluetooth-apple` 0.7.0 or later. So both already have the fixes, and the native app calls `destroy()` at exit anyway.
+- These docs haven't confirmed on a device that the crash is gone, and haven't run the native app.
 
 Until you confirm it, skip `destroy()` on iOS. When `ble-swarm` retires a transport, it releases things in this order, and you can do the same:
 

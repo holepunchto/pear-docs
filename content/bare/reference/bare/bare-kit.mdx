@@ -693,20 +693,20 @@ Add the Swift package and its `bare-stow` folder to the app target, and include 
 <VersionGate until="0.17.0">
 react-native-bare-kit does not link the native addons that a worklet loads. Releases from 0.3.1 through 0.15.6 ran `bare-link` themselves, from the podspec on iOS and from a Gradle task before each Android build. Version 0.16.0 removed both steps along with its dependency on `bare-link`, so an app links its own addons.
 
-Run [`bare-link`](https://github.com/holepunchto/bare-link) with the entry point of the worklet, the file that you pack into the bundle. It links the addons that the module graph of that entry point loads, for the hosts that a preset selects:
+Run [`bare-link`](https://github.com/holepunchto/bare-link) with the entry point of the worklet, the file that you pack into the bundle. It links the addons that the module graph of that entry point loads, for the hosts that you pass with `--host`:
 
 ```sh
-bare-link --preset ios --out ios/addons worklet.js
-bare-link --preset android --out android/app/src/main/jniLibs worklet.js
+bare-link --host ios-arm64 --host ios-arm64-simulator --host ios-x64-simulator --xcframework --out ios/addons worklet.js
+bare-link --host android-arm --host android-arm64 --host android-ia32 --host android-x64 --out android/app/src/main/jniLibs worklet.js
 ```
 
-Here `ios/addons` and `android/app/src/main/jniLibs` are directories of your own app project. The `ios` preset targets `ios-arm64`, `ios-arm64-simulator`, and `ios-x64-simulator`. The `android` preset targets `android-arm`, `android-arm64`, `android-ia32`, and `android-x64`. On iOS the output is one `.xcframework` bundle per addon, which you embed in the app target. On Android it is one `.so` library per addon and ABI, in a directory named for the ABI, which belongs in the `jniLibs` of the app, and you add any `.jar` library that an addon ships as a dependency. Pack the worklet with `bare-pack --linked` so that addons resolve to the linked libraries, as [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app) describes.
+Here `ios/addons` and `android/app/src/main/jniLibs` are directories of your own app project. The iOS hosts are the device, `ios-arm64`, and the `ios-arm64-simulator` and `ios-x64-simulator` simulators. The Android hosts are `android-arm`, `android-arm64`, `android-ia32`, and `android-x64`. `--xcframework` is required to link Apple hosts for more than one operating system, so `bare-link` refuses to link the device and the simulators together without it. On iOS the output is one `.xcframework` bundle per addon, which you embed in the app target. On Android it is one `.so` library per addon and ABI, in a directory named for the ABI, which belongs in the `jniLibs` of the app, and you add any `.jar` library that an addon ships as a dependency. Pack the worklet with `bare-pack --linked` so that addons resolve to the linked libraries, as [Bundle a Bare app](/bare/how-to/run-on-native/bundle-a-bare-app) describes.
 
 The native projects of the library also already include two directories in the build, without further configuration: any `.xcframework` bundle in its `ios/addons` directory, and any `.so` or `.jar` library in its `android/src/main/addons` directory. The package does not ship these directories, and `bare-link` creates them. Point `--out` at them to link without changing your own native projects:
 
 ```sh
-bare-link --preset ios --out node_modules/react-native-bare-kit/ios/addons worklet.js
-bare-link --preset android --out node_modules/react-native-bare-kit/android/src/main/addons worklet.js
+bare-link --host ios-arm64 --host ios-arm64-simulator --host ios-x64-simulator --xcframework --out node_modules/react-native-bare-kit/ios/addons worklet.js
+bare-link --host android-arm --host android-arm64 --host android-ia32 --host android-x64 --out node_modules/react-native-bare-kit/android/src/main/addons worklet.js
 ```
 
 These directories are inside `node_modules`, so reinstalling the library clears them. Run the commands from a `postinstall` script of the app to restore them:
@@ -715,14 +715,22 @@ These directories are inside `node_modules`, so reinstalling the library clears 
 {
   "scripts": {
     "postinstall": "npm run link:ios && npm run link:android",
-    "link:ios": "bare-link --preset ios --out node_modules/react-native-bare-kit/ios/addons worklet.js",
-    "link:android": "bare-link --preset android --out node_modules/react-native-bare-kit/android/src/main/addons worklet.js"
+    "link:ios": "bare-link --host ios-arm64 --host ios-arm64-simulator --host ios-x64-simulator --xcframework --out node_modules/react-native-bare-kit/ios/addons worklet.js",
+    "link:android": "bare-link --host android-arm --host android-arm64 --host android-ia32 --host android-x64 --out node_modules/react-native-bare-kit/android/src/main/addons worklet.js"
   },
   "devDependencies": {
-    "bare-link": "^4.0.1"
+    "bare-link": "^5.0.0"
   }
 }
 ```
+
+bare-link 5.0.0 changed these options from 4.x:
+
+- `--preset`, the `preset` option, and the `bare-link/preset` exports are removed, so pass each host with `--host`, or in `hosts` from JavaScript, as above.
+- `--always-multi-host` and `alwaysMultiHost` are replaced by `--xcframework` and `xcframework: true`, which are required to link Apple hosts for more than one operating system.
+- Only one Linux host or one Windows host can be linked at a time.
+- The options of a platform are grouped under `darwin`, `ios`, `watchos`, and `win32`, with flags such as `--ios-minimum-version`, `--darwin-identity`, and `--win32-thumbprint`. These replace `--identity`, `--keychain`, `--subject-name`, and `--thumbprint`.
+- `link()` yields `{ type, path }` objects instead of paths. The type is `framework` or `xcframework` for Apple hosts, `library` for the others, and `file` for a file written along the way.
 </VersionGate>
 
 ## Prebuilt libraries

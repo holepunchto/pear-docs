@@ -23,7 +23,7 @@ const layout: Layout = {
     {
       title: 'Components',
       members: [
-        'href', 'protocol', 'username', 'password', 'host', 'hostname',
+        'href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname',
         'port', 'pathname', 'search', 'searchParams', 'hash',
       ],
     },
@@ -34,6 +34,10 @@ const layout: Layout = {
     {
       title: 'File URL conversion',
       members: ['URL.fileURLToPath', 'URL.pathToFileURL'],
+    },
+    {
+      title: 'Domain conversion',
+      members: ['URL.domainToASCII', 'URL.domainToUnicode'],
     },
     {
       title: 'Type checks',

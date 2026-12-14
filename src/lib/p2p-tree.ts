@@ -104,6 +104,11 @@ export const p2pTree: Node[] = [
       },
       {
         type: 'page',
+        name: 'How a HyperDHT node becomes persistent',
+        url: '/p2p/explanation/how-a-dht-node-becomes-persistent',
+      },
+      {
+        type: 'page',
         name: 'From append-only logs to files',
         url: '/p2p/explanation/from-logs-to-files',
       },
@@ -138,6 +143,11 @@ export const p2pTree: Node[] = [
             type: 'page',
             name: 'Relay connections through a blind relay',
             url: '/p2p/how-to/connect-to-peers/relay-connections-through-a-blind-relay',
+          },
+          {
+            type: 'page',
+            name: 'Run your own DHT network',
+            url: '/p2p/how-to/connect-to-peers/run-your-own-dht-network',
           },
         ],
       },
@@ -353,6 +363,11 @@ export const p2pTree: Node[] = [
           },
           {
             type: 'page',
+            name: 'Hyperdispatch',
+            url: '/p2p/reference/helpers/hyperdispatch',
+          },
+          {
+            type: 'page',
             name: 'blind-peering',
             url: '/p2p/reference/helpers/blind-peering',
           },
@@ -360,6 +375,11 @@ export const p2pTree: Node[] = [
             type: 'page',
             name: 'blind-peer',
             url: '/p2p/reference/helpers/blind-peer',
+          },
+          {
+            type: 'page',
+            name: 'gip-remote',
+            url: '/p2p/reference/helpers/gip-remote',
           },
         ],
       },
@@ -384,6 +404,8 @@ export const p2pTree: Node[] = [
           },
           { type: 'page', name: 'Hyperssh', url: '/p2p/reference/tools/hyperssh' },
           { type: 'page', name: 'Drives', url: '/p2p/reference/tools/drives' },
+          { type: 'page', name: 'Gip', url: '/p2p/reference/tools/gip' },
+          { type: 'page', name: 'speedtest-p2p', url: '/p2p/reference/tools/speedtest-p2p' },
         ],
       },
     ],

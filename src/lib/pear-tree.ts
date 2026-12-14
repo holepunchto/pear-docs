@@ -286,6 +286,7 @@ export const pearTree: Node[] = [
             name: 'Command Line Interface (CLI)',
             url: '/pear/reference/pear/cli',
           },
+          { type: 'page', name: 'pear-make', url: '/pear/reference/pear/pear-make' },
           { type: 'page', name: 'Pear OTA', url: '/pear/reference/pear/runtime' },
           { type: 'page', name: 'Pear Mobile OTA', url: '/pear/reference/pear/mobile' },
           {
@@ -334,6 +335,11 @@ export const pearTree: Node[] = [
             type: 'page',
             name: 'Pear modules',
             url: '/pear/reference/modules/pear-modules',
+          },
+          {
+            type: 'page',
+            name: 'pear-electron',
+            url: '/pear/reference/modules/pear-electron',
           },
           {
             type: 'page',

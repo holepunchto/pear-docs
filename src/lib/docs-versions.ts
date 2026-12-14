@@ -40,6 +40,7 @@ export interface DocsVersion {
  * by a gate in `content/` present here.
  */
 export const DOCS_VERSIONS: DocsVersion[] = [
+  { label: '3.9', value: '3.9.0', prerelease: true },
   { label: '3.8', value: '3.8.0', stable: true },
   { label: '3.7', value: '3.7.0' },
   { label: '3.6', value: '3.6.0' },

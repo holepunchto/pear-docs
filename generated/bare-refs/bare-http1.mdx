@@ -70,6 +70,8 @@ An HTTP reason phrase. Any field value may stand in for the reason phrase, so th
 
 ### HTTPIncomingMessage
 
+A readable stream representing an incoming HTTP request (on the server) or response (on the client). Carries the parsed `headers`, `method`/`url` or `statusCode`/`statusMessage`, and the underlying `socket`.
+
 #### `new HTTPIncomingMessage(socket?: TCPSocket, opts?: HTTPIncomingMessageOptions)`
 
 A readable stream representing an incoming HTTP request (on the server) or response (on the client). Carries the parsed `headers`, `method`/`url` or `statusCode`/`statusMessage`, and the underlying `socket`.
@@ -79,7 +81,7 @@ A readable stream representing an incoming HTTP request (on the server) or respo
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `socket?` | `TCPSocket` | — | The socket the message is read from. |
-| `opts?` | [`HTTPIncomingMessageOptions`](#httpincomingmessageoptions) | — | Initial values for `headers`, plus `method` and `url` (server side) or `statusCode` and `statusMessage` (client side). |
+| `opts?` | [`HTTPIncomingMessageOptions`](#httpincomingmessageoptions) | — | Initial values for `headers` and `httpVersion`, plus `method` and `url` (server side) or `statusCode` and `statusMessage` (client side). |
 
 #### `complete: boolean`
 
@@ -153,6 +155,8 @@ Whether the connection was upgraded (for example to a WebSocket) after this mess
 The request URL path. Only meaningful on the server side.
 
 ### HTTPOutgoingMessage
+
+A writable stream representing an outgoing HTTP request (on the client) or response (on the server). Base class of `HTTPClientRequest` and `HTTPServerResponse`.
 
 #### `new HTTPOutgoingMessage(socket?: TCPSocket)`
 
@@ -255,6 +259,8 @@ Whether the connection was upgraded (for example to a WebSocket) after this mess
 
 ### HTTPAgent
 
+Manages a pool of `TCPSocket` connections shared across requests to the same host and port, reusing idle keep-alive sockets instead of opening a new connection per request.
+
 #### `new HTTPAgent(opts?: HTTPAgentOptions & TCPSocketOptions & TCPSocketConnectOptions)`
 
 Manages a pool of `TCPSocket` connections shared across requests to the same origin, reusing idle keep-alive sockets instead of opening a new connection per request.
@@ -263,7 +269,7 @@ Manages a pool of `TCPSocket` connections shared across requests to the same ori
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `opts?` | `HTTPAgentOptions & TCPSocketOptions & TCPSocketConnectOptions` | — | Agent options (`keepAlive`, `keepAliveMsecs`, `defaultPort`) plus TCP socket and connect options applied to each connection the agent creates. |
+| `opts?` | `HTTPAgentOptions & TCPSocketOptions & TCPSocketConnectOptions` | — | Agent options (`keepAlive`, `keepAliveMsecs`, `defaultPort`, `maxSockets`, `maxTotalSockets`, `maxFreeSockets`) plus TCP socket and connect options applied to each connection the agent creates. |
 
 #### `addRequest(req: HTTPClientRequest, opts: TCPSocketOptions & TCPSocketConnectOptions): void`
 
@@ -375,10 +381,13 @@ Whether the agent is currently suspended.
 
 ### HTTPServer
 
+An HTTP/1.1 server, extending `TCPServer`. Emits `'request'` with an `HTTPIncomingMessage` and `HTTPServerResponse` for each request received.
+
 #### `HTTPServer`
 
 ```ts
 new HTTPServer(opts?: HTTPServerOptions, onrequest?: (req: HTTPIncomingMessage, res: HTTPServerResponse) => void)
+new HTTPServer(onrequest: (req: HTTPIncomingMessage, res: HTTPServerResponse) => void)
 ```
 
 An HTTP/1.1 server, extending `TCPServer`. Emits `'request'` with an `HTTPIncomingMessage` and `HTTPServerResponse` for each request received.
@@ -432,6 +441,11 @@ How long a connection is kept once a request has been answered, in milliseconds,
 
 ```ts
 listen(port?: number, host?: string, backlog?: number, opts?: TCPServerListenOptions, onlistening?: () => void): this
+listen(port: number, host: string, backlog: number, onlistening: () => void): this
+listen(port: number, host: string, onlistening: () => void): this
+listen(port: number, onlistening: () => void): this
+listen(opts: TCPServerListenOptions, onlistening?: () => void): this
+listen(onlistening: () => void): this
 ```
 
 Start listening for connections on `port` and `host`. If `port` is `0`, an available port is assigned. If `host` is not provided, it defaults to `'localhost'`. `backlog` defaults to `511`.
@@ -500,6 +514,8 @@ The idle-socket timeout in milliseconds. Defaults to `0`, meaning no timeout.
 Unref the server, allowing the process to exit.
 
 ### HTTPServerResponse
+
+An outgoing HTTP response, extending `HTTPOutgoingMessage`. Defaults to status `200` and chunked transfer encoding unless a `Content-Length` header is set.
 
 #### `HTTPServerResponse`
 
@@ -630,6 +646,7 @@ Sends a `100 Continue` interim response, telling a client that announced `Expect
 
 ```ts
 writeHead(statusCode: HTTPStatusCode, statusMessage?: HTTPStatusMessage, headers?: HTTPHeaders): this
+writeHead(statusCode: HTTPStatusCode, headers?: HTTPHeaders): this
 ```
 
 Sets `statusCode`, and optionally `statusMessage` and additional `headers`, in one call.
@@ -650,6 +667,8 @@ Sets `statusCode`, and optionally `statusMessage` and additional `headers`, in o
 - `INVALID_HEADER_VALUE` — `statusMessage` or a header value contains an invalid character.
 
 ### HTTPServerConnection
+
+The per-socket state machine that parses incoming request data into `HTTPIncomingMessage`/`HTTPServerResponse` pairs for an `HTTPServer`.
 
 #### `HTTPServerConnection`
 
@@ -699,10 +718,13 @@ The underlying `TCPSocket` for this connection.
 
 ### HTTPClientRequest
 
+An outgoing HTTP request, extending `HTTPOutgoingMessage`. Uses chunked transfer encoding unless a `Content-Length` header is set or the method is `GET`/`HEAD`.
+
 #### `HTTPClientRequest`
 
 ```ts
 new HTTPClientRequest(opts?: HTTPClientRequestOptions, onresponse?: (res: HTTPIncomingMessage) => void)
+new HTTPClientRequest(onresponse: (res: HTTPIncomingMessage) => void)
 ```
 
 An outgoing HTTP request, extending `HTTPOutgoingMessage`. Uses chunked transfer encoding unless a `Content-Length` header is set or the method is `GET`/`HEAD`.
@@ -822,6 +844,8 @@ Whether the connection was upgraded (for example to a WebSocket) after this mess
 
 ### HTTPClientConnection
 
+The per-socket state machine that parses response data for an `HTTPClientRequest`, and drives its `'response'` event.
+
 #### `new HTTPClientConnection(socket: TCPSocket, opts?: HTTPClientConnectionOptions)`
 
 The per-socket state machine that parses response data for an `HTTPClientRequest`, and drives its `'response'` event.
@@ -884,6 +908,7 @@ The underlying `TCPSocket` for this connection.
 
 ```ts
 createServer(opts?: HTTPServerOptions, onrequest?: (req: HTTPIncomingMessage, res: HTTPServerResponse) => void): HTTPServer
+createServer(onrequest: (req: HTTPIncomingMessage, res: HTTPServerResponse) => void): HTTPServer
 ```
 
 Creates an `HTTPServer`. If `onrequest` is given, it's added as a `'request'` listener.
@@ -899,6 +924,8 @@ Creates an `HTTPServer`. If `onrequest` is given, it's added as a `'request'` li
 
 ```ts
 request(url: URL | string, opts?: HTTPClientRequestOptions, onresponse?: (res: HTTPIncomingMessage) => void): HTTPClientRequest
+request(url: URL | string, onresponse: (res: HTTPIncomingMessage) => void): HTTPClientRequest
+request(opts: HTTPClientRequestOptions, onresponse?: (res: HTTPIncomingMessage) => void): HTTPClientRequest
 ```
 
 Creates an `HTTPClientRequest` to `url` (a `URL` or a URL string) or to the destination named by `opts`. The request is not ended, so a body can be written before calling `end()`. If `onresponse` is given, it's added as a one-time `'response'` listener.
@@ -907,7 +934,7 @@ Creates an `HTTPClientRequest` to `url` (a `URL` or a URL string) or to the dest
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `URL` \| `string` | — | The URL to request, as a `URL` object or string; its host, port, and path populate the request options. |
+| `url` | `URL` \| `string` | — | The URL to request, as a `URL` object or string; its protocol, host, port, path, and credentials are defaults that `opts` may override. |
 | `opts?` | [`HTTPClientRequestOptions`](#httpclientrequestoptions) | — | Request options, merged over the values derived from `url`. |
 | `onresponse?` | `(res: HTTPIncomingMessage) => void` | — | Added as a one-time `'response'` listener. |
 
@@ -919,6 +946,8 @@ Creates an `HTTPClientRequest` to `url` (a `URL` or a URL string) or to the dest
 
 ```ts
 get(url: URL | string, opts?: HTTPClientRequestOptions, onresponse?: (res: HTTPIncomingMessage) => void): HTTPClientRequest
+get(url: URL | string, onresponse: (res: HTTPIncomingMessage) => void): HTTPClientRequest
+get(opts: HTTPClientRequestOptions, onresponse?: (res: HTTPIncomingMessage) => void): HTTPClientRequest
 ```
 
 Like `request()`, but ends the request immediately, since GET requests have no body.
@@ -927,7 +956,7 @@ Like `request()`, but ends the request immediately, since GET requests have no b
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `URL` \| `string` | — | The URL to request, as a `URL` object or string; its host, port, and path populate the request options. |
+| `url` | `URL` \| `string` | — | The URL to request, as a `URL` object or string; its protocol, host, port, path, and credentials are defaults that `opts` may override. |
 | `opts?` | [`HTTPClientRequestOptions`](#httpclientrequestoptions) | — | Request options, merged over the values derived from `url`. |
 | `onresponse?` | `(res: HTTPIncomingMessage) => void` | — | Added as a one-time `'response'` listener. |
 
@@ -1020,6 +1049,12 @@ interface HTTPIncomingMessageEvents {
 
 The events an `HTTPIncomingMessage` emits in addition to the underlying readable stream's events: `timeout`, when the socket times out.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `timeout` | `[]` | Emitted when the underlying socket times out. |
+
 #### `HTTPIncomingMessageOptions`
 
 ```ts
@@ -1034,6 +1069,13 @@ interface HTTPIncomingMessageOptions {
 ```
 
 Options for constructing an `HTTPIncomingMessage` directly: initial `headers`, the `httpVersion` it arrived as, `method` and `url` (server-side), and `statusCode`/`statusMessage` (client-side).
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `httpVersion?` | [`HTTPVersion`](#httpversion) | The HTTP version the message arrived as. Defaults to `'1.1'`. |
+| `url?` | `string` | The request URL path. Only meaningful on the server side. |
 
 #### `HTTPHeaderValue`
 
@@ -1066,6 +1108,12 @@ interface HTTPOutgoingMessageEvents {
 
 The events an `HTTPOutgoingMessage` emits in addition to the underlying writable stream's events: `timeout`, when the socket times out.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `timeout` | `[]` | Emitted when the underlying socket times out. |
+
 #### `HTTPAgentOptions`
 
 ```ts
@@ -1081,10 +1129,23 @@ interface HTTPAgentOptions {
 
 Options for `HTTPAgent`.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `keepAlive?` | `boolean` \| `number` | Whether to keep sockets open for reuse once a request completes, either `true` (using `keepAliveMsecs`) or a number of milliseconds. Defaults to `false`. |
+| `keepAliveMsecs?` | `number` | The keep-alive duration in milliseconds when `keepAlive` is `true`. Defaults to `1000`. |
+| `defaultPort?` | `number` | The port used for a request that names none. Defaults to `80`. |
+| `maxSockets?` | `number` | How many sockets the agent may hold at once for a single origin. A request the agent has no room to open one for waits until one comes free. Defaults to `Infinity`. |
+| `maxTotalSockets?` | `number` | How many sockets the agent may hold at once across every origin it talks to. A request the agent has no room to open one for waits until one comes free. Defaults to `Infinity`. |
+| `maxFreeSockets?` | `number` | How many sockets the agent may keep in its pool for a single origin once they are no longer in use. Defaults to `256`. |
+
 #### `HTTPServerEvents`
 
 ```ts
 interface HTTPServerEvents {
+  [event: string | symbol]: unknown[]
+  [event: string | symbol]: unknown[]
   request: [req: HTTPIncomingMessage, res: HTTPServerResponse]
   checkContinue: [req: HTTPIncomingMessage, res: HTTPServerResponse]
   checkExpectation: [req: HTTPIncomingMessage, res: HTTPServerResponse]
@@ -1103,6 +1164,23 @@ interface HTTPServerEvents {
 
 The events an `HTTPServer` emits in addition to the underlying TCP server's events: `request`, for each incoming request; `checkContinue` and `checkExpectation`, for a request that announced an expectation; `upgrade` and `connect`, when a connection is handed over; `clientError`, when a connection fails; `timeout`, when a connection's socket times out.
 
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `request` | `[req: HTTPIncomingMessage, res: HTTPServerResponse]` | Emitted for each request received, with the `HTTPIncomingMessage` for the request and the `HTTPServerResponse` for the reply. |
+| `checkContinue` | `[req: HTTPIncomingMessage, res: HTTPServerResponse]` | Emitted instead of `'request'` when a request carries `Expect: 100-continue` and a listener is attached, letting the handler call `res.writeContinue()` or refuse the body itself. Without a listener the continue is sent automatically and `'request'` is emitted. |
+| `checkExpectation` | `[req: HTTPIncomingMessage, res: HTTPServerResponse]` | Emitted instead of `'request'` when a request carries an `Expect` header other than `100-continue` and a listener is attached. Without a listener the request is answered with `417 Expectation Failed`. |
+| `upgrade` | `[req: HTTPIncomingMessage, socket: TCPSocket, head: Buffer]` | Emitted when a request asks to upgrade the protocol, with the socket and any bytes already read past the request. The socket is destroyed if the event has no listener. |
+| `connect` | `[req: HTTPIncomingMessage, socket: TCPSocket, head: Buffer]` | Emitted for a `CONNECT` request, with the socket and any bytes already read past the request. The socket is destroyed if the event has no listener. |
+| `clientError` | `[err: HTTPError, socket: TCPSocket]` | Emitted when a connection fails, for example on a malformed request. Without a listener the server answers with an error response of its own before taking the connection down. |
+| `close` | `[]` | Emitted when the server closes. |
+| `connection` | `[socket: TCPSocket]` | Emitted when a new connection is received. The argument is a `TCPSocket`. |
+| `drop` | `[info: TCPServerDropInfo]` | Emitted when an incoming connection is dropped because `maxConnections` was exceeded, with details of the dropped connection. |
+| `error` | `[err: Error]` | Emitted when an error occurs. |
+| `listening` | `[]` | Emitted when the server starts listening. |
+| `lookup` | `[err: Error \| null, address: string \| null, family: IPFamily \| 0, host: string]` | Emitted after resolving the hostname. The arguments are `err`, `address`, `family`, and `host`. |
+
 #### `HTTPServerResponseOptions`
 
 ```ts
@@ -1112,6 +1190,12 @@ interface HTTPServerResponseOptions {
 ```
 
 Options for `HTTPServerResponse`.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `keepAliveTimeout?` | `number` | How long the connection the response goes out on is kept once it is done with, in milliseconds, which the peer is told so that it does not send another request into one that is about to be reclaimed. Defaults to `0`. |
 
 #### `HTTPServerConnectionOptions`
 
@@ -1148,6 +1232,48 @@ interface HTTPServerOptions {
 
 Options for `HTTPServer`, extending the `HTTPServerConnection` and `TCPServer` options with the timeouts and limits applied to each connection.
 
+#### `HTTPServerOptions`
+
+```ts
+interface HTTPServerOptions {
+  headersTimeout?: number
+  requestTimeout?: number
+  keepAliveTimeout?: number
+  maxHeaderSize?: number
+  maxHeadersCount?: number
+  maxUpgradeBodySize?: number
+  IncomingMessage?: typeof HTTPIncomingMessage
+  ServerResponse?: typeof HTTPServerResponse
+  allowHalfOpen?: boolean
+  keepAlive?: boolean | number
+  keepAliveInitialDelay?: number
+  maxConnections?: number
+  noDelay?: boolean
+  pauseOnConnect?: boolean
+  readBufferSize?: number
+}
+```
+
+Options for `HTTPServer`, extending the `HTTPServerConnection` and `TCPServer` options with the timeouts and limits applied to each connection.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `headersTimeout?` | `number` | How long a connection may spend sending its request headers, in milliseconds, before it is given up on. Time spent waiting on this side does not count towards it. Defaults to `60000`; zero disables it. |
+| `requestTimeout?` | `number` | How long a whole request may take, in milliseconds, before it is given up on. Time spent waiting on this side does not count towards it. Defaults to `300000`; zero disables it. |
+| `keepAliveTimeout?` | `number` | How long a connection is kept once a request has been answered, in milliseconds, before it is given up on. Defaults to `5000`; zero disables it. |
+| `maxHeaderSize?` | `number` | The most a peer may send in a request line and headers before it has said anything that can be acted on. Defaults to `16384`; zero disables it. |
+| `maxHeadersCount?` | `number` | The most headers a peer may send before it has said anything that can be acted on. Defaults to `2000`; zero disables it. |
+| `maxUpgradeBodySize?` | `number` | The most of an upgrade request's body that may be held until the handover. Defaults to `65536`; zero disables it. |
+| `allowHalfOpen?` | `boolean` | Keep the writable side of each incoming socket open after the readable side ends. Defaults to `true`. |
+| `keepAlive?` | `boolean` \| `number` | Enable keep-alive on each incoming socket. Defaults to `false`. |
+| `keepAliveInitialDelay?` | `number` | The initial delay in milliseconds before the first keep-alive probe is sent. Defaults to `0`. |
+| `maxConnections?` | `number` | The maximum number of concurrent connections; connections beyond it are dropped. Defaults to `Infinity`. |
+| `noDelay?` | `boolean` | Send data immediately without buffering, disabling Nagle's algorithm, on each incoming socket. Defaults to `false`. |
+| `pauseOnConnect?` | `boolean` | Pause each incoming socket on connection instead of opening it eagerly. Defaults to `false`. |
+| `readBufferSize?` | `number` | Size, in bytes, of each incoming socket's read buffer. Defaults to `65536`. |
+
 #### `HTTPClientRequestEvents`
 
 ```ts
@@ -1167,6 +1293,16 @@ interface HTTPClientRequestEvents {
 ```
 
 The events an `HTTPClientRequest` emits in addition to the underlying writable stream's events: `response`, with the `HTTPIncomingMessage` reply; `continue` and `information`, for an interim 1xx response; `upgrade` and `connect`, when the connection is handed over.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `continue` | `[]` | Emitted on any `100 Continue` received, which for a request that announced `Expect: 100-continue` means the body may be sent. Emitted ahead of the `'information'` event the same response also drives. |
+| `information` | `[info: HTTPInformationalResponse]` | Emitted for each interim 1xx response received ahead of the final one. |
+| `upgrade` | `[res: HTTPIncomingMessage, socket: TCPSocket, head: Buffer]` | Emitted when the server agrees to upgrade the protocol, with the socket and any bytes already read past the response. The socket is destroyed if the event has no listener. |
+| `connect` | `[res: HTTPIncomingMessage, socket: TCPSocket, head: Buffer]` | Emitted when the server answers a `CONNECT` request, with the socket and any bytes already read past the response. The socket is destroyed if the event has no listener. |
+| `timeout` | `[]` | Emitted when the underlying socket times out. |
 
 #### `HTTPClientRequestOptions`
 
@@ -1193,6 +1329,26 @@ interface HTTPClientRequestOptions {
 ```
 
 Options for `HTTPClientRequest`, extending the TCP connect options with the request itself.
+
+**Properties**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `agent?` | `HTTPAgent` \| `false` | The agent to pool the connection with, or `false` for a fresh, unpooled one. |
+| `auth?` | `string` | Credentials of the form `user:password`, sent as an `Authorization` header unless one is already set. |
+| `method?` | [`HTTPMethod`](#httpmethod) | The request method. Defaults to `'GET'`. |
+| `path?` | `string` | The request path. Defaults to `'/'`. |
+| `protocol?` | `string` | The protocol to request over. Only `'http:'` and `'ws:'` are supported. |
+| `defaultPort?` | `number` | The port to use when none is given. Defaults to the agent's default port. |
+| `lookup?` | `DNSLookup` | The function used to resolve hostnames. Defaults to `dns.lookup` from `bare-dns`. |
+| `host?` | `string` | The host to connect to. Defaults to `'localhost'`. |
+| `keepAlive?` | `boolean` \| `number` | Enable keep-alive on the socket once connected. Defaults to `false`. |
+| `keepAliveInitialDelay?` | `number` | The initial delay in milliseconds before the first keep-alive probe is sent. Defaults to `0`. |
+| `noDelay?` | `boolean` | Send data immediately without buffering, disabling Nagle's algorithm. Defaults to `false`. |
+| `port?` | `number` | The port to connect to. |
+| `timeout?` | `number` | An inactivity timeout in milliseconds, set on the socket once connected. |
+| `family?` | `` `IPv${IPFamily}` \| IPFamily \| 0 `` | Restrict resolution to `4` (IPv4) or `6` (IPv6), or `0` for either. Defaults to `0`. |
+| `all?` | `boolean` | When `true`, resolve every address for `hostname` instead of just the first. Defaults to `false`. |
 
 #### `HTTPClientConnectionOptions`
 

@@ -1,0 +1,222 @@
+---
+title: "bare-tui-updater"
+description: "Reference for bare-tui-updater: an update-available banner for bare-tui apps that use Pear's OTA updater."
+docType: reference
+product: bare
+schemaType: APIReference
+upstreamVersion: "0.0.1"
+---
+
+[`bare-tui-updater`](https://github.com/holepunchto/bare-tui-updater) is a drop-in "update available" banner for [`bare-tui`](/bare/reference/bare/modules/bare-tui) apps that update through the OTA updater of `pear-runtime` ([Pear OTA](/pear/how-to/operate-an-app/integrate-pear-ota)). It is a `bare-tui` component, styled after Claude Code's CLI update flow: a confirm step the user controls before an update is applied, progress while it downloads and applies, and a restart prompt. The banner is one bordered block and takes no rows until there is an update to show.
+
+It is pure JavaScript and depends on `bare-tui` `^0.0.3`, which npm resolves to 0.0.3 and nothing newer.
+
+<Callout type="info">
+The repository's `v0.0.2` tag adds layout options (`border`, `position`, `align`, `containerWidth`, `layout()` and `height()`), but it has not been published. `npm i bare-tui-updater` installs 0.0.1, and this page describes that release.
+</Callout>
+
+```sh
+npm i bare-tui-updater
+```
+
+## Usage
+
+```js
+const { Program, quit, key, style } = require('bare-tui')
+const updater = require('bare-tui-updater')
+const { wire } = require('bare-tui-updater/pear')
+const PearRuntime = require('pear-runtime')
+
+const pear = new PearRuntime({ /* … */ })
+
+class App {
+  constructor() {
+    this.upd = updater.create({
+      mode: 'confirm',
+      onAccept: async () => {
+        await pear.updater.applyUpdate()
+      }
+    })
+  }
+
+  update(msg) {
+    if (key.matches(msg, 'ctrl+c')) return [this, quit]
+
+    const [upd, cmd] = this.upd.update(msg)
+    this.upd = upd
+    return [this, cmd]
+  }
+
+  view() {
+    return style.joinVertical(style.position.left, 'My app…', this.upd.view())
+  }
+}
+
+const app = new App()
+const program = new Program(app)
+
+wire(app.upd, { updater: pear.updater, send: program.send.bind(program) })
+
+program.run()
+```
+
+`wire()` turns the events of the updater into the messages the banner reads. The component never starts a download itself: it narrates the updater, and applies an update only through `onAccept`.
+
+## API
+
+#### `const upd = updater.create([options])`
+
+Create the banner, a `bare-tui` component. `updater.Updater` is its class. Options:
+
+```js
+options = {
+  // 'confirm', 'silent' or 'notify-only'. Defaults to 'confirm'.
+  mode: 'confirm',
+  // Called when the user accepts an update, and at once in 'silent' mode. Should apply the update.
+  onAccept: async () => {},
+  // The key that applies a ready update. Enter does too. Defaults to 'u'.
+  acceptKey: 'u',
+  // Whether esc hides the banner. Defaults to true.
+  dismissible: true,
+  // Hide the banner this many milliseconds after it reaches ready, applied or error. Defaults to 0: never.
+  autoDismissMs: 0,
+  // Show a spinner while an update downloads. Defaults to true.
+  showProgress: true,
+  // The width of the banner's content in cells, at least 20. Longer text is cut off. Defaults to 60.
+  width: 60,
+  // Style overrides: functions that style a piece of text, and the border characters.
+  theme: { accent, success, error, hint, border },
+  // Whether the banner handles keys. Defaults to true.
+  focused: true
+}
+```
+
+`mode` decides what happens once an update is ready:
+
+- `'confirm'`: a banner offers the update, and the accept key or Enter applies it by calling `onAccept`.
+- `'silent'`: `onAccept` is called as soon as the update is ready, with no key press. The banner still shows its ready text until `onAccept` has resolved, then reports the update as applied.
+- `'notify-only'`: treated as `'confirm'`. Only `'silent'` is told apart in 0.0.1, so the banner still offers the key. `onAccept` is optional, but without one the accept key leaves the banner on "Applying update" until the app sends `{ type: 'update.applied' }`; the same goes for `'confirm'` without an `onAccept`.
+
+If `onAccept` rejects, the banner shows "Update failed" with the error's message. `copy` is accepted as an option, to override the text of the messages, but 0.0.1 does not use it: the banner's text is fixed.
+
+The component has these members:
+
+| Member | Description |
+| --- | --- |
+| `upd.update(msg)` | Fold a message into the banner. Returns `[upd, cmd]`, like any `bare-tui` model. |
+| `upd.view()` | The banner as a string: a three-row bordered block, or `''` when there is nothing to show. |
+| `upd.visible()` | `true` unless the banner is idle. |
+| `upd.focus()`, `upd.blur()` | Whether the banner handles keys. A blurred banner ignores them. |
+| `upd.state` | `'idle'`, `'downloading'`, `'ready'`, `'applying'`, `'applied'` or `'error'`. |
+| `upd.version`, `upd.error` | The version of the ready update, and the error of a failure. |
+
+The banner reads the accept key, Enter and `esc` from `key` messages, so route them to `update()`. With `bare-tui` 0.0.3, the version it installs, a lone Escape key press dismisses it.
+
+#### `const detach = wire(upd, { updater, send })`
+
+Connect a banner to a `pear-runtime` updater. `updater` is an event emitter with `'updating'`, `'updating-delta'`, `'updated'` and `'error'` events, such as `pear.updater`. `send` injects messages into the program, such as `program.send.bind(program)`. Returns a function that detaches the listeners.
+
+| Event | Message sent |
+| --- | --- |
+| `'updating'` | `{ type: 'update.downloading' }` |
+| `'updating-delta'` | `{ type: 'update.progress', delta }`, once for each mirror diff, with `delta` as the updater gave it |
+| `'updated'` | `{ type: 'update.ready', version }`, with the `nextVersion` of the updater |
+| `'error'` | `{ type: 'update.error', error }` |
+
+If the updater is already updated or updating when `wire()` is called, the matching message is sent at once. `wire()` throws a `TypeError` when `updater` has no `on()` method, or `send` is not a function.
+
+#### `const updater = mock()`
+
+From `require('bare-tui-updater/mock')`. A fake updater for demos and tests, an event emitter shaped like `pear.updater`. Useful because the real `applyUpdate()` silently does nothing outside a bundled build.
+
+```js
+const { mock } = require('bare-tui-updater/mock')
+
+const fake = mock()
+
+await fake.download({ version: '1.2.3' })
+await fake.apply()
+```
+
+- `await fake.download([options])` emits `'updating'`, then `'updating-delta'` three times, then `'updated'`. `options.delayMs` (default `1000`) is the total time, `options.deltaCount` (default `3`) the number of deltas and `options.version` (default `'1.2.3'`) becomes `fake.nextVersion`. It does nothing if an update is already ready.
+- `await fake.apply([options])` marks the update applied and sets `fake.applied`. It throws `No update to apply` before there is an update, and `Mock applyUpdate failed` when `options.shouldFail` is set.
+- `await fake.error([error])` emits `'error'`.
+- `fake.reset()` clears the state.
+- `fake.updating`, `fake.updated`, `fake.nextVersion` and `fake.bundled` (always `true`) are readable.
+
+#### `updater.theme`
+
+`theme.defaultTheme` is the default style: `accent` (cyan), `success` (green), `error` (red) and `hint` (faint) turn a string into a styled one, and `border` is `style.borders.rounded`. `theme.merge(overrides)` returns the default theme with the overrides on top. The `theme` option takes any of the five.
+
+#### `updater.defaultCopy`
+
+The default text of the messages (`checking`, `downloading`, `ready`, `applying`, `applied` and `error`). See the note about the `copy` option above.
+
+## Messages
+
+The banner reads these messages, which `wire()` sends or which you can send yourself:
+
+| Message | Meaning |
+| --- | --- |
+| `{ type: 'update.downloading' }` | An update download started. |
+| `{ type: 'update.progress', delta }` | One mirror diff arrived. The banner shows how many have. |
+| `{ type: 'update.ready', version }` | A new build is staged and waiting to be applied. |
+| `{ type: 'update.error', error }` | The download or the apply failed. |
+| `{ type: 'update.apply' }` | The accept key was pressed with no `onAccept` to call. |
+| `{ type: 'update.applied', runId }` | The apply finished. The banner sends this to itself when `onAccept` resolves; send it without a `runId` to report an apply you ran yourself. |
+| `{ type: 'update.dismiss' }` | Hide the banner. Works unless `dismissible` is `false`. |
+| `{ type: 'key', … }` | Keyboard input, from `bare-tui`. |
+
+## Layout
+
+`view()` returns either `''` or a three-row bordered block, so plan the layout for three rows appearing and disappearing, and none the rest of the time.
+
+`style.joinVertical` reserves one row for each argument, an empty string included, so an idle banner would leave a permanent blank row. Filter the empty segments out before joining:
+
+```js
+view() {
+  return style.joinVertical(
+    style.position.left,
+    ...[
+      this._header(), // fixed height
+      this._body(), // fixed height
+      this.upd.view(), // three rows, or '' when idle
+      this._footer() // fixed height
+    ].filter(Boolean)
+  )
+}
+```
+
+The text of the banner is cut to the `width` less four cells, with no ellipsis. At the default `width` of 60 the ready line, `✓ Update v1.2.3 ready — press u to update, esc to dismiss`, loses its last letter; a `width` of 80 shows it whole.
+
+## Restarting
+
+The banner does not restart the process. After an update has been applied, the banner says to restart to use it, and relaunching is up to the user or the shell. There is no cross-platform restart primitive in `pear-runtime`, and a safe restart depends on how the app runs: a standalone `bare-build` binary can re-exec `Bare.argv[0]`, while an app run from source (`bare bin.js`) cannot safely restart itself.
+
+For a standalone binary, re-executing looks like this:
+
+```js
+const { spawn } = require('bare-subprocess')
+
+async function restart() {
+  const child = spawn(Bare.argv[0], Bare.argv.slice(1), {
+    detached: true,
+    stdio: 'inherit'
+  })
+
+  child.unref()
+
+  await new Promise((resolve) => setImmediate(resolve))
+
+  Bare.exit(0)
+}
+```
+
+Call it from a menu, or after `onAccept` for an automatic restart.
+
+## See also
+
+- Builds on [`bare-tui`](/bare/reference/bare/modules/bare-tui).
+- [Integrate Pear OTA](/pear/how-to/operate-an-app/integrate-pear-ota) — the updater this banner narrates.
+- [Bare modules](/bare/reference/bare/modules) — the full `bare-*` catalog.
+- [Bare runtime API](/bare/reference/bare/runtime) — the runtime these modules extend.
