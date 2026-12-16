@@ -28,7 +28,7 @@ Treat `apply` like a **pure reducer**: given an ordered batch of nodes and a wri
 
 Autobee reorders previously seen nodes when new causal information arrives, undoing and reapplying the view. A non-deterministic `apply` makes peers diverge, and the undo path cannot roll back effects it never saw.
 
-Node values are raw bytes. Autobee has no `valueEncoding`, so `apply` decodes whatever your writers encoded. Skip a node you can't decode instead of throwing: a throw from `apply` closes the database.
+Node values are raw bytes. Autobee has no `valueEncoding`, so `apply` decodes whatever your writers encoded. Skip a node you can't decode or that has the wrong shape instead of throwing: a throw from `apply` closes the database, and with `optimistic` on, any peer's node reaches it.
 
 ```js
 async function apply (nodes, view, host) {
@@ -39,11 +39,18 @@ async function apply (nodes, view, host) {
     } catch {
       continue // skip malformed nodes
     }
+    if (op === null || typeof op !== 'object') continue
 
-    if (op.addWriter) {
-      await host.addWriter(op.addWriter)
+    if (typeof op.addWriter === 'string') {
+      try {
+        await host.addWriter(op.addWriter)
+      } catch {
+        // skip invalid writer keys
+      }
       continue
     }
+
+    if (typeof op.key !== 'string' || typeof op.value !== 'string') continue
 
     const batch = view.write()
     batch.tryPut(b4a.from(op.key), b4a.from(op.value))
@@ -75,6 +82,8 @@ const db = new Autobee(store, null, {
       } catch {
         continue // skip malformed nodes
       }
+      if (typeof op?.key !== 'string' || typeof op.value !== 'string') continue
+
       const batch = view.write()
       batch.tryPut(b4a.from(op.key), b4a.from(op.value))
       await batch.flush()
@@ -332,7 +341,7 @@ Tell the database that the writer core `key` has at least `length` entries, then
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
-Wakeup hints, from peers or from this call, survive a restart: since v2.17.2, writers that received data while the database was closed, and writers it had not caught up with yet, are hinted again when it opens. At most 64 writers are remembered this way, and a writer the database still can't catch up with after two days is forgotten until a peer announces it again.
+Wakeup hints, from peers or from this call, survive a restart: writers that received data while the database was closed, and writers it had not caught up with yet, are hinted again when it opens. Since v2.17.2 the writers it had not caught up with are stored with the drain record: at most 64 of them, and one it still can't catch up with after two days is forgotten until a peer announces it again.
 
 #### `db.hintWakeup(wakeup)`
 
@@ -577,7 +586,7 @@ The `fastForward` option. Pass `false` instead of an object to disable fast-forw
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `boot` | `object` | — | `{ head }` — an oplog head (v3 or newer) to boot from, or a promise for one. `head.length` is a floor and can be `0` when only the key is known. The key is trusted and its head is handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head: only when it is far enough ahead, and subject to `conservative`. A close head is caught up to by applying, and nothing waits on it. Use [`moveTo()`](#dbmovetohead) to land on a head regardless. Before v2.16.0 it also took `bootCondition` and `wait`, and booted the head in a single attempt. |
+| `boot` | `object` | — | `{ head }` — an oplog head (v3 or newer) to boot from. `boot` may also be a promise for that object. `head.length` is a floor and can be `0` when only the key is known. The key is trusted and its head is handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head: only when it is far enough ahead, and subject to `conservative`. A close head is caught up to by applying, and nothing waits on it. Use [`moveTo()`](#dbmovetohead) to land on a head regardless. Before v2.16.0 it also took `bootCondition` and `wait`, and booted the head in a single attempt. |
 | `conservative` | `boolean` | `false` | Only fast-forward once the system and view lengths the head stamps are held whole, locally or by a connected peer. A peer that landed by fast-forward holds those cores sparse, so it never satisfies the check for others. `moveTo()` skips the check. The default was `true` before v2.12.0. |
 
 <Callout type="warn">
