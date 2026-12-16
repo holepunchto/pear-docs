@@ -30,7 +30,12 @@ Autobee reorders previously seen nodes when new causal information arrives, undo
 
 Node values are raw bytes. Autobee has no `valueEncoding`, so `apply` decodes whatever your writers encoded. Skip a node you can't decode or that has the wrong shape instead of throwing: a throw from `apply` closes the database, and with `optimistic` on, any peer's node reaches it.
 
+Check a writer key before you pass it to `host.addWriter`, rather than catching what the call throws. The key check gives the same answer on every peer. An error from storage doesn't, so skipping the node on one would let peers diverge.
+
 ```js
+import b4a from 'b4a'
+import IdEnc from 'hypercore-id-encoding'
+
 async function apply (nodes, view, host) {
   for (const node of nodes) {
     let op
@@ -41,13 +46,10 @@ async function apply (nodes, view, host) {
     }
     if (op === null || typeof op !== 'object') continue
 
-    if (typeof op.addWriter === 'string') {
-      try {
-        await host.addWriter(op.addWriter)
-      } catch {
-        // skip invalid writer keys
-      }
-      continue
+    if (op.addWriter !== undefined) {
+      // host.addWriter decodes the key with hypercore-id-encoding too
+      if (IdEnc.isValid(op.addWriter)) await host.addWriter(op.addWriter)
+      continue // skip invalid writer keys
     }
 
     if (typeof op.key !== 'string' || typeof op.value !== 'string') continue
