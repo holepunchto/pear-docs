@@ -1,7 +1,7 @@
 ---
 title: "Autobee"
 description: "Multiwriter Hyperbee: many writers linearized into one deterministic key/value view."
-upstreamVersion: "2.15.0"
+upstreamVersion: "2.17.2"
 seoTitle: "Autobee: Multiwriter Hyperbee Key/Value Views"
 docType: reference
 product: p2p
@@ -15,7 +15,7 @@ schemaType: APIReference
 It sits alongside [Autobase](/p2p/reference/building-blocks/autobase) rather than replacing it. Autobase linearizes into a view of any shape you open; Autobee is the case where that view is always a Hyperbee, with the B-tree write path built in.
 
 <Callout type="warn">
-Upstream describes Autobee as **experimental and under heavy development, with breaking changes expected**. Pin an exact version, and re-read this page against your installed release before upgrading. It is documented here against **v2.15.0**.
+Upstream describes Autobee as **experimental and under heavy development, with breaking changes expected**. Pin an exact version, and re-read this page against your installed release before upgrading. It is documented here against **v2.17.2**.
 </Callout>
 
 ## The apply handler
@@ -28,12 +28,17 @@ Treat `apply` like a **pure reducer**: given an ordered batch of nodes and a wri
 
 Autobee reorders previously seen nodes when new causal information arrives, undoing and reapplying the view. A non-deterministic `apply` makes peers diverge, and the undo path cannot roll back effects it never saw.
 
-Node values are raw bytes. Autobee has no `valueEncoding`, so `apply` decodes whatever your writers encoded:
+Node values are raw bytes. Autobee has no `valueEncoding`, so `apply` decodes whatever your writers encoded. Skip a node you can't decode instead of throwing: a throw from `apply` closes the database.
 
 ```js
 async function apply (nodes, view, host) {
   for (const node of nodes) {
-    const op = JSON.parse(b4a.toString(node.value))
+    let op
+    try {
+      op = JSON.parse(b4a.toString(node.value))
+    } catch {
+      continue // skip malformed nodes
+    }
 
     if (op.addWriter) {
       await host.addWriter(op.addWriter)
@@ -64,7 +69,12 @@ const store = new Corestore('./autobee-demo')
 const db = new Autobee(store, null, {
   async apply (nodes, view) {
     for (const node of nodes) {
-      const op = JSON.parse(b4a.toString(node.value))
+      let op
+      try {
+        op = JSON.parse(b4a.toString(node.value))
+      } catch {
+        continue // skip malformed nodes
+      }
       const batch = view.write()
       batch.tryPut(b4a.from(op.key), b4a.from(op.value))
       await batch.flush()
@@ -87,7 +97,7 @@ console.log(b4a.toString(entry.value))
 
 #### `const db = new Autobee(store, key, options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L41)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L38)
 
 Create an Autobee. Passing `key` joins an existing database; omitting it or passing `null` creates a new one. `options` may be passed as the second argument when there is no `key`.
 
@@ -109,17 +119,15 @@ Create an Autobee. Passing `key` joins an existing database; omitting it or pass
 | `keyPair` | — | Signing key pair (or a promise for one) for the local writer. |
 | `viewName` | `'view'` | Name of the backing view core. |
 | `bootstrapWeight` | `2` | Weight assigned to the bootstrapping writer. See upstream `WEIGHTS.md`. |
-| `isTrusted` | `true` | `isTrusted(key, reference)` — whether `key` is a writer you trust, judged against the `reference` view. Positive answers are cached until an undo rewinds the view. The default is `true` unless you supply `mostRecentTrusted`, in which case it is `false`. |
-| `mostRecentTrusted` | — | `mostRecentTrusted(target, reference)` — the oplog head you most recently vouched for, given the `target` view being considered. Called at flush time to stamp your own oplog (with your view as `target` and a `null` reference), and again per candidate during discovery, when `target` is a view opened for the candidate and reads through it carry the fast-forward's timeout. Anything else the hook awaits is unbounded, so put a timeout on it if it reaches beyond that view: the candidate waits on the hook, and so does closing it. |
-| `warmup` | — | `warmup(view)` — prepare a candidate `view` before the fast-forward onto it is applied. Called as soon as the candidate's view head is known, alongside the block downloads the fast-forward is already doing. Throw or reject to reject the candidate: the fast-forward is abandoned and the usual apply path catches up instead. `view` is opened and closed through the `open` and `close` handlers, so don't build or close a db of your own. Reads through it carry the fast-forward's timeout; anything else the handler awaits, such as other cores or your own network calls, is yours to time out. |
-| `strictReindex` | `false` | Also reindex views written with Hypercore manifest version 1. By default only version 2 cores are reindexed and version 3 never is; with `true`, versions 1 and 2 are. See [Reindexing](#reindexing). |
+| `isTrusted` | `true` | `isTrusted(key, reference)` — whether `key` is a writer you trust, judged against the `reference` view. Positive answers are cached; before v2.17.0 the cache was cleared when an undo rewound the view. The default is `true` unless you supply `mostRecentTrusted`, in which case it is `false`. A key you hand in yourself through `fastForward.boot` or [`moveTo()`](#dbmovetohead) is trusted from then on without asking the hook. Revoking trust is best effort: peers may already have fast-forwarded onto a view the writer stamped, so rotate a writer you need to revoke, and only promote writers you can trust. |
+| `mostRecentTrusted` | — | `mostRecentTrusted(target, reference)` — the oplog head you most recently vouched for, given the `target` view being considered. Called at flush time to stamp your own oplog (with your view as `target` and a `null` reference), and again per candidate during discovery, when `target` is a view opened for the candidate. Reads through it wait for a peer for as long as the candidate stands, and fail once it is abandoned for a newer head or the database closes. Anything else the hook awaits is unbounded, so put a timeout on it if it reaches beyond that view. A stamped head is followed when the key it names is trusted, or the writer that stamped it is; a writer that stamps nothing vouches for its own head. |
+| `warmup` | — | `warmup(view)` — prepare a candidate `view` before the fast-forward onto it is applied. Called as soon as the candidate's view head is known, alongside the block downloads the fast-forward is already doing. Throw or reject to reject the candidate: the fast-forward is abandoned and the usual apply path catches up instead. `view` is opened and closed through the `open` and `close` handlers, so don't build or close a db of your own. Reads through it wait for a peer for as long as the candidate stands, and fail once it is abandoned for a newer head or the database closes. Only those reads are cancelled with the candidate: anything else the handler awaits, such as other cores or your own network calls, is yours to time out, and a candidate abandoned for a newer head can't start on that head until the handler returns. |
 | `fastForward` | `{}` | Fast-forward configuration, or `false` to disable fast-forwarding entirely. See [FastForwardOptions](#fastforwardoptions). |
 | `preapply` | — | One-shot gate awaited before the first apply, for state `apply` depends on. |
 | `name` | `null` | Label used in debug output only. |
-| `headBarrier` | `false` | **Experimental.** Added in v2.14.0. Turn on two-phase catch-up: while any known writer's data that the next apply needs is missing locally, the database holds the drain and downloads it, then applies once with complete knowledge instead of applying and undoing on partial knowledge. Upstream marks it experimental and doesn't document it. |
-| `headBarrierStallMs` | `10000` | **Experimental.** Added in v2.14.0. Milliseconds without a new block arriving before a `headBarrier` hold gives up and applies what it has. Only with `headBarrier: true`. |
-| `headBarrierMaxHoldMs` | `headBarrierStallMs × 6` | **Experimental.** Added in v2.14.0. The longest a `headBarrier` hold lasts, even while blocks keep arriving. After either limit the database applies everything available, and anything still missing starts a new hold. Only with `headBarrier: true`. |
 | `ackThreshold` | `32` | Flushes-behind threshold below which acking is skipped, unless overridden per call via [`db.setAcking()`](#dbsetackingacking-options)'s own `threshold`. |
+
+v2.16.0 removed the experimental `headBarrier`, `headBarrierStallMs` and `headBarrierMaxHoldMs` options that v2.14.0 added: a database now applies a round in one go.
 
 <Callout type="warn">
 `optimistic` defaults to **`true`**, so by default any peer that can reach your network path may attempt an optimistic append, and every optimistic node reaches `apply`. Validate those nodes inside `apply` and skip the ones you reject, or pass `optimistic: false`. [`host.ackWriter`](#hostackwriterkey) doesn't gate them: it does nothing.
@@ -141,7 +149,7 @@ Closes the database, its view, and the sessions it opened on `store`.
 
 #### `db.key`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L77)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L74)
 
 The public key of this Autobee. Share it so other peers can join.
 
@@ -149,7 +157,7 @@ The public key of this Autobee. Share it so other peers can join.
 
 #### `db.discoveryKey`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L78)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L75)
 
 The discovery key, used as the swarm topic.
 
@@ -157,7 +165,7 @@ The discovery key, used as the swarm topic.
 
 #### `db.id`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L79)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L76)
 
 `db.key` as a z-base-32 string — the printable form to hand to peers.
 
@@ -165,7 +173,7 @@ The discovery key, used as the swarm topic.
 
 #### `db.local`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L105)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L102)
 
 This peer's own writer Hypercore. `db.local.key` or `db.local.id` is what an existing writer passes to [`host.addWriter`](#hostaddwriterkey-options) to grant write access.
 
@@ -175,7 +183,7 @@ This peer's own writer Hypercore. `db.local.key` or `db.local.id` is what an exi
 
 #### `db.writable`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L222)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L204)
 
 Whether this instance has been added as a writer. Listen for [`db.on('writable', ...)`](#dbonwritable-----) to be notified when this flips, rather than polling it.
 
@@ -183,41 +191,33 @@ Whether this instance has been added as a writer. Listen for [`db.on('writable',
 
 #### `db.appending`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.12.1/index.js#L192)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L190)
 
 Whether this writer has nodes queued that have not been appended to its core yet.
 
 - Returns: `boolean`
 
-#### `db.isIndexer`
-
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L204)
-
-Whether this writer is an indexer.
-
-- Returns: `boolean`
-
 #### `db.view`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L100)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L97)
 
 The readable view, updated after each apply cycle. Without an `open` handler this is the Hyperbee snapshot itself, so read it with the [Hyperbee](/p2p/reference/building-blocks/hyperbee) API — `view.get(key)`, `view.createReadStream()`, `view.peek(range)`.
 
 #### `views = db.views()`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L402)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L397)
 
 - Returns: `object` — the current system and view core positions.
 
 #### `db.bee`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L99)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L96)
 
 The underlying Hyperbee snapshot. This is what `open` receives, so it is the same object as `db.view` only when no `open` handler is set — with one, `db.view` is whatever that handler returned and `db.bee` is still the raw B-tree.
 
 #### `db.stats`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L82)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L79)
 
 Counters for the current session: `{ undos, fastForwards, drains, applies, appends, writersOpened, writersClosed }`. Useful for confirming that apply cycles and reorders are happening.
 
@@ -225,7 +225,7 @@ Counters for the current session: `{ undos, fastForwards, drains, applies, appen
 
 #### `db.optimistic`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L101)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L98)
 
 Whether optimistic appends are accepted.
 
@@ -233,7 +233,7 @@ Whether optimistic appends are accepted.
 
 #### `db.setAcking(acking, [options])`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L250)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L232)
 
 Override acking, which is otherwise driven by the `isTrusted` constructor option. `options.threshold` defaults to the current threshold.
 
@@ -242,9 +242,23 @@ Override acking, which is otherwise driven by the `isTrusted` constructor option
 | `acking` | The new acking state. |
 | `options?` | `{ threshold }` — override the ack threshold too. |
 
+#### `await db.holdAcks()`
+
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L239)
+
+_Added in v2.16.2._ Stop appending acks to the local writer until [`releaseAcks()`](#dbreleaseacks), so only your own appends land there meanwhile: the next ones go to `db.local.length`, `db.local.length + 1`, and so on. Holds nest. Resolves once an ack already being appended has landed, so `db.local.length` includes it.
+
+- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
+
+#### `db.releaseAcks()`
+
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L245)
+
+_Added in v2.16.2._ Release a hold. When the last one is released, an ack that came due meanwhile is appended.
+
 #### `db.encrypted`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L57)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L54)
 
 Whether writer cores and the view are encrypted at rest.
 
@@ -254,7 +268,7 @@ Whether writer cores and the view are encrypted at rest.
 
 #### `await db.append(value, options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1640)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1594)
 
 Append one value, or an array of values as one batch, to the local writer and trigger an apply cycle. Strings are converted to buffers; anything else must already be a buffer, so encode structured values yourself.
 
@@ -270,7 +284,7 @@ Append one value, or an array of values as one batch, to the local writer and tr
 
 #### `await db.update()`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L672)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L660)
 
 Run an apply cycle over everything currently available. Call it after replicating to process what arrived.
 
@@ -278,7 +292,7 @@ Run an apply cycle over everything currently available. Call it after replicatin
 
 #### `await db.updated()`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L676)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L664)
 
 Resolves once the in-flight apply cycle has finished, or immediately if none is running.
 
@@ -286,7 +300,7 @@ Resolves once the in-flight apply cycle has finished, or immediately if none is 
 
 #### `await db.flush()`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L489)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L481)
 
 Resolves once the database has finished booting online — that is, once known writers have been indexed.
 
@@ -296,7 +310,7 @@ Resolves once the database has finished booting online — that is, once known w
 
 #### `const stream = db.replicate(isInitiatorOrStream, options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L483)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L475)
 
 Create a replication stream. Arguments match [`store.replicate()`](/p2p/reference/helpers/corestore), and the stream is also registered with the wakeup protocol.
 
@@ -312,21 +326,23 @@ swarm.on('connection', (conn) => db.replicate(conn))
 
 #### `await db.wakeup({ key, length })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1634)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1587)
 
 Tell the database that the writer core `key` has at least `length` entries, then run a cycle. Use it when you learn about a writer out of band.
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
+Wakeup hints, from peers or from this call, survive a restart: since v2.17.2, writers that received data while the database was closed, and writers it had not caught up with yet, are hinted again when it opens. At most 64 writers are remembered this way, and a writer the database still can't catch up with after two days is forgotten until a peer announces it again.
+
 #### `db.hintWakeup(wakeup)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L493)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L485)
 
 Queue a wakeup hint, or an array of them, without awaiting a cycle.
 
 #### `const cores = await db.cores(options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L339)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L332)
 
 _Added in v2.2.0._ Report which cores a mirror should pin so it can replicate this database without knowing its internal structure — the local writer, this peer's views if it is trusted, and (with `wait`) the most recently trusted head, so a mirror that pins only what this call returns still lands on a valid entrypoint.
 
@@ -344,16 +360,16 @@ _Added in v2.2.0._ Report which cores a mirror should pin so it can replicate th
 
 Fast-forward lets a peer that is far behind jump onto a head another peer vouches for, instead of replaying everything. It deals only in oplog heads — `{ key, length }` of a writer's core.
 
-#### `await db.moveTo(head, [options])`
+#### `db.moveTo(head)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1725)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1693)
 
-Fast-forward onto `head`, even backwards, skipping the usual distance and conservative checks. Pass `{ timeout }` to bound the reads, so a head nobody serves fails instead of hanging.
+Fast-forward onto `head`, even backwards, skipping the usual distance and conservative checks. It returns straight away: the database lands once the head is in hand and then emits [`move-to`](#dbonmove-to-to-from----) with `(to, from)`. The reads wait for a peer for as long as it takes, closing the database ends them, and a later `moveTo()` replaces one that has not landed. The database lands on the first head of that writer at or past `length`, not on its newest, and no other fast-forward runs while a move has not landed. The head's key is trusted from then on.
 
-- Returns: [`Promise<object|null>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — resolves to `{ to, from }`, or `null` if `head` could not be booted.
+- Returns: `undefined`
 - Throws: `Autobee closed` if the database is closing.
 
-Since v2.13.0, `moveTo()` waits for a fast-forward that is about to land, then replaces one that is still in progress. Before, it resolved to `null` while another fast-forward was running. Since v2.13.1 it also lands on heads from before the [remap](#remapping), which automatic fast-forwards skip, and the database then remaps again.
+Before v2.16.0, `moveTo()` was async: it took `{ timeout }` to bound the reads and resolved to `{ to, from }`, or `null` if `head` could not be booted. Since v2.13.1 it also lands on heads from before the [remap](#remapping), which automatic fast-forwards skip, and the database then remaps again.
 
 ### Remapping
 
@@ -365,7 +381,7 @@ Releases before 2.13.0 can't read a system of the remapped generation, so they c
 
 #### `db.remapped`
 
-`true` once the database is on the remapped generation, from its own remap or from landing on a remapped peer's head. It turns `false` again when a fast-forward, such as [`moveTo()`](#await-dbmovetohead-options), lands on a head from before the remap.
+`true` once the database is on the remapped generation, from its own remap or from landing on a remapped peer's head. It turns `false` again when a fast-forward, such as [`moveTo()`](#dbmovetohead), lands on a head from before the remap.
 
 - Returns: `boolean`
 
@@ -375,23 +391,11 @@ The inverse of `db.remapped`: `true` while the database is on the generation bef
 
 - Returns: `boolean`
 
-### Reindexing
-
-A database whose view and system cores were written with Hypercore manifest version 2 is reindexed on boot into cores that use the current manifest version, 3. The view and the system are copied onto the local writer's own cores: every batch of the view survives, so its history is intact; the system records are rewritten to point at the new view; and later writes land on the new core. The local oplog then advertises the new cores, so a peer fast-forwards onto the reindexed view instead of reindexing for itself. A database that is already on version 3 is left alone, and reopening one that was reindexed does not reindex it again.
-
-It happens during boot and again after a fast-forward, so there is nothing to call. By default only version 2 cores are reindexed; pass `strictReindex: true` in the constructor options to reindex version 1 cores too.
-
-#### `await db.compactMaybe()`
-
-[src](https://github.com/holepunchto/autobee/blob/v2.12.1/index.js#L692)
-
-Run the reindex step now. It does nothing when the view and the system are already on manifest version 3, so calling it is safe at any time.
-
 ### Local writer
 
 #### `await db.setLocal(key, options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1167)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1090)
 
 Rotate the local writer onto a different key; the new core takes over as the active oplog. Pass `{ keyPair }` to supply its signing keys. Emits [`rotate-local-writer`](#dbonrotate-local-writer-----).
 
@@ -401,7 +405,7 @@ Rotate the local writer onto a different key; the new core takes over as the act
 
 #### `Autobee.isAutobee(value)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L200)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L186)
 
 Whether `value` is an Autobee instance.
 
@@ -409,7 +413,7 @@ Whether `value` is an Autobee instance.
 
 #### `const buf = Autobee.encodeValue(value, opts)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1628)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1581)
 
 Encode a value into an Autobee block with its metadata.
 
@@ -417,13 +421,13 @@ Encode a value into an Autobee block with its metadata.
 
 #### `const value = Autobee.decodeValue(buf, opts)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1624)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1577)
 
 Decode an Autobee block back to its value.
 
 #### `Autobee.GENESIS`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L198)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L184)
 
 `{ key: null, length: 0 }` — the empty head representing the genesis state.
 
@@ -431,37 +435,37 @@ Decode an Autobee block back to its value.
 
 #### `db.on('update', () => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L700)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L688)
 
-Emitted after an interrupt, alongside `interrupt`, and separately whenever the local writer's writable state flips (see [`db.on('writable', ...)`](#dbonwritable-----) below) — [src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/writers.js#L216). It is not a general view-changed signal for an ordinary apply cycle; use the `update(view, changes)` handler option for that.
+Emitted after an interrupt, alongside `interrupt`, and separately whenever the local writer's writable state flips (see [`db.on('writable', ...)`](#dbonwritable-----) below) — [src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/writers.js#L515). It is not a general view-changed signal for an ordinary apply cycle; use the `update(view, changes)` handler option for that.
 
 #### `db.on('writable', () => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/writers.js#L215)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/writers.js#L514)
 
-Emitted when this instance transitions from not-writable to writable — that is, when [`db.writable`](#dbwritable) flips to `true`. Fired from `ActiveWriters._updateLocalState()`, which runs as part of ordinary writer-set processing during an apply cycle, not only from an interrupt.
+Emitted when this instance transitions from not-writable to writable — that is, when [`db.writable`](#dbwritable) flips to `true`. Fired from `ActiveWriters._updateWritable()`, which runs as part of ordinary writer-set processing during an apply cycle, not only from an interrupt.
 
 #### `db.on('unwritable', () => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/writers.js#L215)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/writers.js#L514)
 
-Emitted when this instance transitions from writable to not-writable — the counterpart to `'writable'`, fired by the same `_updateLocalState()` check.
+Emitted when this instance transitions from writable to not-writable — the counterpart to `'writable'`, fired by the same `_updateWritable()` check.
 
 #### `db.on('interrupt', (reason) => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L699)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L687)
 
 Emitted when [`host.interrupt(reason)`](#hostinterruptreason) is called inside `apply`.
 
 #### `db.on('error', (err) => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L713)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L701)
 
 Emitted when applying fails. With no listener attached the process crashes deliberately, so attach one.
 
 #### `db.on('rotate-local-writer', () => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1218)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1141)
 
 Emitted after [`db.setLocal()`](#await-dbsetlocalkey-options) swaps the local writer.
 
@@ -475,9 +479,21 @@ _Added in v2.13.1._ Emitted when the background [remap](#remapping) fails, or, s
 
 #### `db.on('move-to', (to, from) => { ... })`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/index.js#L1890)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1784)
 
-Emitted after a fast-forward, with the heads landed on and left behind.
+Emitted after a fast-forward, with the heads landed on and left behind. Since v2.16.0 it is also how you learn that a [`moveTo()`](#dbmovetohead) has landed.
+
+#### `db.on('appending', (nodes) => { ... })`
+
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/writers.js#L1231)
+
+Emitted just before the local writer appends a batch of queued nodes to its core.
+
+#### `db.on('appended', (nodes) => { ... })`
+
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/writers.js#L1248)
+
+_Added in v2.16.1._ Emitted once the local writer has appended a batch of nodes to its core, so [`db.local.length`](#dblocal) includes them.
 
 ### `AutobeeHostCalls`
 
@@ -485,7 +501,7 @@ The `host` argument passed to `apply`. Its calls change the writer set, and beca
 
 #### `host.addWriter(key, options)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L33)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L33)
 
 Add a writer. `key` may be a buffer, a hex string, or a z-base-32 id.
 
@@ -496,19 +512,19 @@ Add a writer. `key` may be a buffer, a hex string, or a z-base-32 id.
 
 #### `host.removeWriter(key)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L49)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L49)
 
 Remove a writer.
 
 #### `host.ackWriter(key)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L44)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L44)
 
 Deprecated, and does nothing. Autobee records every optimistic node it applies whether or not `apply` acks its writer, so validate optimistic nodes in `apply` itself. The call is kept so apply handlers written for older releases still run.
 
 #### `host.interrupt(reason)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L58)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L58)
 
 Stop the current apply cycle and emit `interrupt` with `reason`. An escape hatch for when `apply` meets a node it cannot handle — a newer block type, say — so the peer stops rather than diverging.
 
@@ -516,7 +532,7 @@ Stop the current apply cycle and emit `interrupt` with `reason`. An escape hatch
 
 #### `const anchor = await host.createAnchor(key, length)`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L66)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L66)
 
 Create a verifiable checkpoint for the node at `key`/`length`, which future writers can use to prove causal ordering.
 
@@ -525,7 +541,7 @@ Create a verifiable checkpoint for the node at `key`/`length`, which future writ
 
 #### `host.genesis`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L29)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L29)
 
 Whether the system has processed no nodes yet. Use it to bootstrap the first writer.
 
@@ -533,7 +549,7 @@ Whether the system has processed no nodes yet. Use it to bootstrap the first wri
 
 #### `host.clock`
 
-[src](https://github.com/holepunchto/autobee/blob/v2.15.0/lib/apply-calls.js#L25)
+[src](https://github.com/holepunchto/autobee/blob/v2.17.2/lib/apply-calls.js#L25)
 
 The system flush count — a monotonic counter of committed apply cycles.
 
@@ -542,7 +558,7 @@ The system flush count — a monotonic counter of committed apply cycles.
 `host` also mirrors `id`, `key`, `discoveryKey`, and `name` from the database.
 
 <Callout type="info">
-Two host calls are stubs as of v2.15.0 and should not be relied on: `host.removeable(key)` always returns `true`, and `host.preferFastForward()` does nothing.
+Two host calls are stubs as of v2.17.2 and should not be relied on: `host.removeable(key)` always returns `true`, and `host.preferFastForward()` does nothing.
 </Callout>
 
 ## Types
@@ -561,11 +577,11 @@ The `fastForward` option. Pass `false` instead of an object to disable fast-forw
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `boot` | `object` | — | `{ head, bootCondition, wait }` — the oplog head to boot from, an optional gate on the view it would land on, and `wait` (default `false`) to force the indefinite-retry path even with no `bootCondition`. Without either `bootCondition` or `wait`, a failed read gives up after one attempt. |
+| `boot` | `object` | — | `{ head }` — an oplog head (v3 or newer) to boot from, or a promise for one. `head.length` is a floor and can be `0` when only the key is known. The key is trusted and its head is handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head: only when it is far enough ahead, and subject to `conservative`. A close head is caught up to by applying, and nothing waits on it. Use [`moveTo()`](#dbmovetohead) to land on a head regardless. Before v2.16.0 it also took `bootCondition` and `wait`, and booted the head in a single attempt. |
 | `conservative` | `boolean` | `false` | Only fast-forward once the system and view lengths the head stamps are held whole, locally or by a connected peer. A peer that landed by fast-forward holds those cores sparse, so it never satisfies the check for others. `moveTo()` skips the check. The default was `true` before v2.12.0. |
 
 <Callout type="warn">
-`boot.legacy` accepts pre-2.0 pointers, where the key is a *system* head. It boots ungated, ignores `bootCondition`, and upstream plans to remove it. Don't reach for it in new code.
+v2.16.0 removed `boot.legacy`, the pre-2.0 pointer to a *system* head. A `boot` without `head` now raises an uncaught `ERR_ASSERTION` while the database opens: `Boot from an oplog head, the legacy system pointer is gone`.
 </Callout>
 
 ### UpdateChanges
