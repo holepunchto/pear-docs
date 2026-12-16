@@ -99,7 +99,7 @@ In both cases the same `pear seed` command now appears in the hint block below t
 ## Scripting with `--json`
 <a name="json-output"></a>
 
-Most commands accept `--json`—use it for anything that parses a command's result. The default, human-readable output is meant for a person at a terminal and can change wording or formatting between releases; the JSON shape is the stable contract to script against.
+Most commands accept `--json`—use it for anything that parses a command's result. The default, human-readable output is meant for a person at a terminal and can change wording or formatting between releases; the JSON shape is the stable contract to script against. [Changes that affect scripts](#changes-that-affect-scripts) lists what each release from 3.5.0 on changed for scripts.
 
 <Since v="3.6.0" /> The human-readable output of [`pear build`](#pear-build), [`pear cores`](#pear-cores), [`pear dump`](#pear-dump), [`pear gc`](#pear-gc), [`pear info`](#pear-info), [`pear provision`](#pear-provision), [`pear stage`](#pear-stage), and [`pear versions`](#pear-versions) prints pear links in green, and some counts, sizes, and completion messages too. On macOS and Linux the color is ANSI escape codes around the text. Pear writes them when output is piped or redirected, and `NO_COLOR` does not turn them off, so a script that cuts a link out of that text has to strip them. Windows prints no color codes, and neither does `--json` output. <Since v="3.7.0" /> `pear info` is the exception: it colors its output, and redraws a `loading...` status line, only when stdin is a terminal, so a CI job or a script with stdin redirected gets plain text.
 
@@ -146,6 +146,41 @@ pear stage $(npm pkg get upgrade)
 Quotes also arrive when a CI system passes them through literally and when a link is pasted with them.
 
 Only one surrounding pair is removed. The two quotes have to match, and nothing else is trimmed, so a link with mismatched quotes is still rejected with `A valid pear link must be specified.` On 3.5.0 and earlier a quoted link is rejected with that message too. There, strip the quotes yourself: `pear stage $(npm pkg get upgrade | tr -d '"')`.
+
+## Changes that affect scripts
+
+Pear updates itself over the air, so a script meets each new release with no install step or commit to mark it. The table lists the changes in Pear 3.5.0 and later that can change what a script sees: output, exit codes, flags, paths, and removed commands. A row that breaks nothing names a workaround a script can drop, or, for 3.8.1, says the release changes nothing a script sees. If a script dates from an earlier release, check the rows for each release since you wrote it. Run [`pear versions`](#pear-versions) to see the release a machine runs, and see the [Release Overview](/pear/release-overview) for the full lists.
+
+| Release | Change | What it breaks |
+| --- | --- | --- |
+| 3.5.0 | Pear removes [`pear blind-peer identity`](#pear-blind-peer). Use [`pear identity blind-peer-client`](#pear-identity). | Any call to it |
+| 3.5.0 | [`pear seed`](#pear-seed) drops the `Drive Key:` row, and under `--no-tty` it prints `... verlink <verlink>` in place of `... drive key <key>` | Reads of the drive key from text. Use [`--json`](#json-output) `driveKey`. |
+| 3.5.0 | The `pear seed --no-tty` length lines gain a sync suffix, as in `5 [ 100% ]`, and a `... blobs length` line appears | Parsers that read the length as a bare number |
+| 3.6.0 | Unknown commands and arguments fail with `✖ Unexpected argument  '<value>'` | Matches on the old message, `✖ Unrecognized Argument at index <n> with value <value>`. Under `--json`, match the `UNKNOWN_ARG` code instead. |
+| 3.6.0 | [`pear build`](#pear-build) needs at least one artifact flag | Calls that pass `--package` alone |
+| 3.6.0 | [`pear build`](#pear-build) reports what it builds. Under `--json` a run writes `building` and `executable` objects and ends with `final`, or with one `error` object if it fails. In 3.5.0 a successful build printed nothing. | Scripts that treat any output from a successful build as a failure, or that take the first `--json` object as the result. Read the last object, `final` or `error`. |
+| 3.6.0 | A failed `pear install` exits with code 1 | Scripts under `set -e` or `&&` that expect to continue |
+| 3.6.0 | Eight commands color links and some values on macOS and Linux, even when piped | Links extracted from text output |
+| 3.6.0 | [`pear info`](#pear-info) has a `writable` row and field | Parsers that read `pear info` rows by position |
+| 3.6.0 | The `pear seed --no-tty` network line ends with `, uptime <time>` | Matches on the end of that line |
+| 3.7.0 | Pear removes [`pear sidecar inspect`](#pear-sidecar) | Any call to it |
+| 3.7.0 | `pear info` text output is labeled rows, and it shows `Blobs Key:` | Any parser of `pear info` text |
+| 3.7.0 | `pear info` colors its rows only when stdin is a terminal. The `✔` mark stays green. | Scripts that expect the escape codes that 3.6.x wrote when a script redirected stdin |
+| 3.7.0 | `pear info --json` `retrieving` carries `link`, not `z32` | Reads of `retrieving.z32` |
+| 3.7.0 | `pear seed` exits with code 1 when the sidecar connection closes | Wrappers that expect it to run until stopped |
+| 3.7.0 | The `pear seed --no-tty` network line can be one status word, such as `--- unreachable` | Parsers that expect peer and transfer counts |
+| 3.7.0 | The `pear seed --no-tty` `... seeding` line shows the plain link | Matches on the echoed argument, quotes included |
+| 3.7.0 | `pear seed` labels the blobs key `Blobs Key:`, and under `--no-tty` it prints `... blobs key`. Pear 3.6.0 printed `Content Key:` and `... content key`. The `--json` field stays `contentKey`. | Text matches on the old labels |
+| 3.8.0 | [`pear make`](#pear-make) writes the executable to `<path>/by-arch/<host>/app/<name>`, where `<host>` is the `--host` value, or the platform and architecture of the machine. Unless `<path>` is the project directory, it also copies the project's `package.json` to `<path>`, before the build runs. Without `--path`, `<path>` is the project directory, so `by-arch/` appears there. Hosts that share one `--path` each get their own `by-arch/<host>` folder. | Scripts that read the executable at `<path>/<name>`. Read it from `<path>/by-arch/<host>/app/` instead. `pear-make` 1.1.0 lowercases `--name` and joins words with hyphens (`PearChat` writes `pear-chat`), adds `.exe` for Windows hosts, and writes `app` when you pass no `--name`. Scripts that treat the existence of `<path>` as proof of a build: a failed build still leaves `<path>/package.json`. |
+| 3.8.0 | `pear make --install --json` prints the install's progress as `{"cmd":"install",...}` objects, one per line, in front of the `make` objects. In 3.7.0 the progress lines were plain text in the stream. | Parsers that expect `make` objects only, or that skip lines that aren't JSON |
+| 3.8.0 | [`pear install`](#pear-install) runs in the sidecar and uses the sidecar's DHT settings. Its `--dht-bootstrap` flag reaches the sidecar only when that install starts it. | Scripts that reach a private distributed hash table (DHT) with that flag while a sidecar is already running: the install ignores the flag, because a running sidecar keeps the settings it started with. Run [`pear sidecar shutdown`](#pear-sidecar) first, and pass the flag as `--dht-bootstrap <nodes>`: the `--dht-bootstrap=<nodes>` form never reaches the sidecar. |
+| 3.8.0 | `pear install` bundles pear-install 2.1.0, which installs the length that a verlink names | Scripts that read the installed length from `Verlink:`. That row, in `pear install` and in `pear info`, names the newest length, not the one you asked for. `pear install pear://<fork>.<length>.<key>` installs the length in the link. |
+| 3.8.0 | `pear install --arch <arch>` installs the build for another architecture on the same operating system, such as `x64` or `arm64` | Nothing. Scripts that call `npx pear-install --arch` for this can call `pear install --arch`. |
+| 3.8.0 | [`pear dump --list <link>`](#pear-dump) works without `<dir>` | Nothing. Scripts that passed a placeholder `<dir>` with `--list` can drop it. |
+| 3.8.0 | On Windows, Pear keeps a new install's data in `%LOCALAPPDATA%\pear` (`%USERPROFILE%\AppData\Local\pear` without `LOCALAPPDATA`). A machine that already has `%USERPROFILE%\AppData\Roaming\pear` keeps using it, and nothing moves. | Scripts that read or back up Pear's data folder on Windows. Check `%USERPROFILE%\AppData\Roaming\pear` first, and use `%LOCALAPPDATA%\pear` if it does not exist. [Storage and distribution](/pear/explanation/storage-and-distribution#on-disk-layout) lists the folders. |
+| 3.8.0 | Pear no longer checks for `libatomic` at start-up on Linux. Through 3.7.0, a missing library made every `pear` command print `The required library libatomic.so was not found on the system.` and exit with code 1. | Scripts that match that message to detect the missing library |
+| 3.8.0 | The sidecar source moved from `subsystems/sidecar/` to `sidecar/`, so the `stack` of an `error` object shows `sidecar/...` paths | Matches on the old path in a `stack` |
+| 3.8.1 | Pear bundles Hypercore 11.42.0, up from 11.40.5. Commands, flags, and output are the same as in 3.8.0. | Nothing |
 
 ## Building and staging
 
@@ -674,6 +709,8 @@ The link must be a bare `pear://` origin with no path: `pear://<key>`, or from 3
 - `--to <dir>` overrides all of the above, except a Windows application install, which always goes through MSIX regardless.
 
 These are user-level locations, not system ones—no `sudo`, and nothing is written to `/Applications`.
+
+Through Pear 3.8.x, which ship `pear-install` v2.1.0, the folder an install lands in must already exist, except a binary's default folder. That covers `--to <dir>`, `~/Applications` on a Mac that has none, and the `~/.local/bin` fallback of a Linux application. Into a missing folder, a binary or Linux application install fails with an `ENOENT` error, and a macOS application install reports success but writes nothing. `pear-install` v2.2.0 creates the folder and any missing parents. `npx pear-install` has had the fix since v2.2.0, and `pear install` gets it once a Pear release ships v2.2.0 or later.
 
 <Since v="3.7.0" /> Set the `PEAR_INSTALL_NO_PATH` environment variable to `1` to make `pear install` leave your `PATH` alone. Pear 3.7.0 ships `pear-install` v1.5.0, which added it.
 </Callout>
