@@ -367,9 +367,12 @@ export const p2pTree: Node[] = [
             url: '/p2p/reference/helpers/hyperdispatch',
           },
           {
-            type: 'page',
+            type: 'folder',
             name: 'blind-peering',
-            url: '/p2p/reference/helpers/blind-peering',
+            index: { type: 'page', name: 'blind-peering', url: '/p2p/reference/helpers/blind-peering' },
+            children: [
+              { type: 'page', name: '2.x', url: '/p2p/reference/helpers/blind-peering/v2' },
+            ],
           },
           {
             type: 'page',
@@ -398,9 +401,10 @@ export const p2pTree: Node[] = [
             url: '/p2p/reference/tools/hypertele',
           },
           {
-            type: 'page',
+            type: 'folder',
             name: 'Hyperbeam',
-            url: '/p2p/reference/tools/hyperbeam',
+            index: { type: 'page', name: 'Hyperbeam', url: '/p2p/reference/tools/hyperbeam' },
+            children: [{ type: 'page', name: '3.x', url: '/p2p/reference/tools/hyperbeam/v3' }],
           },
           { type: 'page', name: 'Hyperssh', url: '/p2p/reference/tools/hyperssh' },
           { type: 'page', name: 'Drives', url: '/p2p/reference/tools/drives' },

@@ -1,7 +1,7 @@
 ---
 title: "blind-peering"
-description: "Client that asks blind peers to keep Hypercores and Autobases available and to forward push notifications."
-upstreamVersion: "2.16.0"
+description: "Client that asks blind peers to keep Hypercores, Autobases and Autobees available and to forward push notifications."
+upstreamVersion: "3.2.0"
 seoTitle: "blind-peering: Keep Cores Available via Blind Peers"
 docType: reference
 product: p2p
@@ -10,17 +10,17 @@ schemaType: APIReference
 
 <Status level="stable" />
 
-`blind-peering` is the client half of [blind peering](/p2p/explanation/blind-peering). It connects your app to one or more [blind peers](/p2p/reference/helpers/blind-peer)—always-on servers that replicate and store [Hypercores](/p2p/reference/building-blocks/hypercore) without being able to read them—and asks them to keep the cores and [Autobases](/p2p/reference/building-blocks/autobase) you register available when no writer is online. It can also ask a blind peer to forward a push notification about a new block. For upstream source and releases, see the [blind-peering repository](https://github.com/holepunchto/blind-peering).
+`blind-peering` is the client half of [blind peering](/p2p/explanation/blind-peering). It connects your app to [blind peers](/p2p/reference/helpers/blind-peer)—always-on servers that replicate and store [Hypercores](/p2p/reference/building-blocks/hypercore) without being able to read them—and asks them to keep the cores, [Autobases](/p2p/reference/building-blocks/autobase) and [Autobees](/p2p/reference/building-blocks/autobee) you register available when no writer is online. It can also ask a blind peer to forward a push notification about a new block. For upstream source and releases, see the [blind-peering repository](https://github.com/holepunchto/blind-peering).
+
+<Callout type="info">
+This page documents the 3.x line, up to 3.2.0. blind-peering 3.0.0 changed the API: you pass the blind peers to each call instead of configuring them on the client. For the 2.x API, see [blind-peering 2.x](/p2p/reference/helpers/blind-peering/v2). To move an app over, see [Upgrading from 2.x](#upgrading-from-2x).
+</Callout>
 
 ## Install
 
 ```sh
-npm i blind-peering@2
+npm i blind-peering
 ```
-
-<Callout type="warn">
-This page documents the 2.x line, up to 2.16.0. blind-peering 3.0.0 changed the API, and a plain `npm i blind-peering` now installs 3.x: there the blind peers are an argument of each call instead of a constructor option, and `setBlindPeers()` is gone. Pin `@2` to follow this page.
-</Callout>
 
 ## Quickstart
 
@@ -28,6 +28,7 @@ This page documents the 2.x line, up to 2.16.0. blind-peering 3.0.0 changed the 
 import Hyperswarm from 'hyperswarm'
 import Corestore from 'corestore'
 import BlindPeering from 'blind-peering'
+import IdEnc from 'hypercore-id-encoding'
 
 const swarm = new Hyperswarm()
 const store = new Corestore('./app-storage')
@@ -36,22 +37,23 @@ swarm.on('connection', (conn) => store.replicate(conn))
 const core = store.get({ name: 'messages' })
 await core.append('hello')
 
-const blind = new BlindPeering(swarm.dht, store.namespace('blind-peering'), {
-  blindPeers: [{ key: '<blind peer public key, hex or z32>' }]
-})
+// Blind peer keys are buffers, so decode the printed z32 or hex key
+const blindPeers = [IdEnc.decode('<blind peer public key, z32 or hex>')]
 
-// Resolves once the connection to each picked blind peer is open
-await blind.addCore(core)
+const blind = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
+
+// Resolves once each blind peer has accepted the core
+await blind.addCore(core, blindPeers)
 
 await blind.close()
 await swarm.destroy()
 await store.close()
 ```
 
-Run the server side with [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) or embed one with [`blind-peer`](/p2p/reference/helpers/blind-peer). The server prints the public key you pass in `blindPeers`.
+Run the server side with [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) or embed one with [`blind-peer`](/p2p/reference/helpers/blind-peer). The server prints the public key you decode into `blindPeers`.
 
 <Callout type="warn">
-Since 2.12.0 the client sends core registrations and notifications as requests that the blind peer answers. Blind peers handle them since [3.16.0](/p2p/reference/helpers/blind-peer#responses). An older blind peer may not: it can leave your cores unregistered, and `sendNotification()` waits 30 seconds for its answer before it tries the next blind peer.
+The client sends core registrations and notifications as requests that the blind peer answers. Blind peers handle them since [3.16.0](/p2p/reference/helpers/blind-peer#responses). An older blind peer may not answer, so a registration with it never resolves and a notification moves on to the next blind peer only after the request times out.
 </Callout>
 
 ## API Reference
@@ -60,47 +62,43 @@ Since 2.12.0 the client sends core registrations and notifications as requests t
 
 #### `new BlindPeering(dht, store[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L25)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L29)
 
-Create a client. It connects to a blind peer only when a core, an autobase or a notification needs one.
+Create a client. It has no blind peers of its own: each call names the ones to use, and the client connects to a blind peer only while a registration or a notification needs it.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `dht` | [`HyperDHT`](/p2p/reference/building-blocks/hyperdht) | — | The DHT node used to connect to blind peers, usually [`swarm.dht`](/p2p/reference/building-blocks/hyperswarm#swarmdht). The client reconnects when it emits `network-change`. |
+| `dht` | [`HyperDHT`](/p2p/reference/building-blocks/hyperdht) | — | The DHT node used to connect to blind peers, usually [`swarm.dht`](/p2p/reference/building-blocks/hyperswarm#swarmdht). The client resets its reconnect backoff when the DHT emits `network-change`, and closes itself when the DHT closes. |
 | `store` | [`Corestore`](/p2p/reference/helpers/corestore) | — | The store that holds the cores you register. The client replicates it over every blind-peer connection. A namespace such as `store.namespace('blind-peering')` works. |
 | `opts` | [`BlindPeeringOptions`](#blindpeeringoptions) | `{}` | Client options. |
 
-- Throws: if a key in `blindPeers` or `keys` isn't a 32-byte key or a [`hyperdht-address`](https://github.com/holepunchto/hyperdht-address) encoding of one. For example `Invalid Hypercore key`.
-
 ```js
-const blind = new BlindPeering(swarm.dht, store.namespace('blind-peering'), {
-  blindPeers: [{ key: blindPeerKey }]
-})
+const blind = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
 ```
 
 #### `await blind.close()`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L374)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L305)
 
-Close the client. It closes every blind-peer connection, stops reconnecting and drops all registrations. A pending `addCore()` or `addAutobase()` call settles when the client closes.
+Close the client. It closes every blind-peer connection, stops reconnecting and drops all registrations. A pending `addCore()`, `addAutobase()` or `addAutobee()` call rejects with [`BLIND_PEERING_CLOSED`](#errors), and so does any later call. A pending `sendNotification()` resolves with `{ length: 0 }`.
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
-Close the client before the swarm and store it uses.
+Close the client before the swarm and store it uses. Destroying the DHT closes the client too.
 
 #### `await blind.suspend()`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L139)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L320)
 
 Close every blind-peer connection and stop reconnecting. Registrations stay in place. Use it when your app goes to the background and shouldn't hold connections open.
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
-While the client is suspended, `addCore()` and `addAutobase()` record the registration and resolve at once. The request goes out on `resume()`.
+While the client is suspended, `addCore()`, `addAutobase()` and `addAutobee()` record the registration and stay pending. The request goes out, and the call resolves, after `resume()`.
 
 #### `await blind.resume()`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L150)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L325)
 
 Reconnect after `suspend()` and send every registration again. Clients created with the [`suspended`](#blindpeeringoptions) option start in this state, so call `resume()` to begin.
 
@@ -108,42 +106,48 @@ Reconnect after `suspend()` and send every registration again. Clients created w
 
 ### Properties
 
-#### `blind.keys`
-
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L109)
-
-The public keys of the configured blind peers.
-
-- Returns: [`Array<Buffer>`](https://nodejs.org/api/buffer.html#class-buffer)
-
 #### `blind.suspended` / `blind.closed`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L50)
-
-`true` while the client is suspended / once `close()` has been called.
+`true` while the client is suspended / once it has closed.
 
 - Returns: `boolean`
 
 #### `blind.stats`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L81)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L80)
 
 Counters since the client was created.
 
-- Returns: `{ addCore, addAutobase, addCoresTx, notificationsTx }`
+- Returns: `object`
 
 | Counter | Counts |
 | --- | --- |
-| `addCore` | Core registrations sent to blind peers: one per core per blind peer, counted again when a core has grown. |
-| `addAutobase` | Autobase registrations: one per autobase per blind peer. |
-| `addCoresTx` | `add-cores` requests sent to blind peers. An autobase sends several. |
-| `notificationsTx` | Notifications a blind peer handled. Before 2.12.0, notifications sent to a blind peer. |
+| `addCore` / `addAutobase` / `addAutobee` | Registrations: one per core, autobase or autobee per blind peer. Repeated calls for the same pair aren't counted. |
+| `sendNotification` | `sendNotification()` calls. |
+| `addCoresTx` | `add-cores` requests sent to blind peers. An autobase or autobee sends several. |
+| `addCoresTxRetries` | `add-cores` requests sent again after a blind peer answered `RATE_LIMITED` or the request timed out. |
+| `notificationsTx` | Notification requests sent to a blind peer. |
+| `coreTrackersCreated` / `coreTrackersDestroyed` | Cores the client started / stopped tracking. |
+| `autobaseTrackersCreated` / `autobaseTrackersDestroyed` | The same for autobases. |
+| `autobeeTrackersCreated` / `autobeeTrackersDestroyed` | The same for autobees. |
+
+#### `blind.getBlindPeer(address)`
+
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L268)
+
+The client's connection state for one blind peer, or `undefined` if no call has used that blind peer yet, or its idle connection has been closed. Its `connected` property is `true` while the connection is open. Added in 3.1.0.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `address` | `Buffer` | A [blind peer address](#blind-peer-addresses). |
+
+- Returns: `object|undefined`
 
 #### `blind.registerMetrics(promClient)`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L386)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L365)
 
-Registers four Prometheus gauges that read [`blind.stats`](#blindstats): `blind_peering_add_core`, `blind_peering_add_autobase`, `blind_peering_add_cores_tx` and `blind_peering_notifications_tx`. Added in 2.16.0.
+Registers a Prometheus gauge for each [`blind.stats`](#blindstats) counter: `blind_peering_add_core`, `blind_peering_add_autobase`, `blind_peering_add_autobee`, `blind_peering_send_notification`, `blind_peering_add_cores_tx`, `blind_peering_add_cores_tx_retries`, `blind_peering_notifications_tx`, `blind_peering_core_trackers_created`, `blind_peering_core_trackers_destroyed`, `blind_peering_autobase_trackers_created`, `blind_peering_autobase_trackers_destroyed`, `blind_peering_autobee_trackers_created` and `blind_peering_autobee_trackers_destroyed`. Added in 3.2.0.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -155,128 +159,152 @@ import promClient from 'prom-client'
 blind.registerMetrics(promClient)
 ```
 
-### Blind peers
-
-#### `blind.setBlindPeers(blindPeers)`
-
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L117)
-
-Replace the configured blind peers and register every core and autobase you already added with the new set.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `blindPeers` | [`Array<BlindPeerInfo>`](#blindpeerinfo) | The new list. |
-
-- Throws: if a key is invalid, as the constructor does.
-
-#### `blind.setKeys(keys)`
-
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L113)
-
-Same as `setBlindPeers()` for a list of keys without groups. The [`keys`](#blindpeeringoptions) constructor option is the matching form.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `keys` | `Array<Buffer\|string>` | Blind peer public keys. |
-
-#### `blind.bump()`
-
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L103)
-
-Reset the reconnect backoff of every blind-peer connection and retry now. The client calls it when the DHT emits `network-change`.
-
 ### Keeping data available
 
-#### `await blind.addCore(core[, opts])`
+#### `await blind.addCore(core, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L262)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L119)
 
-Ask blind peers to keep a Hypercore. Each picked blind peer replicates the core, stores it and serves it to other peers.
+Ask blind peers to keep a Hypercore. Each blind peer replicates the core, stores it and serves it to other peers.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `core` | [`Hypercore`](/p2p/reference/building-blocks/hypercore) | The core to register. It's opened first if needed. |
+| `blindPeers` | `Array<Buffer>` | The [blind peers](#blind-peer-addresses) to register with. Required: with an empty array the call resolves without registering anything. |
 | `opts` | [`AddCoreOptions`](#addcoreoptions) | Registration options. |
 
-- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once the connection to each picked blind peer is open.
+- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once every blind peer in `blindPeers` has accepted the core.
+- Throws: [`CORE_CLOSED`](#errors) if the core is closing, or closes before the blind peers accept it. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. An error a blind peer answers with, such as [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors), except `RATE_LIMITED` and a request timeout, which the client retries with a backoff of 1 to 60 seconds.
 
-If a picked blind peer is unreachable, the client retries with backoff and the promise stays pending until it connects or the client closes. The promise resolves without registering anything when the core is closing, or, since 2.12.1, when the client closes while the core opens. Closing a registered core removes its registration.
+If a blind peer is unreachable, the client keeps reconnecting with a backoff that grows from 0 to 60 seconds, and the promise stays pending until it connects, the core closes or the client closes. The client tracks the core through a weak session and drops the registration when the core closes. With Hypercore 11.41.0 or later it also drops it when your last session on the core closes, through the core's [`orphaned`](/p2p/reference/building-blocks/hypercore#coreonorphaned) event.
 
-Calling `addCore()` again for the same core keeps the options of the first call. The client sends a new request only when the core has grown and the blind peer isn't already replicating it.
+Calling `addCore()` again for the same core and blind peer returns the first call's promise and keeps its options. When the core grows, the client sends its new length, unless the blind peer is already replicating the core or reported it active on this connection.
 
 ```js
-await blind.addCore(core, { priority: 1, pick: 3 })
+await blind.addCore(core, blindPeers, { priority: 1 })
 ```
 
-#### `blind.addCoreBackground(core[, opts])`
+#### `blind.addCoreBackground(core, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L284)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L137)
 
 Same as `addCore()`, but returns at once and doesn't report failures.
 
 - Returns: `void`
 
-#### `await blind.addAutobase(base[, opts])`
+#### `await blind.addAutobase(base, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L187)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L145)
 
-Ask blind peers to keep an [Autobase](/p2p/reference/building-blocks/autobase): its view cores and its writer cores. An [Autobee](/p2p/reference/building-blocks/autobee) works too, since 2.9.0.
+Ask blind peers to keep an [Autobase](/p2p/reference/building-blocks/autobase): its view cores and its writer cores. For an Autobee, use [`addAutobee()`](#await-blindaddautobeebee-blindpeers-opts).
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `base` | [`Autobase`](/p2p/reference/building-blocks/autobase)\|[`Autobee`](/p2p/reference/building-blocks/autobee) | The autobase to register. It's opened first if needed. |
+| `base` | [`Autobase`](/p2p/reference/building-blocks/autobase) | The autobase to register. It's opened first if needed. |
+| `blindPeers` | `Array<Buffer>` | The [blind peers](#blind-peer-addresses) to register with. |
 | `opts` | [`AddCoreOptions`](#addcoreoptions) | Same options as `addCore()`, with the defaults noted there. |
 
-- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once the connection to each picked blind peer is open.
+- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once every blind peer has accepted the first full set of cores.
+- Throws: [`AUTOBASE_CLOSED`](#errors) if the autobase is closing or closes first. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. Errors from a blind peer, as for `addCore()`.
 
-The client sends the autobase's view cores in one request, and your local writer core plus a sample of the other writer cores in another. The sample is sized by [`maxBatchMin`](#blindpeeringoptions) and [`maxBatchMax`](#blindpeeringoptions). Writers the autobase discovers afterwards go out once more, after [`batchIdleWait`](#blindpeeringoptions) milliseconds without a new writer and at most [`batchMaxWait`](#blindpeeringoptions) milliseconds after the call. The client doesn't send writers added after that again. It finds every view and writer core through the autobase itself, so the `additionalViews` option that earlier releases accepted is ignored since 2.9.0. Register cores that aren't part of the autobase with `addCore()`.
-
-Each time the autobase has new data, the client lists its cores again. Since 2.14.0, updates that arrive while a listing runs collapse into one follow-up listing instead of running side by side. Once the autobase reports that it trusts the local writer (`isLocalTrusted()`, when the autobase has it), the client also lists its cores recursively, with a 10-second limit, and registers those cores too.
+The client sends the autobase's view cores in one request, and your local writer core plus a sample of the other writer cores in another. The sample is sized by [`maxBatchMin`](#blindpeeringoptions) and [`maxBatchMax`](#blindpeeringoptions). Writers the autobase discovers afterwards go out once more, after [`batchIdleWait`](#blindpeeringoptions) milliseconds without a new writer and at most [`batchMaxWait`](#blindpeeringoptions) milliseconds after the call. After that, the cores are sent again when the connection to a blind peer reopens, and when the autobase reboots after a migration. Register cores that aren't part of the autobase with `addCore()`.
 
 ```js
-await blind.addAutobase(base)
+await blind.addAutobase(base, blindPeers)
 ```
 
-#### `blind.addAutobaseBackground(base[, opts])`
+#### `blind.addAutobaseBackground(base, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L258)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L163)
 
 Same as `addAutobase()`, but returns at once and doesn't report failures.
 
 - Returns: `void`
 
+#### `await blind.addAutobee(bee, blindPeers[, opts])`
+
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L171)
+
+Ask blind peers to keep an [Autobee](/p2p/reference/building-blocks/autobee): its view cores and its writer cores. Added in 3.0.0.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `bee` | [`Autobee`](/p2p/reference/building-blocks/autobee) | The Autobee to register. It's opened first if needed. |
+| `blindPeers` | `Array<Buffer>` | The [blind peers](#blind-peer-addresses) to register with. |
+| `opts` | [`AddCoreOptions`](#addcoreoptions) | Same options as `addCore()`, with the defaults noted there. |
+
+- Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once every blind peer has accepted the Autobee's cores.
+- Throws: [`AUTOBEE_CLOSED`](#errors) if the Autobee is closing or closes first. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. Errors from a blind peer, as for `addCore()`.
+
+The client lists the Autobee's cores with [`bee.cores()`](/p2p/reference/building-blocks/autobee#const-cores--await-dbcoresoptions) and sends the writer cores and the view cores in separate requests, each with the length stored locally. Once the Autobee reports that it trusts the local writer (`isLocalTrusted()`), it lists the cores again recursively, with a 10-second limit. It lists them again when the local writer appends a node that vouches for a newly trusted head, which it learns from the Autobee's [`appended`](/p2p/reference/building-blocks/autobee#dbonappended-nodes----) event (Autobee 2.16.1 and later), and, after [`batchIdleWait`](#blindpeeringoptions) milliseconds, when a static writer core or an anchor of the local writer appears.
+
+```js
+await blind.addAutobee(bee, blindPeers)
+```
+
+#### `blind.addAutobeeBackground(bee, blindPeers[, opts])`
+
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L189)
+
+Same as `addAutobee()`, but returns at once and doesn't report failures. Added in 3.0.0.
+
+- Returns: `void`
+
 ### Push notifications
 
-#### `await blind.sendNotification(core[, opts])`
+#### `await blind.sendNotification(core, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L288)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L197)
 
 Ask a blind peer to build a `blind-push` notification for a block of `core` and forward it to its push gateway. The blind peer needs the core already registered, and needs push gateways configured with [`pushGatewayKeys`](/p2p/reference/helpers/blind-peer#blindpeeroptions). Without a gateway it accepts the request and drops it.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `core` | [`Hypercore`](/p2p/reference/building-blocks/hypercore) | The core that has the new block. |
+| `blindPeers` | `Array<Buffer>` | The [blind peers](#blind-peer-addresses) to try. |
 | `opts` | [`SendNotificationOptions`](#sendnotificationoptions) | Notification options. |
 
-- Returns: [`Promise<{ length: number }>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once a blind peer has handled the request and answered. Since 2.15.0 `length` is the blind peer's core length when it built the notification proof. That is the length the receiver's core has once it applies the notification. Save it and pass it as `upgrade: { start: 0, length }` on the next notification. `length` is `0` when no usable length is available: the blind peer has no push gateway, it is older than 3.20.0, or the client or the core closed during the call. Before 2.15.0 the promise resolved with `undefined`. Since 2.12.1 it also resolves, without sending anything more, when the client closes during the call.
-- Throws: `Timed out` if the call can't get a rate-limit token within [`notificationRateLimit.timeout`](#blindpeeringoptions). An `AggregateError` with the message `No peers available` if none of the picked blind peers handled the request. Its `errors` array holds each blind peer's failure, and a failure the blind peer reports, such as [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors), keeps its `code`. Before 2.12.0 the error was a plain `Error`, and a failure from a blind peer that was already connected was thrown as is.
+- Returns: [`Promise<{ length: number }>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once a blind peer has handled the request and answered. `length` is the blind peer's core length when it built the notification proof. That is the length the receiver's core has once it applies the notification. Save it and pass it as `upgrade: { start: 0, length }` on the next notification. `length` is `0` when no usable length is available: the blind peer has no push gateway, it is older than 3.20.0, or the client or the core closed during the call.
+- Throws: [`NOTIFICATION_RATE_LIMITED`](#errors) if the call can't get a rate-limit token within [`notificationRateLimit.timeout`](#blindpeeringoptions). [`NOTIFICATION_FAILED`](#errors) if none of the blind peers handled the request. Its `cause` is an `AggregateError` whose `errors` array holds each blind peer's failure, such as `CONNECT_TIMEOUT` or an error the blind peer reported, like [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors).
 
-The client picks among the [`pick`](#blindpeeringoptions) blind peers closest to `target` and tries them one at a time until one handles the request: the connected ones first, then the others, each group in random order. It waits up to 5 seconds for each connection and 30 seconds for each answer, and moves on to the next blind peer when one fails. 2.12.0 and 2.12.1 shuffled all of them without putting connected ones first. Before 2.12.0 the client sent to one random connected blind peer and stopped there, trying the others in order only when none was connected, and before 2.9.1 it used the single closest connected blind peer. The call is rate limited by [`notificationRateLimit`](#blindpeeringoptions).
+The client tries the blind peers one at a time until one handles the request: the connected ones first, then the others, each group in random order. It waits up to 5 seconds for each connection and moves on to the next blind peer when one fails. A blind peer the call had to connect to is disconnected again once it has been idle for a few [`gcWait`](#blindpeeringoptions) checks. The call is rate limited by [`notificationRateLimit`](#blindpeeringoptions).
 
 ```js
 let upgrade = null
 
-const { length } = await blind.sendNotification(core, { appId: 'my-app', upgrade })
+const { length } = await blind.sendNotification(core, blindPeers, { appId: 'my-app', upgrade })
 if (length > 0) upgrade = { start: 0, length } // for the next notification
 ```
 
-#### `blind.sendNotificationBackground(core[, opts])`
+#### `blind.sendNotificationBackground(core, blindPeers[, opts])`
 
-[src](https://github.com/holepunchto/blind-peering/blob/v2.16.0/index.js#L354)
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L260)
 
 Same as `sendNotification()`, but returns at once and doesn't report failures or the `length`.
 
 - Returns: `void`
+
+### Choosing blind peers
+
+#### `BlindPeering.pick(target, blindPeers, n)`
+
+[src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L482)
+
+An optional helper for spreading registrations over a pool of blind peers. It picks the `n` blind peers closest to `target` by XOR distance, taking them from different groups where it can. Added in 3.0.0.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `target` | `Buffer` | The key to measure XOR distance to, such as `core.key`. Using each core's own key spreads cores over the pool. |
+| `blindPeers` | `Array<{ key, group }>` | The pool. `key` is a [blind peer address](#blind-peer-addresses). `group` is optional and says where the blind peer is hosted. |
+| `n` | `number` | How many blind peers to pick. |
+
+- Returns: `Array<Buffer>`—the picked keys, as given, closest first. Pass it to `addCore()`, `addAutobase()`, `addAutobee()` or `sendNotification()`.
+
+```js
+const pool = [{ key: keyA, group: 'eu' }, { key: keyB, group: 'us' }, { key: keyC, group: 'eu' }]
+
+await blind.addCore(core, BlindPeering.pick(core.key, pool, 2))
+```
 
 ## Types
 
@@ -286,46 +314,35 @@ Options for the [`BlindPeering`](#new-blindpeeringdht-store-opts) constructor.
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `blindPeers` | [`Array<BlindPeerInfo>`](#blindpeerinfo) | `[]` | The blind peers to use. Always set it, because with none the client has nobody to contact. |
-| `keys` | `Array<Buffer\|string>` | `[]` | Older form of `blindPeers`: keys without groups. Used only when `blindPeers` is empty. |
-| `pick` | `number` | `2` | How many blind peers each core or autobase registers with, and how many of the closest peers `sendNotification()` chooses among. |
 | `wakeup` | `object` | `null` | A `protomux-wakeup` instance, such as an Autobase's `wakeupProtocol`. The client adds every blind-peer connection to it, so the blind peer can wake your peers. |
 | `suspended` | `boolean` | `false` | Start suspended. Call `resume()` to connect. |
 | `relayThrough` | [`Buffer\|Array<Buffer>\|function`](/p2p/reference/building-blocks/hyperdht#nodeconnectremotepublickey-options) | `null` | Passed to [`dht.connect()`](/p2p/reference/building-blocks/hyperdht#nodeconnectremotepublickey-options) as `relayThrough` for every blind-peer connection. |
-| `client` | `{ name, version }` | `null` | Identifies your app to blind peers. Both values go in the connection handshake, which also carries the blind-peering version and, since 2.11.0, the OS platform. A blind peer can label its metrics with them: see [`metricsOpts`](/p2p/reference/helpers/blind-peer#blindpeeroptions). Added in 2.10.0. |
-| `skipConnectionMetadata` | `boolean` | `false` | When `true`, the handshake carries no metadata: not `client`, the blind-peering version or the OS platform. Added in 2.10.1. |
+| `client` | `{ name, version }` | `null` | Identifies your app to blind peers. Both values go in the connection handshake, which also carries the blind-peering version and the OS platform. A blind peer can label its metrics with them: see [`metricsOpts`](/p2p/reference/helpers/blind-peer#blindpeeroptions). |
+| `skipConnectionMetadata` | `boolean` | `false` | When `true`, the handshake carries no metadata: not `client`, the blind-peering version or the OS platform. |
 | `notificationRateLimit` | `{ capacity, interval, timeout }` | `{ capacity: 10, interval: 1000, timeout: 10000 }` | Limit on `sendNotification()`: bursts of up to `capacity` calls, then one more call every `interval` milliseconds. A call waits at most `timeout` milliseconds for its turn. Pass `null` to turn the limit off. |
-| `gcWait` | `number` | `2000` | Milliseconds between checks for idle blind-peer connections. A connection closes once every core and autobase registered through it has closed and uploads to it have been quiet for a few checks. |
+| `gcWait` | `number` | `2000` | Milliseconds between checks for idle blind-peer connections. A connection closes once nothing registered through it is still open, no notification is pending on it, and uploads to it have been quiet for 3 checks. |
 | `maxBatchMin` | `number` | `3` | How many writer cores an autobase request includes before the client starts sampling. Static cores, and cores whose first block no peer has acknowledged, are always included. |
 | `maxBatchMax` | `number` | `9` | The most writer cores the client adds by sampling to an autobase request. It samples at random, and prefers cores that no peer has fully acknowledged. |
-| `batchIdleWait` | `number` | `2000` | Milliseconds after the last newly found writer before the follow-up autobase request goes out. |
+| `batchIdleWait` | `number` | `2000` | Milliseconds after the last newly found writer before the follow-up autobase request goes out. For an Autobee, the wait before it lists its cores again after a static writer or an anchor appears. |
 | `batchMaxWait` | `number` | `10000` | Most milliseconds the follow-up autobase request waits. |
 | `backoffResetWait` | `number` | `10000` | Milliseconds a connection has to stay up before its reconnect backoff resets. The backoff grows from 0 to 60 seconds. |
 
-### BlindPeerInfo
+### Blind peer addresses
 
-One blind peer.
+Every call takes its blind peers as an array of buffers. Each one is a blind peer's 32-byte public key, or a [`hyperdht-address`](https://github.com/holepunchto/hyperdht-address) encoding of it: the key plus DHT node addresses that HyperDHT uses as relay addresses for the connection.
 
-| Property | Type | Description |
-| --- | --- | --- |
-| `key` | `Buffer\|string` | The blind peer's public key: 32 bytes, or a hex or z32 string. A [`hyperdht-address`](https://github.com/holepunchto/hyperdht-address) encoding is also accepted: the key plus DHT node addresses that HyperDHT uses as relay addresses for the connection. |
-| `group` | `string` | Optional. Where the blind peer is hosted. When the client picks several peers for one core, it takes them from different groups where it can. |
+Strings aren't accepted: a hex or z32 key throws `Out of bounds`. Decode one with [`hypercore-id-encoding`](https://github.com/holepunchto/hypercore-id-encoding), as in the [Quickstart](#quickstart).
 
 ### AddCoreOptions
 
-Options for `addCore()` and `addAutobase()`.
+Options for `addCore()`, `addAutobase()` and `addAutobee()`.
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `target` | `Buffer` | `core.key`. For an autobase, `base.wakeupCapability.key`. | The key the client measures XOR distance to when it picks blind peers. The default spreads cores across the configured peers. Set it to a blind peer's public key to use that peer. |
-| `pick` | `number` | The client's `pick` | How many blind peers to register with. |
-| `priority` | `number` | `0` for a core, `1` for an autobase | How long the blind peer should hold on to the data: `0` low, `1` normal, `2` high. See [priority](/p2p/reference/helpers/blind-peer#priority). |
-| `announce` | `boolean` | `false` | Ask the blind peer to announce the core on the swarm. Only [trusted peers](/p2p/reference/helpers/blind-peer#announce-and-trusted-peers) get this. For anyone else the blind peer resets it to `false`. |
-| `referrer` | `Buffer` | `null` for a core. For an autobase, `target`. | A key the blind peer files the core under. It uses the key to wake peers that follow it when the core changes. |
-| `blindPeers` | [`Array<BlindPeerInfo>`](#blindpeerinfo) | The client's list | Register with these blind peers instead of the configured ones. |
-| `keys` | `Array<Buffer\|string>` | — | Older form of `blindPeers`. |
+| `priority` | `number` | `0` for a core, `1` for an autobase or an Autobee | How long the blind peer should hold on to the data: `0` low, `1` normal, `2` high. See [priority](/p2p/reference/helpers/blind-peer#priority). |
+| `referrer` | `Buffer` | `null` for a core. For an autobase or an Autobee, its `wakeupCapability.key`. | A key the blind peer files the cores under. It uses the key to wake peers that follow it when the cores change. |
 
-For an autobase, the writer cores carry the `referrer`. The view cores carry none.
+For an autobase or an Autobee, the writer cores carry the `referrer`. The view cores carry none.
 
 ### SendNotificationOptions
 
@@ -336,20 +353,54 @@ Options for `sendNotification()`.
 | `roomKey` | `Buffer` | `core.key` | The key that encrypts the notification. A receiver needs it to read the notification. |
 | `roomDiscoveryKey` | `Buffer` | The discovery key of `roomKey` | The room's discovery key, exposed in the notification. |
 | `index` | `number` | `core.length - 1` | The index of the block the notification proves. |
-| `upgrade` | `{ start, length }` | `null` | Upgrade the notification's proof only to `length`, and carry the tree nodes for the rest of the core alongside. Pass `{ start: 0, length }` with the `length` the previous `sendNotification()` returned, which is the length the receiver's core is expected to have. `null`, a `length` of `0`, or a span past the blind peer's own length gives a proof up to the blind peer's full length. Blind peers before 3.20.0 ignore it. Added in 2.15.0. It replaces `upgradeLength`, which 2.13.0 added and 2.15.0 removes: a client passing `upgradeLength` now gets a full upgrade. |
-| `target` | `Buffer` | `core.key` | The key the client measures XOR distance to when it picks blind peers. |
+| `upgrade` | `{ start, length }` | `null` | Upgrade the notification's proof only to `length`, and carry the tree nodes for the rest of the core alongside. Pass `{ start: 0, length }` with the `length` the previous `sendNotification()` returned, which is the length the receiver's core is expected to have. `null`, a `length` of `0`, or a span past the blind peer's own length gives a proof up to the blind peer's full length. Blind peers before 3.20.0 ignore it. |
 | `extra` | `Buffer` | `null` | Metadata embedded in the encrypted notification. |
 | `appId` | `string` | `null` | Identifies your app to the push gateway. |
-| `blindPeers` | [`Array<BlindPeerInfo>`](#blindpeerinfo) | The client's list | Use these blind peers instead of the configured ones. |
-| `keys` | `Array<Buffer\|string>` | — | Older form of `blindPeers`. |
+
+### Errors
+
+The client's own errors are `BlindPeeringError` instances. `err.code` holds the code, and the message starts with it, as in `CORE_CLOSED: Core closed`.
+
+| Code | Thrown when |
+| --- | --- |
+| `CORE_CLOSED` | The core of an `addCore()` call is closing, or closes before the blind peers accept it. |
+| `AUTOBASE_CLOSED` | The same for `addAutobase()`. |
+| `AUTOBEE_CLOSED` | The same for `addAutobee()`. |
+| `BLIND_PEERING_CLOSED` | The client is closing or has closed. |
+| `NOTIFICATION_FAILED` | No blind peer handled a `sendNotification()` request. `err.cause` is an `AggregateError` with each blind peer's failure. |
+| `NOTIFICATION_RATE_LIMITED` | A `sendNotification()` call waited longer than `notificationRateLimit.timeout` for its turn. |
+| `CONNECT_TIMEOUT` | A blind peer wasn't connected within 5 seconds during `sendNotification()`. It appears in the `NOTIFICATION_FAILED` cause. |
+| `NOT_CONNECTED` | A blind peer couldn't be connected during `sendNotification()`. It appears in the `NOTIFICATION_FAILED` cause. |
+
+## Upgrading from 2.x
+
+blind-peering 3.0.0 moves the choice of blind peers from the client to each call. To move an app from 2.x:
+
+- Drop the `blindPeers` and `keys` constructor options, and the `setBlindPeers()`, `setKeys()` and `bump()` calls. Keep the blind peer keys in your app and pass them as the second argument of `addCore()`, `addAutobase()`, `addAutobee()` and `sendNotification()`.
+- Pass the keys as buffers. 2.x also took hex and z32 strings; decode those with `hypercore-id-encoding`.
+- Replace the `target` and `pick` options with [`BlindPeering.pick(target, pool, n)`](#blindpeeringpicktarget-blindpeers-n), which picks the same way and keeps the `group` spreading. The `announce` option is gone.
+- Register an Autobee with [`addAutobee()`](#await-blindaddautobeebee-blindpeers-opts) instead of `addAutobase()`.
+- Handle rejections. In 2.x, `addCore()` and `addAutobase()` resolved without registering when the core or the client closed, and resolved at once while the client was suspended. In 3.x they reject with [`CORE_CLOSED`](#errors), `AUTOBASE_CLOSED` or `BLIND_PEERING_CLOSED`, and stay pending while suspended. They resolve once the blind peers accept the registration, not when the connection opens.
+- Catch `NOTIFICATION_FAILED` from `sendNotification()` instead of an `AggregateError` with the message `No peers available`, and `NOTIFICATION_RATE_LIMITED` instead of `Timed out`.
+- The `blind.keys` property is gone. Use [`blind.getBlindPeer(address)`](#blindgetblindpeeraddress) to check a connection.
+
+```js
+// 2.x
+const blind = new BlindPeering(swarm.dht, store, { blindPeers: [{ key: z32Key }] })
+await blind.addCore(core)
+
+// 3.x
+const blind = new BlindPeering(swarm.dht, store)
+await blind.addCore(core, [IdEnc.decode(z32Key)])
+```
 
 ## See also
 
 - [Blind peering](/p2p/explanation/blind-peering)—why a blind peer never needs your read key, and how the pieces fit.
-- [Keep data available with blind peering](/p2p/how-to/blind-peering/keep-data-available-with-blind-peering)—the step-by-step guide for this client.
-- [Add blind peering to a chat app](/p2p/how-to/blind-peering/add-blind-peering-to-a-chat-app)—the client wired into a desktop app.
+- [Keep data available with blind peering](/p2p/how-to/blind-peering/keep-data-available-with-blind-peering)—the step-by-step guide, written for the 2.x client.
+- [Add blind peering to a chat app](/p2p/how-to/blind-peering/add-blind-peering-to-a-chat-app)—the 2.x client wired into a desktop app.
+- [blind-peering 2.x](/p2p/reference/helpers/blind-peering/v2)—the previous major's API.
 - [blind-peer](/p2p/reference/helpers/blind-peer)—the server library these requests go to.
 - [Corestore](/p2p/reference/helpers/corestore)—the store the client replicates over each connection.
-- [Autobase](/p2p/reference/building-blocks/autobase)—the multi-writer log that `addAutobase()` registers.
 - [`pear blind-peer`](/pear/reference/pear/cli#pear-blind-peer)—run a blind peer from the Pear CLI.
 - [Upstream blind-peering repository](https://github.com/holepunchto/blind-peering)—source, releases and implementation details.

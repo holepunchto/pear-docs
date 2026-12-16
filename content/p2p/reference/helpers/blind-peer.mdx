@@ -78,7 +78,7 @@ Stop accepting requests, write the database, and close what the blind peer owns:
 
 [src](https://github.com/holepunchto/blind-peer/blob/v3.22.0/index.js#L362)
 
-The key clients put in [`blindPeers`](/p2p/reference/helpers/blind-peering#blindpeeringoptions): the public key of the blind peer's swarm. When the blind peer creates its own swarm, the key pair comes from a seed stored in its database, so the key stays the same across restarts of the same storage.
+The key clients pass as a [blind peer address](/p2p/reference/helpers/blind-peering#blind-peer-addresses): the public key of the blind peer's swarm. When the blind peer creates its own swarm, the key pair comes from a seed stored in its database, so the key stays the same across restarts of the same storage.
 
 - Returns: [`Buffer`](https://nodejs.org/api/buffer.html#class-buffer)
 - Throws: a `TypeError` before the blind peer is open.
@@ -293,14 +293,14 @@ A blind peer accepts these requests over a client's connection:
 
 | Request | From | Effect |
 | --- | --- | --- |
-| `add-cores` | `blind-peering` clients, through [`addCore()`](/p2p/reference/helpers/blind-peering#await-blindaddcorecore-opts) and [`addAutobase()`](/p2p/reference/helpers/blind-peering#await-blindaddautobasebase-opts) | Records each core, replicates it with the client and keeps the request's `priority`, `announce` and `referrer`. |
-| Notification | `blind-peering` clients, through [`sendNotification()`](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-opts) | Builds a `blind-push` notification from a stored block and forwards it to a [push gateway](#blindpeeroptions). |
+| `add-cores` | `blind-peering` clients, through [`addCore()`](/p2p/reference/helpers/blind-peering#await-blindaddcorecore-blindpeers-opts), [`addAutobase()`](/p2p/reference/helpers/blind-peering#await-blindaddautobasebase-blindpeers-opts) and [`addAutobee()`](/p2p/reference/helpers/blind-peering#await-blindaddautobeebee-blindpeers-opts) | Records each core, replicates it with the client and keeps the request's `priority`, `announce` and `referrer`. |
+| Notification | `blind-peering` clients, through [`sendNotification()`](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-blindpeers-opts) | Builds a `blind-push` notification from a stored block and forwards it to a [push gateway](#blindpeeroptions). |
 | `add-core` | A single-core request over `protomux-rpc` | Same as `add-cores` for one core. It caps `priority` at `1`. |
 | `delete-core` | Trusted peers only | Stops replicating the core, clears its data and removes its record. |
 
 ### Responses
 
-Since v3.16.0 a blind peer answers `add-cores` and notification requests that a client sends with `requestAddCores()` and `requestSendNotification()` from [`blind-peer-muxer`](https://github.com/holepunchto/blind-peer-muxer) v1.7.0. [`blind-peering`](/p2p/reference/helpers/blind-peering) sends both this way since 2.12.0. It ignores the `add-cores` response, and [`sendNotification()`](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-opts) waits for the answer and tries another blind peer when the request fails. Earlier `blind-peering` releases send one-way messages and get no response.
+Since v3.16.0 a blind peer answers `add-cores` and notification requests that a client sends with `requestAddCores()` and `requestSendNotification()` from [`blind-peer-muxer`](https://github.com/holepunchto/blind-peer-muxer) v1.7.0. [`blind-peering`](/p2p/reference/helpers/blind-peering) sends both this way since 2.12.0. The 2.x client ignores the `add-cores` response. Since 3.0.0 the client waits for it: `addCore()` resolves once the blind peer accepts, and an error answer other than `RATE_LIMITED` or a timeout rejects the call. [`sendNotification()`](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-blindpeers-opts) waits for the answer and tries another blind peer when the request fails. `blind-peering` releases before 2.12.0 send one-way messages and get no response.
 
 An `add-cores` response has one entry per requested core, in request order:
 
@@ -376,7 +376,7 @@ Options for the [`BlindPeer`](#new-blindpeerrocks-opts) constructor.
 | `notificationTimeout` | `number` | `30000` | Milliseconds to get the requested block when building a notification. |
 | `notificationErrorSnapshotDelay` | `number` | `30000` | Milliseconds before a failed notification's diagnostic snapshot is taken. Upstream marks it temporary, with no semver guarantees. |
 | `retryRecordLookupTimeout` | `number` | `5000` | Milliseconds to wait before the one retry for a notification about a core with no record yet. |
-| `perReferrerRateLimitParams` | `{ capacity, intervalMs }` | — | Limit `add-cores` requests per referrer. Each referrer can burst `capacity` requests, then one more every `intervalMs` milliseconds. The blind peer rejects requests over the limit with [`RATE_LIMITED`](#errors). `blind-peering` isn't told: before 2.12.0 it sends one-way messages, and since then it ignores the `add-cores` response. Requests without a referrer aren't limited. |
+| `perReferrerRateLimitParams` | `{ capacity, intervalMs }` | — | Limit `add-cores` requests per referrer. Each referrer can burst `capacity` requests, then one more every `intervalMs` milliseconds. The blind peer rejects requests over the limit with [`RATE_LIMITED`](#errors). A `blind-peering` client before 2.12.0 isn't told, because it sends one-way messages, and 2.12.0 to 2.16.0 ignore the `add-cores` response. Since 3.0.0 the client retries a `RATE_LIMITED` answer with a backoff of 1 to 60 seconds. Requests without a referrer aren't limited. |
 | `metricsOpts` | `{ allowedClientNames, maxUniqueClientVersions }` | `null` | Label four [gauges](#blindpeerregistermetricspromclient) by client, from the [`client`](/p2p/reference/helpers/blind-peering#blindpeeringoptions) a `blind-peering` client sends in its handshake. `allowedClientNames` (`[]`) lists the names to use as `client_name`. Any other name, or none, is labeled `other`. `maxUniqueClientVersions` (`5`) is how many versions per name to label, as `major.minor`. Later versions, and versions that aren't semver, are labeled `other`. Added in v3.17.0. |
 | `topK` | `object` | See below | The window that tracks the busiest senders of `add-cores` requests, by peer key, referrer and IP address. |
 | `adminRouter` | `object` | `null` | A `protomux-rpc-router` router. When set, trusted peers can ask it for the busiest senders with `query-top-k`. |

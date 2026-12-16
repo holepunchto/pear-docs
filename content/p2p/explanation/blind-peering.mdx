@@ -31,7 +31,7 @@ npm i -g blind-peer-cli
 blind-peer
 ```
 
-On startup the process logs (as ndjson) a `Listening at <key>` line—that public key is the blind peer's identity, and clients use it as one of their configured `keys`. The default disk budget is 100 GB; cap it with `-m <size>` (megabytes).
+On startup the process logs (as ndjson) a `Listening at <key>` line—that public key is the blind peer's identity, and clients pass it to each call as one of their blind peer keys. The default disk budget is 100 GB; cap it with `-m <size>` (megabytes).
 
 For production, run `blind-peer` under a service manager. Example systemd unit:
 
@@ -63,24 +63,23 @@ Wire the client to your app's existing [Hyperswarm](/p2p/reference/building-bloc
 import BlindPeering from 'blind-peering'
 import Hyperswarm from 'hyperswarm'
 import Corestore from 'corestore'
+import IdEnc from 'hypercore-id-encoding'
 
 const store = new Corestore(storage)
 const swarm = new Hyperswarm()
 swarm.on('connection', (conn) => store.replicate(conn))
 
-const BLIND_PEER_KEYS = ['<blind-peer-public-key-hex>']
-const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'), {
-  keys: BLIND_PEER_KEYS
-})
+const BLIND_PEER_KEYS = [IdEnc.decode('<blind-peer-public-key>')]
+const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
 
 // Ask the blind peers to keep a single Hypercore available…
-await blinds.addCore(core)
+await blinds.addCore(core, BLIND_PEER_KEYS)
 
 // …or a whole Autobase (all of its writer and view cores).
-await blinds.addAutobase(base)
+await blinds.addAutobase(base, BLIND_PEER_KEYS)
 ```
 <Callout type="tip">
-`addCore` / `addAutobase` connect to the closest configured blind peers and request that they replicate and seed the given cores—without the blind peer ever being able to read them.
+`addCore` / `addAutobase` connect to the blind peers you pass and request that they replicate and seed the given cores—without the blind peer ever being able to read them. This is the 3.x client; in [2.x](/p2p/reference/helpers/blind-peering/v2) you configure the blind peers on the client instead.
 </Callout>
 
 <Callout type="tip">
