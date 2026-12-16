@@ -18,15 +18,17 @@ schemaType: APIReference
 Install it into a React Native or Expo app:
 
 ```sh
-npm install pear-mobile
+npm install pear-mobile react-native-bare-kit@^0.16.0
 ```
+
+`pear-mobile` runs on `react-native-bare-kit` but does not declare it, so list it in the app's own `dependencies`. React Native autolinking compiles only the native modules the app lists, and a copy pulled in by another package fails at runtime. Pin it to 0.16, as [Integrate Pear OTA on mobile](/pear/how-to/operate-an-app/integrate-pear-ota/mobile#install-the-dependencies) explains.
 
 ## Two entry points, one package
 
 Unlike desktop's `pear-runtime`, which is required the same way on both sides of a worker boundary, `pear-mobile` resolves to a **different export depending on which side requires it**—governed by its `package.json` `exports` conditions:
 
-- From the **React Native/Expo JS thread**—the `react-native` condition—`pear-mobile` is a static launcher for the worklet: [`PearRuntime.run(filename, bundle, argv)`](https://github.com/holepunchto/pear-mobile/blob/v4.3.0/react-native.js).
-- From **inside the Bare worklet** (`workers/main.js`)—the default condition—`pear-mobile` is [the same shape as desktop's `PearRuntime` class](https://github.com/holepunchto/pear-mobile/blob/v4.3.0/bare.js): `new PearRuntime(opts)`, with `.storage`, `.updater`, `.ready()`, and `.close()`.
+- From the **React Native/Expo JS thread**—the `react-native` condition—`pear-mobile` is a static launcher for the worklet: [`PearRuntime.run(filename, bundle, argv)`](https://github.com/holepunchto/pear-mobile/blob/v4.4.1/react-native.js).
+- From **inside the Bare worklet** (`workers/main.js`)—the default condition—`pear-mobile` is [the same shape as desktop's `PearRuntime` class](https://github.com/holepunchto/pear-mobile/blob/v4.4.1/bare.js): `new PearRuntime(opts)`, with `.storage`, `.updater`, `.ready()`, `.clearUpgradeDrive()`, and `.close()`.
 
 This is also why [`hello-pear-worker`](https://github.com/holepunchto/hello-pear-worker) works unmodified across desktop and mobile templates: it always does `require('pear-runtime')`, and its own conditional `imports` map redirects that specifier to `pear-mobile` on iOS, Android, and simulator hosts. See [Where the app logic goes](/p2p/getting-started/from-a-template/start-from-hello-pear-react-native#where-the-app-logic-goes) for that in context.
 
@@ -61,7 +63,7 @@ pear.on('minver-required', ({ minver, version }) => {
 
 - `upgrade` `<String>` - Required. Pear upgrade link, typically from the `package.json` `upgrade` field.
 - `name` `<String>` - Required. The application's product name.
-- `version` `<String>` - Current app version; used to decide whether an update should be stored.
+- `version` `<String>` - Current app version; used to decide whether an update should be stored. Defaults to `0.0.0-0`.
 - `dir` `<String>` - Directory to store runtime data. Defaults to the platform's persistent app-data directory (resolved via [`bare-storage`](/bare/reference/bare/modules)'s `persistent()`—iOS: the app's Application Support directory; Android: the app's `files` directory).
 - `storage` `<String>` - Override the peer-to-peer application storage path. Defaults to `<dir>/app-storage`.
 - `app` `<String>` - Path to the installed OTA bundle, as booted by the native code. `applyUpdate()` swaps the staged payload into it; staging itself happens under `<dir>/pear-runtime/next/`. Defaults to `<dir>/pear-runtime/ota`.
@@ -96,10 +98,14 @@ pear.updater.on('updated', () => {
 
 ### The `minver` gate
 
-Mobile adds one event desktop doesn't have. Before taking an update, `pear-mobile` reads `/pear.json` from the update drive and compares its `updates.minver` against the running build's version—the `version` option this instance was constructed with:
+On mobile, `minver-required` also arrives on the instance itself. The check lives in `pear-runtime-updater` v3.5.0 and later, which `pear-mobile` v4.4.1 requires. Before taking an update, it reads `/pear.json` from the update drive and compares its `updates.minver` against the running build's version—the `version` option this instance was constructed with:
 
 - running version is `>=` `minver` — the update proceeds as normal.
 - running version is `<` `minver` — nothing is downloaded, and the instance emits `minver-required` with `{ minver, version }` instead.
+
+`pear-mobile` relays the updater's event, so listen on the instance with `pear.on('minver-required')`; `pear.updater` emits it too. The check is always on in `pear-mobile`, so the `checkMinVersion` option has no effect there. An update with no `/pear.json`, no `updates.minver`, or a `minver` that is not valid SemVer is not gated. Desktop `pear-runtime` has the same check but does not relay the event—see [Minimum version](/pear/reference/pear/runtime#minimum-version).
+
+`pear-mobile` v4.4.0 ran a check of its own as well. A gated payload that landed between the two checks emitted the event on `pear.updater` only, and a `minver` that was not valid SemVer made `pear.updater` emit `error` and blocked the update. v4.4.1 removes its own check, so upgrade to it.
 
 <Callout type="info">
 That comparand is the native build's version only until the first OTA activates. `version` comes from the `package.json` baked into whichever JS bundle is currently executing, so once an OTA has booted, it is that payload's version, not the installed binary's. Follow the sequencing rules linked below and the two stay ordered; deviate from them and a `minver` floor can be satisfied by an active OTA rather than by the native build it was meant to gate.
@@ -119,6 +125,12 @@ await pear.ready()
 
 ```js
 goodbye(() => pear.close()) // e.g. via graceful-goodbye
+```
+
+From `pear-mobile` v4.4.0, await `pear.clearUpgradeDrive()` to drop the cached blocks of past updates, as on desktop. Call it only while the updater is idle—see [Clearing cached updates](/pear/reference/pear/runtime#clearing-cached-updates):
+
+```js
+await pear.clearUpgradeDrive()
 ```
 
 ## See also
