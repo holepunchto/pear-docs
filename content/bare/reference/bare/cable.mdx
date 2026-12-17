@@ -5,7 +5,7 @@ seoTitle: "Cable Reference: Commands, Config and Targets"
 docType: reference
 product: bare
 schemaType: APIReference
-upstreamVersion: "2.0.0-0"
+upstreamVersion: "2.0.0-1"
 ---
 
 [`cable`](https://github.com/holepunchto/cable) builds the Bare cores of an app with [`bare-stow`](/bare/reference/bare/modules/bare-stow), and wires them into apps written for iOS, macOS, Android, the JVM, React Native, Expo, Pear, Python, Node.js, Electron and Bare. For how it relates to `bare-stow` and the tools beneath it, see [Cable and the Bare tooling ladder](/bare/explanation/cable-and-the-tooling-ladder). For tasks, see [Build cores with Cable](/bare/how-to/build-cores-with-cable).
@@ -26,10 +26,10 @@ module.exports = function start({ rpc }) {
 }
 ```
 
-A core can declare its commands in a [`bare-rpc-schema`](https://github.com/holepunchto/bare-rpc-schema) schema instead, so that they are named and typed in the core and in the app alike. Set the schema in `cable.config.js` as a schema or as the path of a module that exports one. The app takes the first role of the schema and the core takes the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
+A core can declare its commands in a [`bare-rpc-schema`](https://github.com/holepunchto/bare-rpc-schema) schema instead, so that they are named and typed in the core and in the app alike. `cable/schema` exports the `Schema` class of `bare-rpc-schema`, so the app needs no other dependency to declare one. Set the schema in `cable.config.js` as a schema or as the path of a module that exports one. The app takes the first role of the schema and the core takes the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
 
 ```js
-const Schema = require('bare-rpc-schema')
+const Schema = require('cable/schema')
 
 const schema = new Schema({ roles: ['host', 'core'] })
 
@@ -50,6 +50,50 @@ module.exports = function start({ rpc }) {
 
 The harness of the core binds the class of the role of the app in every language, so the app calls `core.rpc.echo("hello")` in Swift, and the equivalent in the other languages. A change to the schema changes the harness, so run `cable build` again, or restart `cable dev`, and build the app again.
 
+### Namespaces
+
+A module can bring commands of its own for an app to plug into its core. It exports a `schema()` function that declares its types and commands, and a `start()` function that handles them, much as a core does:
+
+```js
+// notes.js
+exports.schema = function (schema) {
+  const [host, core] = schema.roles
+
+  schema.request('add', { server: core, request: 'string', response: 'uint' })
+  schema.event('added', { server: host, data: 'string' })
+}
+
+exports.start = function ({ rpc, list }) {
+  rpc.handle({
+    add(text) {
+      list.push(text)
+      rpc.added(text)
+      return list.length
+    }
+  })
+}
+```
+
+The schema of the app uses the module in a namespace, which names its types and commands, such as `notes/add`:
+
+```js
+schema.use('notes', require('./notes').schema)
+```
+
+The core starts the module with that namespace of its `rpc`, along with whatever the module needs, and handles its own commands as before:
+
+```js
+const notes = require('./notes')
+
+module.exports = function start({ rpc }) {
+  notes.start({ rpc: rpc.notes, list: [] })
+
+  rpc.handle({ echo: (text) => text })
+}
+```
+
+The app reaches the commands of the module through the same namespace, such as `core.rpc.notes.add(text)`, and may leave out handlers for its events. So that a module works in any app without changes to the app, a namespace may only send the app events: Cable refuses a schema with a request in a namespace that the app answers. A module may use other modules in namespaces of its own. See [namespaces in `bare-rpc-schema`](https://github.com/holepunchto/bare-rpc-schema#namespaces) for how each language names them.
+
 ## Configuration
 
 The cores of an app are configured in `cable.config.js`, which exports an object or a function that returns one. It is a CommonJS or an ES module, as `package.json` makes `.js` files, which is how `cable init` writes it. The function is called with `{ mode }`, the command the cores are configured for, such as `build`. The type of the config, which lists the modes and the options of every target, is exported from `cable/config`:
@@ -68,10 +112,10 @@ module.exports = ({ mode }) => ({
 
 | Option | Default | Description |
 | :-- | :-- | :-- |
-| `cores` | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens, and start with a letter. Each is its entry, or `{ entry, schema }`. |
+| `cores` | `main` of `package.json`, or `index.js`, named after the package without its scope | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens, and start with a letter. Each is its entry, or `{ entry, schema }`. |
 | `core` | None | The options of the core when there is no `cores`, as `{ entry, schema }`, where `entry` defaults to `main` of `package.json`. |
 | `targets` | None, so at least one must be set | The targets to build the cores for, keyed by their names, each with an `out` directory and `options`. |
-| `obfuscate` | `true` for `build`, otherwise `false` | Whether to obfuscate the cores with [`bare-stow-transform-obfuscate`](https://github.com/holepunchto/bare-stow-transform-obfuscate), or its options. Not for `bare`. |
+| `obfuscate` | `false` | Whether to obfuscate the cores with [`bare-stow-transform-obfuscate`](https://github.com/holepunchto/bare-stow-transform-obfuscate), or its options. Not for `bare`. |
 | `transforms` | `[]` | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated. Not for `bare`. |
 | `grace` | `5000` | How long a core may take to stop when `cable dev` starts it again, in milliseconds, before it is left behind and the new one starts anyway. |
 
@@ -103,7 +147,7 @@ This is how a core runs in an app built with [`bark`](https://github.com/holepun
 
 ## Wiring
 
-`cable build` also wires the cores and the resources into the app, unless the package is itself the core. The app is pointed once at files that Cable writes to `out`, so that adding, renaming or removing a core doesn't change the app again:
+`cable build` also wires the cores and the resources into the app, unless the package is itself the core. For Swift and Gradle, the app is pointed once at files that Cable writes to `out`, so that adding or removing a core doesn't change the native project again. For the targets that use `package.json`, each core is a dependency of its own. Renaming a core renames what the app imports in every language:
 
 | Target | Wiring |
 | :-- | :-- |
@@ -122,7 +166,7 @@ For `expo`, `cable build` adds `expo-cable` to the plugins in `app.json`. An app
 
 ### `cable create`
 
-Creates a core of its own in a directory that is empty or doesn't exist yet, such as one shared between apps. It is built for `node`, unless told otherwise. With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+Creates a core of its own in a directory that is empty or doesn't exist yet, such as one shared between apps. It is built for `node`, unless told otherwise. With `--schema`, the core declares its commands in `schema.js`, with the `Schema` class from `cable/schema`.
 
 ```console
 cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>] [--schema]
@@ -130,7 +174,7 @@ cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>] [
 
 ### `cable init`
 
-Sets Cable up in the app in the current directory. It writes `cable.config.js` with a core in `core.js`, adds `cable` to the development dependencies in `package.json`, creating it if there is none, and leaves `.cache` out of version control. The targets are those of the app, unless told otherwise:
+Sets Cable up in the app in the current directory. It writes `cable.config.js` with a core in `core.js`, adds `cable` to the development dependencies in `package.json`, creating it if there is none, and leaves `.cache` out of version control. It also sets `private` in `package.json`, and `name` if there is none. The targets are those of the app, unless told otherwise:
 
 | Target | Found by |
 | :-- | :-- |
@@ -144,7 +188,7 @@ Sets Cable up in the app in the current directory. It writes `cable.config.js` w
 | `jvm` | Any other Gradle build |
 | `python` | `pyproject.toml`, `setup.py` or `requirements.txt` |
 
-The identifier names the Kotlin packages of the cores. Unless told otherwise, it is the `android.package` of an Expo app or the `namespace` or `applicationId` of the Android project. Failing those, it is the placeholder `com.example.<name>`, with any hyphens taken out of the name, which Cable tells you to change before you ship. `cable init` stops without writing anything if `cable.config.js` or `core.js` already exists, or `schema.js` with `--schema`. With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+The identifier names the Kotlin packages of the cores. Unless told otherwise, it is the `android.package` of an Expo app or the `namespace` or `applicationId` of the Android project. Failing those, it is the placeholder `com.example.<name>`, with any hyphens taken out of the name, which Cable tells you to change before you ship. `cable init` stops without writing anything if `cable.config.js` or `core.js` already exists, or `schema.js` with `--schema`. With `--schema`, the core declares its commands in `schema.js`, with the `Schema` class from `cable/schema`.
 
 ```console
 cable init [--target|-t <name>]... [--identifier <id>] [--schema]
@@ -166,7 +210,7 @@ Builds the cores of every target for development, or only those given, and refre
 cable dev [--target|-t <name>]... [--port <port>]
 ```
 
-Each core of each target is served on a port of its own, counting up from `--port`, which defaults to 9300. The build reaches it over the loopback address, and for `ios`, `android`, `react-native` and `expo` also from an Android emulator and over the local network, so a device must be on the same network as the machine.
+Each core of each target is served on a port of its own, counting up from `--port`, which defaults to 9300. The build reaches it over the loopback address, and for `ios`, `android`, `react-native` and `expo` also from an Android emulator and over the local network, so a device must be on the same network as the machine. `cable dev` listens on every network interface for every target, so other machines on the network can connect to it while it runs.
 
 A development build only runs while `cable dev` serves it, and otherwise waits for it, saying so in the output of the app. It is marked with a `.cable-dev` file in the output of its target, so that `cable doctor` points out one that is left behind. What it builds is kept out of git just as what `cable build` builds is, so it never shows up as a change.
 
@@ -188,7 +232,7 @@ Runs a core on this machine, sends it a request for `command` with `data`, and p
 cable call [--core|-c <name>] [--list|-l] [--wait|-w] [command] [data...]
 ```
 
-For a core without a schema, the command is a number, and the data is one argument, sent as it is, except that `@file` reads it from a file, `-` reads it from stdin, and `\@` starts data that begins with `@`. For a core with a schema, the command is its name in the schema, in kebab-case or camelCase. The data of a struct, a variant or a record can be given as fields, one argument each:
+For a core without a schema, the command is a number, and the data is one argument, sent as it is, except that `@file` reads it from a file, `-` reads it from stdin, and `\@` starts data that begins with `@`. For a core with a schema, the command is its name in the schema, in kebab-case or camelCase, such as `blobs/put` or `blobs.put` for a command in a [namespace](#namespaces). The data of a struct, a variant or a record can be given as fields, one argument each:
 
 | Field | Value |
 | :-- | :-- |
