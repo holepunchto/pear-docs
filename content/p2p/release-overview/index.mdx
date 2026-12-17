@@ -15,6 +15,56 @@ Looking for `pear` CLI or `pear-*` module releases instead? See [Pear's release 
 
 {/* changelog:insert — automation inserts draft entries below this marker; keep it directly above the newest entry. */}
 
+## 2026-12-16 — P2P module updates
+
+### Hypercore — v11.42.1, v11.42.0, v11.41.4, v11.41.3, v11.41.2, v11.41.1, v11.41.0, v11.40.5
+
+- Added (v11.41.0): an [`orphaned`](/p2p/reference/building-blocks/hypercore#coreonorphaned) event on each open weak session when the last non-weak session on the core closes.
+- **Breaking (v11.41.0):** [`core.session({ weak: false })`](/p2p/reference/building-blocks/hypercore#coresessionoptions) on a weak session throws `Cannot make a strong session on a weak session`. A weak session doesn't keep the core open, so it can't hand out a session that does. A session made from a weak session without `weak` stays weak.
+- Added (v11.41.3): [`core.tailContiguousLength`](/p2p/reference/building-blocks/hypercore#coretailcontiguouslength), how many blocks are stored locally counting back from the end of the core until the first missing one.
+- Changed (v11.41.4): the smaller want batches that `Hypercore.enable(Hypercore.SMALL_WANTS)` used to turn on are always used. The compatibility mode for peers without small wants is removed, and `Hypercore.enable()` does nothing, so `Hypercore.enable(0)` can no longer turn small wants off.
+- Fixed (v11.40.5, v11.41.1): a replication stall and a leak of pending requests.
+- Changed (v11.41.2): hotswapping swaps high-priority blocks eagerly and skips peers that aren't uploading.
+- Fixed (v11.42.0): a proof signed at a later length is handled, remote bitfield pages far past the local length are skipped, and fully remote proofs are checked with the core's verifier instead of only its first signer's key.
+- Changed (v11.42.1): when a batch of verified blocks lands, the replicator corks while it tells peers about the new ranges, so they go out together. See [Hypercore](/p2p/reference/building-blocks/hypercore).
+
+### Autobee — v2.17.2, v2.17.1, v2.17.0, v2.16.2, v2.16.1, v2.16.0
+
+- **Breaking (v2.16.0):** [`db.moveTo(head)`](/p2p/reference/building-blocks/autobee#dbmovetohead) returns straight away instead of resolving to `{ to, from }`, and no longer takes `{ timeout }`. Listen for [`move-to`](/p2p/reference/building-blocks/autobee#dbonmove-to-to-from----) to learn when it lands. The event reports system heads, not the head you passed. It lands on the first head of that writer at or past `length`, and the head's key is trusted from then on.
+- **Breaking (v2.16.0):** [`fastForward.boot`](/p2p/reference/building-blocks/autobee#fastforwardoptions) takes only `{ head }`. `boot.legacy` is gone, and a `boot` without `head` throws while the database opens. The boot head is trusted and handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head, and nothing waits on it.
+- **Breaking (v2.16.0):** the `db.isIndexer` property and the experimental `headBarrier`, `headBarrierStallMs` and `headBarrierMaxHoldMs` options are removed. A database applies a round in one go.
+- Changed (v2.16.0): reads through the view that `mostRecentTrusted` and `warmup` get wait for a peer for as long as the fast-forward candidate stands, instead of carrying a timeout. A stamped head is followed when the key it names is trusted, or the writer that stamped it is.
+- Added (v2.16.1): an [`appended`](/p2p/reference/building-blocks/autobee#dbonappended-nodes----) event once the local writer has appended a batch of nodes.
+- Added (v2.16.2): [`db.holdAcks()`](/p2p/reference/building-blocks/autobee#await-dbholdacks) and `db.releaseAcks()` pause acking, so you can append nodes whose positions in the local writer you need to know in advance.
+- Changed (v2.17.0): revoking a trusted writer is best effort, and the cache of positive `isTrusted` answers is no longer cleared when an undo rewinds the view.
+- Changed (v2.17.2): the writers the database hasn't caught up with are stored with its drain record and hinted again when it opens, at most 64 of them for up to two days, instead of holding the boot cursor back. v2.17.1 added a `preserveHints` option for that hold, and v2.17.2 removes it. See [Autobee](/p2p/reference/building-blocks/autobee).
+
+### Localdrive — v2.2.2
+
+- **Breaking:** a key whose folder resolves outside the drive's `root`, for example through a symlinked folder, throws `Path escapes root`. This covers `put`, `del`, `symlink` and write streams, and also `get`, `entry`, `exists`, `list`, `readdir` and read streams unless `followLinks` is set. Earlier releases read, wrote and deleted the files outside `root`. `drive.symlink()` also rejects a target outside `root`, and `followExternalLinks` no longer follows a folder symlink out of `root`.
+- **Breaking:** `put` and write streams on a key that is a symlink replace the symlink with a regular file instead of writing through it to the target, which earlier releases did unless `atomic` was set. See [Localdrive](/p2p/reference/helpers/localdrive#new-localdriveroot-options).
+
+### blind-peer — v3.22.0, v3.21.0
+
+- Added (v3.21.0): the [`storageOpts`](/p2p/reference/helpers/blind-peer#blindpeeroptions) option, passed to the `hypercore-storage` behind the store the blind peer creates. The blind peer sets `blobGarbageCollectionForceThreshold` to `0.5`, so RocksDB forces compaction of blob files once half their data is garbage.
+- Added (v3.22.0): the `blind_peer_bytes_received` and `blind_peer_bytes_transmitted` gauges, and the matching `stats.bytesReceived` and `stats.bytesTransmitted` counters, which count block bytes by core priority. See [blind-peer](/p2p/reference/helpers/blind-peer#blindpeerregistermetricspromclient).
+
+### blind-peering — v3.2.0, v3.1.0, v3.0.0, v2.16.0
+
+- **Breaking (v3.0.0):** the client no longer holds a list of blind peers. The `blindPeers` and `keys` constructor options, `setBlindPeers()`, `setKeys()`, `bump()` and `blind.keys` are gone. [`addCore()`](/p2p/reference/helpers/blind-peering#await-blindaddcorecore-blindpeers-opts), `addAutobase()` and `sendNotification()` take the blind peers as their second argument, as buffers, and the `target`, `pick` and `announce` options are removed. Calls reject with coded errors such as `CORE_CLOSED` and `BLIND_PEERING_CLOSED` instead of resolving, and `sendNotification()` throws `NOTIFICATION_FAILED`. See [Upgrading from 2.x](/p2p/reference/helpers/blind-peering#upgrading-from-2x). The 2.x API stays documented at [blind-peering 2.x](/p2p/reference/helpers/blind-peering/v2).
+- Added (v3.0.0): [`addAutobee()`](/p2p/reference/helpers/blind-peering#await-blindaddautobeebee-blindpeers-opts) for Autobees, and [`BlindPeering.pick(target, blindPeers, n)`](/p2p/reference/helpers/blind-peering#blindpeeringpicktarget-blindpeers-n), which picks blind peers by XOR distance across groups as 2.x did internally.
+- Added (v3.1.0): [`blind.getBlindPeer(address)`](/p2p/reference/helpers/blind-peering#blindgetblindpeeraddress). `sendNotification()` connects only to the blind peers it tries, and `addAutobee()` follows the Autobee's `appended` event, so it lists an Autobee's cores again on a newly trusted head only with Autobee 2.16.1 or later.
+- Added (v3.2.0): [`blind.registerMetrics(promClient)`](/p2p/reference/helpers/blind-peering#blindregistermetricspromclient), with a gauge for each of the 13 `blind.stats` counters.
+- Added (v2.16.0): [`blind.registerMetrics(promClient)`](/p2p/reference/helpers/blind-peering/v2#blindregistermetricspromclient) on the 2.x line, with gauges for the four `blind.stats` counters.
+
+### Hyperbeam — v4.0.1
+
+Hyperbeam 4.0.0 was tagged but never published to npm, so 4.0.1 is the first 4.x release.
+
+- **Breaking (v4.0.1):** passphrases are z-base-32 instead of RFC 4648 base32, so a passphrase printed by a 3.x beam doesn't work with 4.x, or the other way round. Run the same major version on both ends. The library constructor takes the DHT node first: `new Hyperbeam(dht, [key], [options])`, and the caller now owns that node: a beam no longer destroys it when it closes, as 3.x did.
+- Changed (v4.0.1): the license is Apache-2.0, where 3.x was MIT.
+- Added (v4.0.1): the CLI accepts a passphrase in hex too, and the `HYPERBEAM_BOOTSTRAP` environment variable sets a `host:port` bootstrap node. See [Hyperbeam](/p2p/reference/tools/hyperbeam). The 3.x CLI stays documented at [Hyperbeam 3.x](/p2p/reference/tools/hyperbeam/v3).
+
 ## 2026-12-03 — P2P module updates
 
 ### HyperDB — v7.0.0
@@ -52,7 +102,7 @@ Looking for `pear` CLI or `pear-*` module releases instead? See [Pear's release 
 ### blind-peering — v2.15.0
 
 - **Breaking:** `sendNotification()` takes `upgrade: { start: 0, length }` instead of `upgradeLength`. Migrate by passing the `length` that the previous call returned. A client that still passes `upgradeLength` gets a full upgrade.
-- Added: `sendNotification()` resolves with `{ length }`, the blind peer's core length when it built the proof, or `0` when none is available. See [blind-peering](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-opts).
+- Added: `sendNotification()` resolves with `{ length }`, the blind peer's core length when it built the proof, or `0` when none is available. See [blind-peering](/p2p/reference/helpers/blind-peering/v2#await-blindsendnotificationcore-opts).
 
 ### Autobee — v2.14.0, v2.13.7
 
@@ -119,7 +169,7 @@ The module releases since the previous entry. An application pins its own copies
 ### blind-peering — v2.14.0
 
 - Changed (v2.14.0): bump updates for an autobase or Autobee run one after another. Updates that arrive while a listing runs collapse into one follow-up listing.
-- Added (v2.14.0): once the autobase reports `isLocalTrusted()`, the client also lists its cores recursively, with a 10-second limit, and registers them. See [blind-peering](/p2p/reference/helpers/blind-peering#await-blindaddautobasebase-opts).
+- Added (v2.14.0): once the autobase reports `isLocalTrusted()`, the client also lists its cores recursively, with a 10-second limit, and registers them. See [blind-peering](/p2p/reference/helpers/blind-peering/v2#await-blindaddautobasebase-opts).
 
 ### blind-peer — v3.18.3, v3.18.2
 
@@ -157,7 +207,7 @@ The module releases since the previous entry. An application pins its own copies
 - **Breaking (v2.12.0):** core registrations and notifications are requests that the blind peer answers. A blind peer before 3.16.0 may leave cores unregistered, and a notification then waits for the request timeout.
 - Changed (v2.12.0): `sendNotification()` tries the picked blind peers one at a time, connected ones first, and throws an `AggregateError` with the message `No peers available` when none handles the request. v2.12.2 fixes the ordering, which v2.12.0 and v2.12.1 shuffled.
 - Added (v2.11.0): the handshake carries the OS platform, unless `skipConnectionMetadata` is set.
-- Added (v2.13.0): the `upgradeLength` option of `sendNotification()`. See [blind-peering](/p2p/reference/helpers/blind-peering).
+- Added (v2.13.0): the `upgradeLength` option of `sendNotification()`. See [blind-peering](/p2p/reference/helpers/blind-peering/v2).
 
 ## 2026-10-15 — P2P module updates
 
@@ -207,13 +257,13 @@ See the [Hyperschema reference](/p2p/reference/helpers/hyperschema) for the full
 
 ### blind-peering — v2.10.1, v2.10.0, v2.9.1
 
-- Changed (v2.9.1): [`sendNotification()`](/p2p/reference/helpers/blind-peering#await-blindsendnotificationcore-opts) picks a random connected blind peer among the `pick` closest to `target` (2 by default), rather than the closest connected one, to spread notification load.
-- Added (v2.10.0): a [`client`](/p2p/reference/helpers/blind-peering#blindpeeringoptions) constructor option, `{ name, version }`, that identifies your application to blind peers. Both values are sent in the connection handshake, along with the blind-peering version.
-- Added (v2.10.1): a [`skipConnectionMetadata`](/p2p/reference/helpers/blind-peering#blindpeeringoptions) constructor option, `false` by default. When `true`, the handshake carries no metadata at all—neither `client` nor the blind-peering version.
+- Changed (v2.9.1): [`sendNotification()`](/p2p/reference/helpers/blind-peering/v2#await-blindsendnotificationcore-opts) picks a random connected blind peer among the `pick` closest to `target` (2 by default), rather than the closest connected one, to spread notification load.
+- Added (v2.10.0): a [`client`](/p2p/reference/helpers/blind-peering/v2#blindpeeringoptions) constructor option, `{ name, version }`, that identifies your application to blind peers. Both values are sent in the connection handshake, along with the blind-peering version.
+- Added (v2.10.1): a [`skipConnectionMetadata`](/p2p/reference/helpers/blind-peering/v2#blindpeeringoptions) constructor option, `false` by default. When `true`, the handshake carries no metadata at all—neither `client` nor the blind-peering version.
 
 ### blind-peer — v3.16.0, v3.15.1
 
-- Added (v3.16.0): the blind peer answers `add-cores` and notification requests that a client sends with `requestAddCores()` and `requestSendNotification()` from `blind-peer-muxer` v1.7.0, which builds on the new `protomux-request` v0.1.0. An `add-cores` response lists each core's `key`, the `length` the blind peer held, and whether the request `activated` it. [blind-peering](/p2p/reference/helpers/blind-peering) 2.10.1 still sends one-way messages, so it gets no response. See [Responses](/p2p/reference/helpers/blind-peer#responses).
+- Added (v3.16.0): the blind peer answers `add-cores` and notification requests that a client sends with `requestAddCores()` and `requestSendNotification()` from `blind-peer-muxer` v1.7.0, which builds on the new `protomux-request` v0.1.0. An `add-cores` response lists each core's `key`, the `length` the blind peer held, and whether the request `activated` it. [blind-peering](/p2p/reference/helpers/blind-peering/v2) 2.10.1 still sends one-way messages, so it gets no response. See [Responses](/p2p/reference/helpers/blind-peer#responses).
 - Changed (v3.16.0): a request over [`perReferrerRateLimitParams`](/p2p/reference/helpers/blind-peer#blindpeeroptions) now raises a `RATE_LIMITED` error. It emits `muxer-error` and counts in `stats.muxerErrors`, in addition to the `per-referrer-rate-limited` event it already emitted. A client that sent the request with `requestAddCores()` gets the error as a rejection. A client that sent it as a one-way message, as blind-peering does, sees no difference.
 - Changed: the [Corestore](/p2p/reference/helpers/corestore) that [blind-peer](/p2p/reference/helpers/blind-peer) creates when you do not pass a [`store`](/p2p/reference/helpers/blind-peer#blindpeeroptions) is opened with `alwaysLatestBlock: true` (added in v7.13.0, above), so its replicator includes a request for the latest block in every upgrade request. A `store` you pass in is used as given. [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) passes none, so it gets the new behaviour.
 

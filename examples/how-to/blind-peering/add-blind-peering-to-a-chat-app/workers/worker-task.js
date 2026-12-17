@@ -2,6 +2,7 @@ const BlindPeering = require('blind-peering')
 const Corestore = require('corestore')
 const debounce = require('debounceify')
 const Hyperswarm = require('hyperswarm')
+const IdEnc = require('hypercore-id-encoding')
 const ReadyResource = require('ready-resource')
 
 const ChatRoom = require('./chat-room')
@@ -12,7 +13,7 @@ class WorkerTask extends ReadyResource {
 
     this.pipe = pipe
     this.storage = storage
-    this.blindPeerKeys = opts.blindPeerKey || []
+    this.blindPeerKeys = (opts.blindPeerKey || []).map((key) => IdEnc.decode(key))
     this.invite = opts.invite
     this.name = opts.name || `User ${Date.now()}`
 
@@ -20,9 +21,7 @@ class WorkerTask extends ReadyResource {
     this.swarm = new Hyperswarm()
     this.swarm.on('connection', (conn) => this.store.replicate(conn))
 
-    this.blindPeering = new BlindPeering(this.swarm.dht, this.store.namespace('blind-peering'), {
-      keys: this.blindPeerKeys
-    })
+    this.blindPeering = new BlindPeering(this.swarm.dht, this.store.namespace('blind-peering'))
 
     this.room = new ChatRoom(this.store, this.swarm, this.invite)
     this.debounceMessages = debounce(() => this._messages())
@@ -33,7 +32,7 @@ class WorkerTask extends ReadyResource {
     await this.store.ready()
     await this.room.ready()
 
-    await this.blindPeering.addAutobase(this.room.base)
+    this.blindPeering.addAutobaseBackground(this.room.base, this.blindPeerKeys)
 
     this.pipe.on('data', async (data) => {
       let message

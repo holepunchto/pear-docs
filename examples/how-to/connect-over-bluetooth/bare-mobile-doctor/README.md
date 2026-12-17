@@ -1,8 +1,8 @@
 # bare-mobile-doctor (documentation snapshot)
 
 Vendored from [holepunchto/bare-mobile-doctor](https://github.com/holepunchto/bare-mobile-doctor),
-branch **`main`**, at commit `a1a3a02`
-([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/a1a3a02aa49ec372dc24b1a51cafa5381ffafdca)).
+branch **`main`**, at commit `b213b80`
+([tree](https://github.com/holepunchto/bare-mobile-doctor/tree/b213b80cb072e379c13e268b7ec7dd8a587098c0)).
 Apache-2.0, Copyright 2025 Holepunch Inc (see upstream `LICENSE` and `NOTICE`).
 
 Upstream has since renamed the repository to `holepunchto/bare-native-doctor` (its `package.json` name changed to match). This snapshot keeps the old directory name, but `package.json` is copied as-is, so its package name is `bare-native-doctor`. The guide links rely on GitHub redirecting the old repository URL.
@@ -29,7 +29,8 @@ until upstream moves to `bare-link` 5:
   `android` presets.
 - `package.json` depends on `bare-link` `^5.0.0` instead of `^4.0.1`. Its `dev:*`, `build:*` and
   `native:*` scripts are upstream's: they call `bark` for the native app under `native/`, which
-  this snapshot does not vendor, so they were not tried here.
+  this snapshot does not vendor, so they were not tried here. Its `imports` map (`#modules`) is also
+  upstream's and points into `native/`.
 
 This is a partial, documentation-only snapshot, so it is not runnable on its own: the rest of the
 app (other screens, assets, native projects) stays upstream. It needs two physical phones and a

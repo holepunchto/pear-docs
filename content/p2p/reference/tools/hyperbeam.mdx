@@ -1,6 +1,7 @@
 ---
 title: "Hyperbeam"
 description: "Reference for the Hyperbeam CLI: create an end-to-end encrypted one-to-one pipe over HyperDHT."
+upstreamVersion: "4.0.1"
 seoTitle: "Hyperbeam: Encrypted 1:1 Pipe over HyperDHT"
 docType: reference
 product: p2p
@@ -8,6 +9,10 @@ schemaType: APIReference
 ---
 
 Hyperbeam creates a one-to-one encrypted pipe between two peers. This page documents the public CLI installed by [`hyperbeam`](https://github.com/holepunchto/hyperbeam).
+
+<Callout type="info">
+This page documents Hyperbeam 4.x, up to 4.0.1. 4.0.0 was tagged but never published to npm, so 4.0.1 is the first 4.x release you can install. Hyperbeam 4.x writes the passphrase in z-base-32, where 3.x used RFC 4648 base32, so a passphrase printed by one major doesn't work with the other: run the same major version on both ends. For 3.x, see [Hyperbeam 3.x](/p2p/reference/tools/hyperbeam/v3).
+</Callout>
 
 ## System support
 
@@ -21,7 +26,7 @@ npm i -g hyperbeam
 
 ## `hyperbeam`
 
-[Command source on GitHub](https://github.com/holepunchto/hyperbeam/blob/v3.1.0/bin.js)
+[Command source on GitHub](https://github.com/holepunchto/hyperbeam/blob/v4.0.1/bin.js)
 
 Create a new encrypted pipe, or connect to an existing one by passphrase.
 
@@ -35,11 +40,17 @@ Flags:
   Default: off
 - `-h, --help`: show help.
 
+Environment:
+
+- `HYPERBEAM_BOOTSTRAP`: a `host:port` DHT bootstrap node to use instead of the public bootstrap nodes, for example a node of a private or test network. New in 4.x.
+
 Defaults and behavior:
 
 - If you omit `passphrase`, Hyperbeam generates a new passphrase, starts listening, and prints the connect command for the second peer.
 - If you provide `passphrase`, Hyperbeam connects to the existing pipe for that passphrase.
 - If you provide `passphrase` together with `-r`, Hyperbeam starts listening again with that same passphrase.
+- The passphrase is a 32-byte key in z-base-32, 52 characters long. Hyperbeam also accepts the same key as 64 hex characters.
+- A passphrase that isn't a valid key exits with code 1 and an error such as `Invalid Hypercore key`. A 3.x passphrase is almost always rejected too, with an `Invalid character in base32 input` error, because 3.x used a different base32 alphabet.
 - Status messages are written to standard error, while piped data flows through standard input and standard output.
 
 Example:
@@ -88,13 +99,30 @@ If the announcing side stops and you want to resume it with the same passphrase,
 hyperbeam <passphrase> -r
 ```
 
+### Use a private DHT
+
+Point both sides at the same bootstrap node to keep the pipe off the public DHT:
+
+```sh
+HYPERBEAM_BOOTSTRAP=10.0.0.5:49737 hyperbeam
+```
+
 ### Use Hyperbeam as a temporary one-to-one transport
 
 Because the CLI uses a single passphrase per connection pair, Hyperbeam is well suited to short-lived point-to-point transfers where one side creates the session and the other joins it with the printed passphrase.
 
+## Changes from 3.x
+
+- The passphrase is z-base-32 instead of the RFC 4648 base32 alphabet, so a passphrase printed by 3.x doesn't work with 4.x, or the other way round. Only its text form changed: both majors derive the beam's key pair from the 32 bytes the passphrase encodes.
+- The CLI takes a passphrase in hex too, and reads `HYPERBEAM_BOOTSTRAP`.
+- The license changed from MIT to Apache-2.0.
+- In the library, the constructor takes the DHT node first: `new Hyperbeam(dht, [key], [options])`. In 3.x it was `new Hyperbeam([key], [options])`, with an optional `dht` option, and `options` could be the `announce` boolean.
+- In the library, the caller owns the DHT node. A 4.x beam never destroys it, so destroy it yourself once the beam closes, as the CLI does with `beam.on('close', () => dht.destroy())`. A 3.x beam destroyed its DHT node when it closed, even one passed in the `dht` option. Without that step the node stays open and keeps the process running.
+
 ## See also
 
 - [HyperDHT](/p2p/reference/building-blocks/hyperdht)
+- [Hyperbeam 3.x](/p2p/reference/tools/hyperbeam/v3)
 - [Hypershell—`hypershell`](/p2p/reference/tools/hypershell#hypershell)
 - [Hypertele—persistent TCP proxy](/p2p/reference/tools/hypertele#expose-a-local-tcp-service-to-a-client-side-local-port)
 - [Hyperssh—`hyperssh`](/p2p/reference/tools/hyperssh#hyperssh)

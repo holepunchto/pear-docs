@@ -15,7 +15,7 @@ For seeding your own application with `pear seed`, and for finding the keys behi
 The stack has three parts:
 
 1. **[blind-peer](/p2p/reference/helpers/blind-peer)**—server library that accepts peering requests and replicates cores.
-2. **[blind-peering](/p2p/reference/helpers/blind-peering)**—client library used inside applications to register cores or Autobases with a blind peer.
+2. **[blind-peering](/p2p/reference/helpers/blind-peering)**—client library used inside applications to register cores, Autobases or Autobees with a blind peer.
 3. **[blind-peer-cli](https://github.com/holepunchto/blind-peer-cli)**—CLI that runs a blind peer as a standalone server (provides the `blind-peer` command).
 
 ## Running a blind peer server
@@ -31,7 +31,7 @@ npm i -g blind-peer-cli
 blind-peer
 ```
 
-On startup the process logs (as ndjson) a `Listening at <key>` line—that public key is the blind peer's identity, and clients use it as one of their configured `keys`. The default disk budget is 100 GB; cap it with `-m <size>` (megabytes).
+On startup the process logs (as ndjson) a `Listening at <key>` line—that public key is the blind peer's identity, and clients pass it to each call as one of their blind peer keys. The default disk budget is 100 GB; cap it with `-m <size>` (megabytes).
 
 For production, run `blind-peer` under a service manager. Example systemd unit:
 
@@ -49,7 +49,7 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
-Pass `--trusted-peer <public-key>` to authorize a specific peer to announce on the blind peer (set `announce: true` on its requests). The public key here is the identity of the peer that will make those requests—the `Listening at <key>` value logged by that peer's own swarm node.
+Pass `--trusted-peer <public-key>` to authorize a specific peer to [announce](/p2p/reference/helpers/blind-peer#announce-and-trusted-peers) cores on the blind peer, which makes the blind peer join the swarm for them. A peer asks for that with `announce: true` on its requests, which the [blind-peering 2.x](/p2p/reference/helpers/blind-peering/v2) client sends. The 3.x client has no such option, so its registrations are never announced. The public key here is the identity of the peer that will make those requests—the `Listening at <key>` value logged by that peer's own swarm node.
 
 <Callout type="info">
 If that peer is a Pear machine rather than a standalone swarm node, it reads its own identity with `pear identity blind-peer-client`—see [Look up this machine's network keys](/pear/how-to/look-up-network-keys).
@@ -63,24 +63,23 @@ Wire the client to your app's existing [Hyperswarm](/p2p/reference/building-bloc
 import BlindPeering from 'blind-peering'
 import Hyperswarm from 'hyperswarm'
 import Corestore from 'corestore'
+import IdEnc from 'hypercore-id-encoding'
 
 const store = new Corestore(storage)
 const swarm = new Hyperswarm()
 swarm.on('connection', (conn) => store.replicate(conn))
 
-const BLIND_PEER_KEYS = ['<blind-peer-public-key-hex>']
-const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'), {
-  keys: BLIND_PEER_KEYS
-})
+const BLIND_PEER_KEYS = [IdEnc.decode('<blind-peer-public-key>')]
+const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
 
 // Ask the blind peers to keep a single Hypercore available…
-await blinds.addCore(core)
+await blinds.addCore(core, BLIND_PEER_KEYS)
 
 // …or a whole Autobase (all of its writer and view cores).
-await blinds.addAutobase(base)
+await blinds.addAutobase(base, BLIND_PEER_KEYS)
 ```
 <Callout type="tip">
-`addCore` / `addAutobase` connect to the closest configured blind peers and request that they replicate and seed the given cores—without the blind peer ever being able to read them.
+`addCore` / `addAutobase` connect to the blind peers you pass and request that they replicate and seed the given cores—without the blind peer ever being able to read them. This is the 3.x client; in [2.x](/p2p/reference/helpers/blind-peering/v2) you configure the blind peers on the client instead.
 </Callout>
 
 <Callout type="tip">
@@ -91,7 +90,7 @@ Consider letting users configure which blind peers they trust—default infrastr
 
 ## Trusted peers and discovery keys
 
-When a blind peer runs with `--trusted-peer`, it recognizes seed requests signed by that key and joins the swarm for the requested core. That is more targeted than broadcasting blindly: peers looking for a specific core use its **discovery key** as a [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) topic, so participants in that topic are likely to hold or want the same data.
+When a blind peer runs with `--trusted-peer`, it recognizes announce requests signed by that key and joins the swarm for the requested core. That is more targeted than broadcasting blindly: peers looking for a specific core use its **discovery key** as a [Hyperswarm](/p2p/reference/building-blocks/hyperswarm) topic, so participants in that topic are likely to hold or want the same data.
 
 Blind peering does not replace end-to-end encryption or capability checks on the cores themselves; it only improves **reachability** by keeping an always-on replica on the network.
 

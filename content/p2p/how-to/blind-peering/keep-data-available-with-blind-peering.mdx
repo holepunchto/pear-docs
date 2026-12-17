@@ -1,6 +1,6 @@
 ---
 title: "Keep data available with blind peering"
-description: "Use a blind-peering client to ask blind peers to keep your Hypercores and Autobases available even when no writer is online—the Pear/Bare logic, no UI required."
+description: "Use a blind-peering client to ask blind peers to keep your Hypercores, Autobases and Autobees available even when no writer is online—the Pear/Bare logic, no UI required."
 docType: how-to
 product: p2p
 schemaType: TechArticle
@@ -8,11 +8,11 @@ schemaType: TechArticle
 
 <Callout type="info">
 
-**This guide focuses on the Pear/Bare logic.** It shows the [`blind-peering`](https://www.npmjs.com/package/blind-peering) client on its own—no Electron, no UI. For the same capability wired into a full desktop app with a chat front end, see the worked example [`pear-chat-blind-peering`](https://github.com/holepunchto/pear-docs/tree/preview/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app) and its walkthrough, [Add blind peering to a chat app](/p2p/how-to/blind-peering/add-blind-peering-to-a-chat-app).
+**This guide focuses on the Pear/Bare logic.** It shows the [`blind-peering`](https://www.npmjs.com/package/blind-peering) client on its own—no Electron, no UI. For the same capability wired into a full desktop app with a chat front end, see the worked example [`pear-chat-blind-peering`](https://github.com/holepunchto/pear-docs/tree/published/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app) and its walkthrough, [Add blind peering to a chat app](/p2p/how-to/blind-peering/add-blind-peering-to-a-chat-app).
 
 </Callout>
 
-A peer-to-peer core is only available while a peer that has it is online. [Blind peering](/p2p/explanation/blind-peering) closes that gap: a **blind peer** is an always-on server that replicates and seeds your [Hypercore](/p2p/reference/building-blocks/hypercore) or [Autobase](/p2p/reference/building-blocks/autobase) **without holding the read capability**—it stores and forwards encrypted blocks it cannot decrypt. Your data stays reachable even when none of its writers are connected.
+A peer-to-peer core is only available while a peer that has it is online. [Blind peering](/p2p/explanation/blind-peering) closes that gap: a **blind peer** is an always-on server that replicates and seeds your [Hypercore](/p2p/reference/building-blocks/hypercore), [Autobase](/p2p/reference/building-blocks/autobase) or [Autobee](/p2p/reference/building-blocks/autobee) **without holding the read capability**—it stores and forwards encrypted blocks it cannot decrypt. Your data stays reachable even when none of its writers are connected.
 
 This is purely Pear-end logic: it lives in a [Bare](/bare/reference/bare/modules) worker (or any Bare/Node process) and never touches a UI.
 
@@ -25,42 +25,68 @@ This is purely Pear-end logic: it lives in a [Bare](/bare/reference/bare/modules
 | **Blind peer** | An always-on server with its own key pair. Run it with [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) (since Pear 3.4.0) or the standalone [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) package—both wrap the [`blind-peer`](/p2p/reference/helpers/blind-peer) library. Seeds whatever it is asked to. | No |
 | **Client** | Your app, using the `blind-peering` module to ask one or more blind peers (by public key) to keep specific cores available. | Yes |
 
-You point the client at the **public keys** of the blind peers you want to mirror to. Those can be blind peers you run yourself, or shared ones.
+You give the client the **public keys** of the blind peers you want to mirror to, with each core you register. Those can be blind peers you run yourself, or shared ones.
 
-## Add the dependency
+## Add the dependencies
 
 ```sh skip="install-instruction"
-npm install blind-peering
+npm install blind-peering hypercore-id-encoding
 ```
+
+This guide uses blind-peering 3.x. For an app still on 2.x, see [blind-peering 2.x](/p2p/reference/helpers/blind-peering/v2) and [Upgrading from 2.x](/p2p/reference/helpers/blind-peering#upgrading-from-2x).
 
 ## Wire the client
 
-Create the `BlindPeering` client against your swarm's [HyperDHT](/p2p/reference/building-blocks/hyperdht) instance ([`swarm.dht`](/p2p/reference/building-blocks/hyperswarm#swarmdht)) and a [Corestore](/p2p/reference/helpers/corestore) namespace, passing the blind peers' public keys as `keys`. Then register the cores or Autobases you want kept available:
+Create the `BlindPeering` client against your swarm's [HyperDHT](/p2p/reference/building-blocks/hyperdht) instance ([`swarm.dht`](/p2p/reference/building-blocks/hyperswarm#swarmdht)) and a [Corestore](/p2p/reference/helpers/corestore) namespace. Blind peer keys are printed as z32 or hex strings, but the client takes them as buffers, so decode them with [`hypercore-id-encoding`](https://github.com/holepunchto/hypercore-id-encoding). Then register the cores, Autobases or Autobees you want kept available, passing the blind peers with each call:
 
 ```js skip="snippet-illustration"
 import Hyperswarm from 'hyperswarm'
 import Corestore from 'corestore'
 import BlindPeering from 'blind-peering'
+import IdEnc from 'hypercore-id-encoding'
 
 const swarm = new Hyperswarm()
 const store = new Corestore('./store')
 swarm.on('connection', (conn) => store.replicate(conn))
 
-// Public keys of the blind peers to mirror to (z32 or hex).
-const blindPeerKeys = [/* 'a1b2c3…' */]
+// Public keys of the blind peers to mirror to, printed as z32 or hex
+const blindPeers = [/* 'es4n7ty45odd…' */].map((key) => IdEnc.decode(key))
 
-const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'), {
-  keys: blindPeerKeys
-})
+const blinds = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
 
 // Ask the blind peers to keep a single Hypercore available…
-await blinds.addCore(core)
+await blinds.addCore(core, blindPeers)
 
-// …or a whole Autobase (all of its writer and view cores).
-await blinds.addAutobase(base)
+// …or a whole Autobase (all of its writer and view cores)…
+await blinds.addAutobase(base, blindPeers)
+
+// …or an Autobee.
+await blinds.addAutobee(bee, blindPeers)
 ```
 
-`addCore` / `addAutobase` connect to the closest configured blind peers and request that they replicate and seed the given cores. The blind peer downloads the encrypted blocks and serves them to other peers on demand—without ever being able to read them.
+Each call connects to the blind peers you pass and asks them to replicate and seed the given cores. The blind peer downloads the encrypted blocks and serves them to other peers on demand—without ever being able to read them.
+
+The promise resolves once every blind peer has accepted the registration. While a blind peer is unreachable the client keeps reconnecting and the promise stays pending, so don't hold up your app's startup on it. Register in the background instead, with [`addCoreBackground()`](/p2p/reference/helpers/blind-peering#blindaddcorebackgroundcore-blindpeers-opts), `addAutobaseBackground()` or `addAutobeeBackground()`:
+
+```js skip="snippet-illustration"
+blinds.addAutobaseBackground(base, blindPeers)
+```
+
+A call rejects with a coded error when the core closes first (`CORE_CLOSED`, `AUTOBASE_CLOSED`, `AUTOBEE_CLOSED`) or the client closes (`BLIND_PEERING_CLOSED`). See [Errors](/p2p/reference/helpers/blind-peering#errors).
+
+## Spread cores over a pool of blind peers
+
+With more blind peers than each core needs, register each core with a few of them instead of all. [`BlindPeering.pick()`](/p2p/reference/helpers/blind-peering#blindpeeringpicktarget-blindpeers-n) picks the blind peers closest to a key by XOR distance. Using each core's own key spreads cores over the pool, and the optional `group` (for example, where the blind peer is hosted) keeps the picks for one core in different groups where it can:
+
+```js skip="snippet-illustration"
+const pool = [
+  { key: IdEnc.decode(keyA), group: 'eu' },
+  { key: IdEnc.decode(keyB), group: 'us' },
+  { key: IdEnc.decode(keyC), group: 'eu' }
+]
+
+await blinds.addCore(core, BlindPeering.pick(core.key, pool, 2))
+```
 
 ## Tear it down
 
@@ -74,15 +100,16 @@ await store.close()
 
 ## Run your own blind peer
 
-To control availability yourself rather than relying on shared blind peers, run a server on an always-on machine—either [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) (since Pear 3.4.0, no separate install) or the standalone [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) package (`npm i -g blind-peer-cli`, then `blind-peer`). Either way it prints a public key—pass that key in the client's `keys` array. See [Blind peering](/p2p/explanation/blind-peering) for the full setup, including a systemd unit.
+To control availability yourself rather than relying on shared blind peers, run a server on an always-on machine—either [`pear blind-peer start`](/pear/reference/pear/cli#pear-blind-peer) (since Pear 3.4.0, no separate install) or the standalone [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) package (`npm i -g blind-peer-cli`, then `blind-peer`). Either way it prints a public key—decode that key and pass it with each call. See [Blind peering](/p2p/explanation/blind-peering) for the full setup, including a systemd unit.
 
 For the single-drive case—no custom client code, just keep one seed session's drive available—[`pear seed <link> --blind-peer <key>`](/pear/reference/pear/cli#pear-seed) does the client side of this too, in place of the "Wire the client" section above.
 
 ## See also
 
-- [blind-peering reference](/p2p/reference/helpers/blind-peering)—every client option and method, including priority, announce and push notifications.
+- [blind-peering reference](/p2p/reference/helpers/blind-peering)—every client option and method, including priority, push notifications and errors.
 - [blind-peer reference](/p2p/reference/helpers/blind-peer)—the server library, for embedding a blind peer or reading its events and limits.
 - [Blind peering](/p2p/explanation/blind-peering)—the threat model: why a blind peer never needs to be trusted with your data.
 - [Add blind peering to a chat app](/p2p/how-to/blind-peering/add-blind-peering-to-a-chat-app)—the same client wired into a full desktop app with a UI.
 - [Work with many Hypercores using Corestore](/p2p/how-to/store-and-replicate/work-with-many-hypercores-using-corestore)—the store the client namespaces into.
 - [Autobase reference](/p2p/reference/building-blocks/autobase)—the multi-writer log `addAutobase` keeps available.
+- [Autobee reference](/p2p/reference/building-blocks/autobee)—the multi-writer Hyperbee `addAutobee` keeps available.
