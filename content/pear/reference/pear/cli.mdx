@@ -149,7 +149,7 @@ Only one surrounding pair is removed. The two quotes have to match, and nothing 
 
 ## Changes that affect scripts
 
-Pear updates itself over the air, so a script meets each new release with no install step or commit to mark it. The table lists the changes in Pear 3.5.0 and later that can change what a script sees: output, exit codes, flags, paths, and removed commands. A row that breaks nothing names a workaround a script can drop, or, for 3.8.1, says the release changes nothing a script sees. If a script dates from an earlier release, check the rows for each release since you wrote it. Run [`pear versions`](#pear-versions) to see the release a machine runs, and see the [Release Overview](/pear/release-overview) for the full lists.
+Pear updates itself over the air, so a script meets each new release with no install step or commit to mark it. The table lists the changes in Pear 3.5.0 and later that can change what a script sees: output, exit codes, flags, paths, and removed commands. A row that breaks nothing names a workaround a script can drop, or, for 3.8.1, says the release changes nothing a script sees. The 3.9.0 rows describe a release that is not out yet, read from its source. If a script dates from an earlier release, check the rows for each release since you wrote it. Run [`pear versions`](#pear-versions) to see the release a machine runs, and see the [Release Overview](/pear/release-overview) for the full lists.
 
 | Release | Change | What it breaks |
 | --- | --- | --- |
@@ -181,6 +181,13 @@ Pear updates itself over the air, so a script meets each new release with no ins
 | 3.8.0 | Pear no longer checks for `libatomic` at start-up on Linux. Through 3.7.0, a missing library made every `pear` command print `The required library libatomic.so was not found on the system.` and exit with code 1. | Scripts that match that message to detect the missing library |
 | 3.8.0 | The sidecar source moved from `subsystems/sidecar/` to `sidecar/`, so the `stack` of an `error` object shows `sidecar/...` paths | Matches on the old path in a `stack` |
 | 3.8.1 | Pear bundles Hypercore 11.42.0, up from 11.40.5. Commands, flags, and output are the same as in 3.8.0. | Nothing |
+| 3.9.0 | [`pear make`](#pear-make) passes its arguments to `pear-make` 2.0.0 or later, which takes no `[entry]`, has no `--path` or `--name`, and writes each build to `out/make/<host>/<name>` | Every `pear make` call written for 3.7 or 3.8. Declare the builds in `pear.json#make`, or let `pear-make` derive them from `package.json`, read the output from `out/make/<host>/`, and run `pear make release` for a deployment folder. See the [`pear-make` reference](/pear/reference/pear/pear-make). |
+| 3.9.0 | `pear make --json` writes `pear-make`'s own objects, one per line, ending with a `final` object. A run that installs `pear-make` first writes `{"cmd":"install",…}` objects before them. | Parsers that read `data.chunk`, or that expect only `make` objects. Read the `make` objects by `tag`, and check the exit status, which is `pear-make`'s. |
+| 3.9.0 | With no `pear-make` on the `PATH`, `pear make` under `--json` or without a terminal fails with `The pear-make CLI was not found. Install it with: pear install <link>`. `--install` and `--no-install` are gone. | CI steps that pass `--install`. Pass `-y` instead, which `pear-make` also reads as yes to its own prompts, such as the `npm install` it runs for a project without `node_modules`. |
+| 3.9.0 | [`pear install`](#pear-install) prints the app's notice after `Installing... <link>`, ends with `Installed.`, and prints no `Failed` line | Matches on `Installed` as a whole line, on `Failed`, or on `App:` as the second line. Check the exit status, or `success` in the [`--json`](#json-output) `final` object. |
+| 3.9.0 | `pear install` of an app whose `package.json` sets `pear.disclaimer.prompt` fails under `--json` or without a terminal, with `Install requires confirmation. Pass --yes to continue.` and exit code 1 | Unattended installs of such an app. Pass `--yes`, after reading the notice. |
+| 3.9.0 | [`pear seed`](#pear-seed) exits with code 1 and `Swarm announcement stopped for <link>` when its announcement stops | Wrappers that expect it to run until stopped. Restart it from a supervisor. |
+| 3.9.0 | [`pear stage`](#pear-stage) and [`pear provision`](#pear-provision) print a line such as `+ Appended (+1.2MB)` after the file list, and the `--json` stage `summary` and provision `staged` objects gain `byteLengthDiff` | Parsers that read stage or provision output by line position |
 
 ## Building and staging
 
@@ -341,6 +348,40 @@ A failed build emits no `final`. Under `--json` it prints one `error` object (`{
 
 <Since v="3.7.0" /> Build a standalone executable of a Pear CLI app.
 
+<VersionGate since="3.9.0">
+
+<Since v="3.9.0" /> `pear make` is a front end for the [`pear-make`](/pear/reference/pear/pear-make) CLI, version 2.0.0 or later. Pear passes every argument after `make` to `pear-make` as it is, starts it from the current directory as a child of the `pear` command, with your terminal's input and output, and exits with the status `pear-make` returns. The sidecar no longer runs the build, though it still installs `pear-make` and fetches its help when needed. Pear checks none of the flags, so `pear make` takes exactly what `pear-make` takes:
+
+```text
+pear make [source]               Compile the builds (default: .)
+pear make resolve [source]       Check the toolchain, then install the dependencies
+pear make release [...paths]     Collect a deployment folder (default: out/release)
+pear make install [source]       Put an app on this system, compiling as needed
+```
+
+This is a summary of the commands in `pear-make` 2.0.0. `pear make --help` and `pear help make` print the full list, flags included, which Pear reads from the `package.json` inside the installed `pear-make`, or, when it is missing or older than 2.0.0, from the `pear-make` link over the network. When no peer serves that link, the help says `Remote extension. A peer connection is needed for full usage text` in place of the description.
+
+Builds are declared in `pear.json#make`, or derived from the `bin` or `main` field of `package.json`. Each one is written to `out/make/<host>/<name>`, where `<name>` is the build's name as declared, plus `.exe` for an executable on Windows. `pear make release` copies them to `out/release/by-arch/<host>/app/`, beside the project's `package.json`, and its `pear.json` if it has one, which [`pear stage`](#pear-stage) takes as it is. A project that has dependencies and no `node_modules` folder is resolved before the build, which runs `npm install` once you confirm it. See the [`pear-make` reference](/pear/reference/pear/pear-make) for the configuration, the flags, and the output.
+
+**The first run installs `pear-make`.** Before running it, Pear finds `pear-make` on the `PATH` (`pear-make.exe` on Windows) and reads its version from inside the binary. When there is none, a terminal shows the `pear install` command it is about to run and asks `Confirm [y/N]`. Answer `y` to install it with [`pear install`](#pear-install). An answer that doesn't start with `y` fails with `pear-make was not installed, so pear make cannot run`. Pass `-y` or `--yes` to install without asking. Pear passes the flag on, and `pear-make` reads it as yes to its own prompts too. Pear's check reads only these two flags, not `pear-make`'s `PEAR_MAKE_CONFIRM` variable. With `--json`, or when stdin is not a terminal, Pear cannot ask, so without `-y` it fails with exit status 1:
+
+```text
+The pear-make CLI was not found. Install it with: pear install pear://m897mcrjujjk9hbcs18qf8yz993wkyhguttoxu8fre1qtd9dy3uo
+Or pass -y to install without confirming.
+```
+
+Under `--json` that error is one `{"cmd":"make","tag":"error","data":{"success":false,"code":"ERR_NOT_FOUND","message":…}}` object.
+
+When the `pear-make` on the `PATH` is older than 2.0.0, such as the 1.1.0 that Pear 3.7 and 3.8 install, Pear replaces it without asking. It prints `> pear install <link>`, installs over the old binary, and prints `> pear make …` before the build starts. Then it looks for `pear-make` on the `PATH` again. It fails with `pear-make <version> is below the required 2.0.0` if the link served an older version, and with `pear-make was not installed from <link>` if the binary isn't there, for example when the install added `~/.local/bin` to your shell configuration but not to the shell you are in. Open a new shell and run the command again.
+
+With [`--json`](#json-output), the output is `pear-make`'s own: one `{"cmd":"make","tag":…,"data":…}` object per line, with tags such as `build` and `built`, ending with a `final` object, or an `error` object when the run fails. A run that installs `pear-make` first writes the install's `{"cmd":"install",…}` objects before them. Check the exit status.
+
+<Until v="3.9.0" /> Pear checked the flags of `pear make` itself, ran `pear-make` 1.x in the sidecar, and installed it from `pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy`. The rest of this section describes Pear 3.7 and 3.8.
+
+</VersionGate>
+
+<VersionGate until="3.9.0">
+
 `pear make` hands the build to the [`pear-make`](https://github.com/holepunchto/pear-make) CLI, a separate Pear app that packages the JavaScript at `[entry]` into a single binary for one host. The sidecar runs `pear-make` with your arguments and writes what it prints on stdout and stderr to Pear's own stdout, so the build output is `pear-make`'s own. For what `pear-make` accepts and writes on its own, see the [`pear-make` reference](/pear/reference/pear/pear-make). To assemble a desktop app's deployment directory instead, use [`pear build`](#pear-build). For a walkthrough, see [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
 
 ```text
@@ -376,6 +417,8 @@ With [`--json`](#json-output), every chunk `pear-make` writes arrives as one `ma
 
 A run that fails prints an `error` object instead, `{"cmd":"make","tag":"error","data":{"success":false,"code","message"}}`, and no `final`. In 3.7.0, 3.8.0, and 3.8.1 `pear make` writes the `make` and `final` objects without a trailing newline, so a parser has to split objects that run together on one line. `jq` reads the stream as it is.
 
+</VersionGate>
+
 ### `pear stage <link> [dir]`
 
 <a name="pear-stage"></a>
@@ -387,6 +430,12 @@ To generate a link, see [`pear touch`](#pear-touch-flags).
 Pear links hold a key, this is the basis for application discovery.
 
 Outputs diff information and project link.
+
+<VersionGate since="3.9.0">
+
+<Since v="3.9.0" /> After the file list, `pear stage` prints the bytes the stage added to the drive's blobs core, in a line such as `+ Appended (+1.2MB)`. Files are copied with deduplication, so a changed file adds only the chunks that changed, and the figure can be far below the sizes listed in the diff. A dry run writes nothing, so it prints `~ Appended (0B)`. Under `--json` the `summary` object carries the figure as `byteLengthDiff`, `{"type":1,"sizes":[<bytes>],"message":"Appended"}`, where `type` is `1` when the stage added bytes and `0` when it added none.
+
+</VersionGate>
 
 Each time new changes are staged, the length will increase. This change can be replicated to any peer who know the link and is connected. If they run `pear info <link>`, they will see the `length` update even if the application is not being seeded. Connections can potentially linger after seeding an application but will eventually close.
 
@@ -465,6 +514,12 @@ Flags:
 
 Both `<source-verlink>` and `<production-verlink>` must carry a version—`pear://<fork>.<length>.<key>`. A bare link is rejected, because it resolves to the latest content instead of pinning one version.
 
+<VersionGate since="3.9.0">
+<Callout type="info">
+<Since v="3.9.0" /> `pear provision` copies files to the target with deduplication, as [`pear stage`](#pear-stage) does, so a file that changed appends only its changed chunks to the target's blobs core. Through 3.8.1 it appended every changed file in full, which for a signed desktop build meant almost the whole bundle on every provision, because signing changes a few bytes in every binary. After the file list it prints the bytes the provision added to the target, in a line such as `+ Appended (+1.2MB)`, or `(Empty)` when nothing changed. A dry run stops before this step and prints no such line. Under `--json` the `staged` object carries the figure as `byteLengthDiff`, in the same shape as `pear stage`.
+</Callout>
+</VersionGate>
+
 <Callout type="info">
 <Since v="3.2.0" /> `--dry-run` now genuinely writes nothing to `<target-link>`—it downloads and diffs against a temporary local drive instead, never validates or joins the swarm for the real target, and deletes the temporary drive afterward. On 3.1.0 and earlier, a dry run still validated `<target-link>` and wrote to it for real, despite the flag's description.
 </Callout>
@@ -537,6 +592,12 @@ Seed a link so peers can fetch it, then install the app it points to. `pear run`
 <a name="pear-seed"></a>
 
 Announce a project link on the network and serve its blocks to peers. Runs until you exit, or until every `--until-sync` peer has fully synced.
+
+<VersionGate since="3.9.0">
+<Callout type="info">
+<Since v="3.9.0" /> `pear seed` exits with status 1 and `Swarm announcement stopped for <link>` (code `ERR_OPERATION_FAILED`) when its announcement on the swarm stops, or when the sidecar's swarm is gone, so a supervisor can restart it. It prints `^_^ announced` only once the announcement is running, and it stops refreshing the stats while the link isn't announced. Through 3.8.1 a seeder whose announcement stopped went on running, and peers could no longer find the link. A [`pear provision`](#pear-provision), `pear info`, `pear install`, or `pear dump` of the same drive on the same machine could cause that, because each one left the drive's topic when it finished. From 3.9.0 each command leaves only the session it opened.
+</Callout>
+</VersionGate>
 
 A seeder downloads every block of the drive, metadata and file contents, and keeps downloading new blocks as they're staged, so it holds the link's full history and can serve any version of it.
 
@@ -710,17 +771,19 @@ The link must be a bare `pear://` origin with no path: `pear://<key>`, or from 3
 
 These are user-level locations, not system ones—no `sudo`, and nothing is written to `/Applications`.
 
-Through Pear 3.8.x, which ship `pear-install` v2.1.0, the folder an install lands in must already exist, except a binary's default folder. That covers `--to <dir>`, `~/Applications` on a Mac that has none, and the `~/.local/bin` fallback of a Linux application. Into a missing folder, a binary or Linux application install fails with an `ENOENT` error, and a macOS application install reports success but writes nothing. `pear-install` v2.2.0 creates the folder and any missing parents. `npx pear-install` has had the fix since v2.2.0, and `pear install` gets it once a Pear release ships v2.2.0 or later.
+Through Pear 3.8.x, which ship `pear-install` v2.1.0, the folder an install lands in must already exist, except a binary's default folder. That covers `--to <dir>`, `~/Applications` on a Mac that has none, and the `~/.local/bin` fallback of a Linux application. Into a missing folder, a binary or Linux application install fails with an `ENOENT` error, and a macOS application install reports success but writes nothing. `pear-install` v2.2.0 creates the folder and any missing parents. `npx pear-install` has had the fix since v2.2.0. <Since v="3.9.0" /> Pear 3.9.0 ships `pear-install` v2.3.2, so `pear install` creates the folder too.
 
 <Since v="3.7.0" /> Set the `PEAR_INSTALL_NO_PATH` environment variable to `1` to make `pear install` leave your `PATH` alone. Pear 3.7.0 ships `pear-install` v1.5.0, which added it.
 </Callout>
 
 ```text
   --arch <arch>           Override target architecture (defaults to runtime architecture)   [!version since=3.8.0]
+  --force|-f              Overwrite an existing install   [!version since=3.9.0]
   --only <paths>          Advanced. Filter by app filenames
   --timeout <seconds>     Advanced. Override network timeout (30s)
   --to <dir>              Advanced. Override install target directory
   --dht-bootstrap <nodes> Advanced. Custom DHT bootstrap
+  --yes                   Confirm installation without prompting   [!version since=3.9.0]
   --json                  Newline delimited JSON output
   --help|-h               Show help
 ```
@@ -738,6 +801,16 @@ See [Storage and distribution](/pear/explanation/storage-and-distribution#instal
 <Callout type="info">
 <Since v="3.8.0" /> `--arch <arch>` installs the build for another architecture on this operating system, such as `x64` or `arm64`, where `pear install` always used the architecture of the runtime. The install runs inside the [sidecar](#pear-sidecar), on the sidecar's own corestore and swarm, and the command streams its progress back. It no longer starts a swarm and a temporary corestore of its own, with [`pear-install`](https://www.npmjs.com/package/pear-install) v2.0.0. Pear 3.8.0 ships `pear-install` v2.1.0, which also honors the length in a versioned link, `pear://<fork>.<length>.<key>`, and installs that version of the drive. The command passes `--arch`, `--only`, `--to`, `--timeout`, and `--json` on to the sidecar, and the install finds peers with the sidecar's DHT settings. `--dht-bootstrap` reaches the sidecar only when `pear install` is the command that starts it, as with any `pear` command. With a sidecar already running, the flag is accepted without an error and has no effect, because a running sidecar keeps the DHT settings it started with. To install over a private DHT, stop a running sidecar with [`pear sidecar shutdown`](#pear-sidecar), then run `pear install` with `--dht-bootstrap <nodes>`. Shutting the sidecar down also stops anything that uses it, such as a running `pear seed`, which exits with code 1. The sidecar that `pear install` starts keeps the private DHT for every later command until it is shut down again. Put a space before the value: Pear looks for the exact argument `--dht-bootstrap` when it starts the sidecar, so `--dht-bootstrap=<nodes>` is accepted but never reaches it. <Until v="3.8.0" /> Each `pear install` ran its own swarm and honored `--dht-bootstrap`.
 </Callout>
+
+<VersionGate since="3.9.0">
+<Callout type="info">
+<Since v="3.9.0" /> **A notice comes first, and an app can ask for consent.** Pear 3.9.0 ships `pear-install` v2.3.2. After `Installing... <link>`, and before anything is written, `pear install` prints a notice built from the app's `package.json`: the `productName` or `name`, `Publisher:` from `author`, `License:` (`not declared` when there is none), `Docs:` from `homepage`, `Terms:` from `pear.terms.url`, and the text of `pear.disclaimer.text`. An app with no `author`, `license`, `homepage`, terms URL, or disclaimer gets the link alone. When `pear.terms.url` is set and `pear.terms.inApp` is `true`, the notice adds that the app asks you to accept its terms when you first open it.
+
+When `pear.disclaimer.prompt` is `true`, the install stops after the notice and prints `Install requires confirmation. Pass --yes to continue.` In a terminal Pear then asks `Continue to install? (y/N)`, and on `y` or `yes` it installs the version whose notice you read, pinned by its verlink, so a release staged in between is not what lands. Any other answer ends the command with exit code 1. Pass `--yes` to install without asking; the notice is still printed. With `--json`, or when stdin or stdout is not a terminal, the run ends with `Install requires confirmation. Pass --yes to continue.`, a `final` object with `"confirmationRequired":true`, and exit code 1. A `prompt` that is not a boolean, or `true` without a disclaimer text, fails the install with `ERR_INVALID_MANIFEST`.
+
+`--force` (`-f`) installs over an existing copy, which `pear install` otherwise refuses with `Refusing to overwrite existing:` (`Already installed:` on Windows). On Windows it also replaces an executable that is running, by moving the old file aside first. A successful install ends with `Installed.`; through 3.8.1 it printed `Installed`, and a failed install also printed `Failed`, which 3.9.0 no longer does.
+</Callout>
+</VersionGate>
 
 <Callout type="info">
 <Since v="3.6.0" /> `pear install` exits with code 1 when the install fails, so a script can check the exit code instead of reading the output. Under `--json` the run ends with a `final` object whose `success` is `false`. When the app's drive has `by-arch/` folders but none for this machine, the error also says which platforms it does have:
