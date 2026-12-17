@@ -139,6 +139,11 @@ export const pearTree: Node[] = [
                 name: 'Build and sign desktop apps with GitHub Actions',
                 url: '/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci',
               },
+              {
+                type: 'page',
+                name: 'Build template apps with hello-pear-ci-build',
+                url: '/pear/how-to/operate-an-app/github-actions/build-with-hello-pear-ci-build',
+              },
             ],
           },
           {
