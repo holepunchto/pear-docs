@@ -343,7 +343,7 @@ Tell the database that the writer core `key` has at least `length` entries, then
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
-Wakeup hints, from peers or from this call, survive a restart: writers that received data while the database was closed, and writers it had not caught up with yet, are hinted again when it opens. Since v2.17.2 the writers it had not caught up with are stored with the drain record: at most 64 of them, and one it still can't catch up with after two days is forgotten until a peer announces it again.
+The hint itself doesn't survive a restart, so a hint for data that hasn't arrived yet is lost. What the database keeps is where its writers stand: writers that received data while it was closed, and writers whose data had arrived but wasn't applied yet, are hinted again when it opens. Since v2.17.2 the writers with unapplied data are stored with the drain record: at most 64 of them, and one it still can't catch up with after two days is forgotten until a peer announces it again. A length a peer announced but that hasn't arrived isn't stored.
 
 #### `db.hintWakeup(wakeup)`
 
@@ -369,7 +369,7 @@ _Added in v2.2.0._ Report which cores a mirror should pin so it can replicate th
 
 ### Fast-forward
 
-Fast-forward lets a peer that is far behind jump onto a head another peer vouches for, instead of replaying everything. It deals only in oplog heads — `{ key, length }` of a writer's core.
+Fast-forward lets a peer that is far behind jump onto a head another peer vouches for, instead of replaying everything. It deals in oplog heads — `{ key, length }` of a writer's core. The [`move-to`](#dbonmove-to-to-from----) event is the exception: it reports system heads.
 
 #### `db.moveTo(head)`
 
@@ -492,7 +492,7 @@ _Added in v2.13.1._ Emitted when the background [remap](#remapping) fails, or, s
 
 [src](https://github.com/holepunchto/autobee/blob/v2.17.2/index.js#L1784)
 
-Emitted after a fast-forward, with the heads landed on and left behind. Since v2.16.0 it is also how you learn that a [`moveTo()`](#dbmovetohead) has landed.
+Emitted after a fast-forward, with the heads landed on and left behind. `to` and `from` are heads of the system core, `{ key, length }` with the system core's key, not oplog heads. So `to` never equals the head you passed to [`moveTo()`](#dbmovetohead), and the event doesn't say which move landed. Since v2.16.0 it is also how you learn that a `moveTo()` has landed: wait for the next `move-to` after the call.
 
 #### `db.on('appending', (nodes) => { ... })`
 
@@ -588,7 +588,7 @@ The `fastForward` option. Pass `false` instead of an object to disable fast-forw
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `boot` | `object` | — | `{ head }` — an oplog head (v3 or newer) to boot from. `boot` may also be a promise for that object. `head.length` is a floor and can be `0` when only the key is known. The key is trusted and its head is handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head: only when it is far enough ahead, and subject to `conservative`. A close head is caught up to by applying, and nothing waits on it. Use [`moveTo()`](#dbmovetohead) to land on a head regardless. Before v2.16.0 it also took `bootCondition` and `wait`, and booted the head in a single attempt. |
+| `boot` | `object` | — | `{ head }` — an oplog head (v3 or newer) to boot from. `boot` may also be a promise for that object. `head.length` is a floor and can be `0` when only the key is known. The key is trusted and its head is handed to the writers as a hint, so it is fast-forwarded onto like any other trusted head: only when it is far enough ahead, and subject to `conservative`. A close head is caught up to by applying, and nothing waits on it. Use [`moveTo()`](#dbmovetohead) to land on a head regardless. From v2.3.0 to v2.15.x it booted the head in a single attempt. `bootCondition` and `wait` were removed in v2.3.0. |
 | `conservative` | `boolean` | `false` | Only fast-forward once the system and view lengths the head stamps are held whole, locally or by a connected peer. A peer that landed by fast-forward holds those cores sparse, so it never satisfies the check for others. `moveTo()` skips the check. The default was `true` before v2.12.0. |
 
 <Callout type="warn">

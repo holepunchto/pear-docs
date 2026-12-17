@@ -306,6 +306,14 @@ async function main() {
     }
 
     const major = frozenMajor(page);
+    if (major !== null && parts(pinned)[0] !== major) {
+      rows.push({
+        page, pkg, pinned, latest: null, source,
+        severity: 'action',
+        note: `frozen ${major}.x page pins ${pinned}: pin the ${major}.x release it documents`,
+      });
+      continue;
+    }
     const latest = major === null ? await npmLatest(pkg) : await npmLatestInMajor(pkg, major);
     if (!latest) {
       rows.push({

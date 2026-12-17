@@ -53,9 +53,9 @@ Creates a drive based on a `root` directory. `root` can be relative or absolute.
 | `metadata` | — | — |
 | `atomic` | `false` | Enable atomicity for file writing (tmp file and rename) |
 
-From v2.2.2, a key whose folder resolves outside `root`, for example through a folder that is a symlink to another location, throws `Path escapes root`. This applies to `put`, `del`, `symlink`, `createWriteStream`, `exists`, `list(folder)` and `readdir(folder)` on such a folder, and, unless `followLinks` is set, to `get`, `entry`, and `createReadStream`. Earlier releases read, wrote, and deleted the files outside `root`. A file symlink inside `root` that points outside it is still followed when `followExternalLinks` is set, but a folder symlink is not: with `followExternalLinks`, `list()` throws when it reaches one.
+From v2.2.2, a key whose folder resolves outside `root`, for example through a folder that is a symlink to another location, throws `Path escapes root`. `put`, `del`, `symlink` and `createWriteStream` always check. `get`, `entry`, `exists`, `createReadStream`, `list(folder)` and `readdir(folder)` check unless `followLinks` is set: with `followLinks` they still read through such a folder. The two streams don't throw: they emit the error as an `'error'` event. Earlier releases read, wrote, and deleted the files outside `root` in every case. Only the key's folder is checked. A key that is itself a file symlink pointing outside `root` is still read by `createReadStream`, and by `get` and `entry` when `followExternalLinks` is set. A folder symlink that points outside `root` is not followed: with `followExternalLinks`, `list()` and `readdir()` throw when they reach one.
 
-Also from v2.2.2, `put` and `createWriteStream` on a key that is a symlink replace the symlink with a regular file. Earlier releases wrote through the link to its target.
+Also from v2.2.2, `put` and `createWriteStream` on a key that is a symlink replace the symlink with a regular file. Earlier releases wrote through the link to its target, unless `atomic` was set.
 
 #### `await drive.ready()`
 
@@ -375,7 +375,7 @@ Options for creating a Localdrive instance.
 
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
-| `followLinks` | `boolean` | `false` | If enabled, `entry(key)` follows the `linkname` for symlinks. |
+| `followLinks` | `boolean` | `false` | If enabled, `entry(key)` follows the `linkname` for symlinks. From v2.2.2 it also lets reads through a folder that resolves outside the root, as described [above](#new-localdriveroot-options). |
 | `followExternalLinks` | `boolean` | `false` | If enabled, file symlinks pointing outside the root are followed. From v2.2.2 a folder symlink pointing outside the root throws `Path escapes root` instead. |
 | `metadata` | [`object\|Map`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map) | — | Hook functions called when metadata is read/written/deleted. |
 | `metadata.get` | `function` | — | Called with `(key)` to retrieve metadata for a file. |

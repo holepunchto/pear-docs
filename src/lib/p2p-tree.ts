@@ -371,7 +371,7 @@ export const p2pTree: Node[] = [
             name: 'blind-peering',
             index: { type: 'page', name: 'blind-peering', url: '/p2p/reference/helpers/blind-peering' },
             children: [
-              { type: 'page', name: '2.x', url: '/p2p/reference/helpers/blind-peering/v2' },
+              { type: 'page', name: 'blind-peering 2.x', url: '/p2p/reference/helpers/blind-peering/v2' },
             ],
           },
           {
@@ -404,7 +404,7 @@ export const p2pTree: Node[] = [
             type: 'folder',
             name: 'Hyperbeam',
             index: { type: 'page', name: 'Hyperbeam', url: '/p2p/reference/tools/hyperbeam' },
-            children: [{ type: 'page', name: '3.x', url: '/p2p/reference/tools/hyperbeam/v3' }],
+            children: [{ type: 'page', name: 'Hyperbeam 3.x', url: '/p2p/reference/tools/hyperbeam/v3' }],
           },
           { type: 'page', name: 'Hyperssh', url: '/p2p/reference/tools/hyperssh' },
           { type: 'page', name: 'Drives', url: '/p2p/reference/tools/drives' },

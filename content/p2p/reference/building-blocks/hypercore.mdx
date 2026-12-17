@@ -106,7 +106,7 @@ Creates a new Hypercore instance that shares the same underlying core.
 - Returns: [`Hypercore`](/p2p/reference/building-blocks/hypercore) — A new Hypercore session sharing the same underlying storage.
 - Throws:
   - `SESSION_CLOSED` if called on a core that is already closing.
-  - `ASSERTION` (`Cannot make a strong session on a weak session`) from v11.41.0, if called on a weak session with `weak: false`. A session made from a weak session without `weak` stays weak.
+  - `ERR_ASSERTION` (`Cannot make a strong session on a weak session`) from v11.41.0, if called on a weak session with `weak: false`. A session made from a weak session without `weak` stays weak.
 
 ```js
 const core = new Hypercore('./atom-example')
@@ -236,7 +236,7 @@ Clear stored blocks between `start` and `end`, reclaiming storage when possible.
 - Returns: [`Promise<{blocks: number}\|null>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — `{ blocks }` with the count of cleared blocks when `opts.diff` is true, otherwise `null`.
 - Throws:
   - `SESSION_CLOSED` if the core has been closed.
-  - `ASSERTION` if the `start`/`end` range is invalid.
+  - `ERR_ASSERTION` if the `start`/`end` range is invalid.
 
 ```js
 await core.clear(4) // clear block 4 from your local cache
@@ -278,7 +278,7 @@ Get a block of data. If the data is not available locally this method will prior
 - Returns: [`Promise<Buffer\|null>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — The block value (decoded per `valueEncoding`), or `null` if the block is not available and `wait` is `false`.
 - Throws:
   - `SESSION_CLOSED` if the core has been closed.
-  - `ASSERTION` if `index` is not a valid block index.
+  - `ERR_ASSERTION` if `index` is not a valid block index.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -313,7 +313,7 @@ Check if the core has all blocks between `start` and `end`.
 | `end` | `number` | `start + 1` | Exclusive end index (defaults to `start + 1`, that is checks a single block). |
 
 - Returns: [`Promise<boolean>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — `true` if every block in `[start, end)` is available locally.
-- Throws: `ASSERTION` if the `start`/`end` range is invalid.
+- Throws: `ERR_ASSERTION` if the `start`/`end` range is invalid.
 
 ```js
 const hasBlock = await core.has(5)
@@ -332,7 +332,7 @@ Count how many blocks between `start` and `end` the core has stored locally. Add
 | `end` | `number` | — | Exclusive end index. It has no default: [`core.has()`](#await-corehasstart-end) defaults it to `start + 1`, but `count` throws without it. |
 
 - Returns: [`Promise<number>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — how many blocks in `[start, end)` are available locally. Blocks past the core's length are not counted, and the result is `0` when `end` is not greater than `start`. [`core.has(start, end)`](#await-corehasstart-end) is `true` exactly when the result is `end - start`.
-- Throws: `ASSERTION` if `start` or `end` is missing, negative, or not a number.
+- Throws: `ERR_ASSERTION` if `start` or `end` is missing, negative, or not a number.
 
 ```js
 // A replica that has downloaded blocks 1, 2 and 8 of a 10-block core
@@ -378,7 +378,7 @@ Seek to a byte offset.
 - Returns: [`Promise<[number, number]>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — `[index, relativeOffset]`, where `index` is the data block the `bytes` is contained in and `relativeOffset` is the relative byte offset in the data block.
 - Throws:
   - `SESSION_CLOSED` if the core has been closed.
-  - `ASSERTION` if `bytes` is not a valid byte offset.
+  - `ERR_ASSERTION` if `bytes` is not a valid byte offset.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -677,7 +677,7 @@ Info {
 This enables marking mode for the "mark & sweep" approach to clear hypercore storage. When called the current markings are cleared.
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — Resolves once marking mode is active and previous marks are cleared.
-- Throws: `ASSERTION` if the core is already in gc mode, or is a named or atomic session.
+- Throws: `ERR_ASSERTION` if the core is already in gc mode, or is a named or atomic session.
 
 ```js
 await core.startMarking()
@@ -828,7 +828,7 @@ Set the encryption, which should satisfy the [HypercoreEncryption](https://githu
 | `encryption` | `object\|null` | An encryption provider with `padding`, `encrypt`, and `decrypt` methods, or `null` to disable encryption. |
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise) — Resolves once the encryption provider has been installed.
-- Throws: `ASSERTION` if the provider does not satisfy the `HypercoreEncryption` interface.
+- Throws: `ERR_ASSERTION` if the provider does not satisfy the `HypercoreEncryption` interface.
 
 ```js
 await core.setEncryption(new DefaultEncryption(encryptionKey, core.key))
@@ -1138,6 +1138,26 @@ Emitted when the core migrates to a new key—for example after a manifest chang
 The constant for max size (15MB) for blocks appended to Hypercore. This max ensures blocks are replicated smoothly.
 
 - Returns: `number`
+
+#### `Hypercore.SMALL_WANTS`
+
+[src](https://github.com/holepunchto/hypercore/blob/v11.42.1/index.js#L122)
+
+The feature flag, `1`, that turned on small want batches before v11.41.4. Small wants are always on from v11.41.4, so the flag is kept only so that existing `Hypercore.enable(Hypercore.SMALL_WANTS)` calls keep working.
+
+- Returns: `number`
+
+#### `Hypercore.enable(flags)`
+
+[src](https://github.com/holepunchto/hypercore/blob/v11.42.1/index.js#L124)
+
+Does nothing from v11.41.4. Before that, it set process-wide feature flags: without `SMALL_WANTS` in `flags` it turned on the compatibility mode for peers that lack small wants, which was also the default. From v11.41.4 the compatibility mode is gone, so `Hypercore.enable(0)` no longer turns small wants off.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `flags` | `number` | A bit mask of feature flags, such as `Hypercore.SMALL_WANTS`. Ignored from v11.41.4. |
+
+- Returns: `undefined`
 
 #### `Hypercore.key(manifest, options = {})`
 
@@ -1502,7 +1522,7 @@ Coded errors this module can throw — catch them via `err.code`.
 
 | Error | Thrown when |
 | --- | --- |
-| `ASSERTION` | if `index` is not a valid block index.; if `bytes` is not a valid byte offset.; if the `start`/`end` range is invalid.; if the provider does not satisfy the `HypercoreEncryption` interface.; if the core is already in gc mode, or is a named or atomic session. |
+| `ERR_ASSERTION` | from v11.41.0, if `core.session({ weak: false })` is called on a weak session (`Cannot make a strong session on a weak session`).; if `index` is not a valid block index.; if `bytes` is not a valid byte offset.; if the `start`/`end` range is invalid.; if the provider does not satisfy the `HypercoreEncryption` interface.; if the core is already in gc mode, or is a named or atomic session. |
 | `BAD_ARGUMENT` | if an appended block exceeds the maximum suggested block size.; if `core.recover()` is called with no recovery peers set, or on a snapshot or a named session. |
 | `INVALID_OPERATION` | if the append is inconsistent with the manifest prologue.; if the truncation would break the manifest prologue.; if no database batch was passed, or the tree changed during the batch. |
 | `REQUEST_TIMEOUT` | if `core.recover()` runs past its `timeout`. |

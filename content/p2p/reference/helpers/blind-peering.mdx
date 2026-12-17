@@ -80,7 +80,7 @@ const blind = new BlindPeering(swarm.dht, store.namespace('blind-peering'))
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L305)
 
-Close the client. It closes every blind-peer connection, stops reconnecting and drops all registrations. A pending `addCore()`, `addAutobase()` or `addAutobee()` call rejects with [`BLIND_PEERING_CLOSED`](#errors), and so does any later call. A pending `sendNotification()` resolves with `{ length: 0 }`.
+Close the client. It closes every blind-peer connection, stops reconnecting and drops all registrations. A pending `addCore()`, `addAutobase()` or `addAutobee()` call rejects with [`BLIND_PEERING_CLOSED`](#errors), and so does any later one. A `sendNotification()` that is already sending resolves with `{ length: 0 }`. One that is still waiting for its rate-limit turn, and any `sendNotification()` after `close()`, rejects with `BUCKET_RATE_LIMITER_DESTROYED`, because closing destroys the rate limiter. With [`notificationRateLimit: null`](#blindpeeringoptions) those calls resolve with `{ length: 0 }` instead.
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
 
@@ -174,7 +174,7 @@ Ask blind peers to keep a Hypercore. Each blind peer replicates the core, stores
 | `opts` | [`AddCoreOptions`](#addcoreoptions) | Registration options. |
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once every blind peer in `blindPeers` has accepted the core.
-- Throws: [`CORE_CLOSED`](#errors) if the core is closing, or closes before the blind peers accept it. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. An error a blind peer answers with, such as [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors), except `RATE_LIMITED` and a request timeout, which the client retries with a backoff of 1 to 60 seconds.
+- Throws: [`CORE_CLOSED`](#errors) if the core is closing, or closes before the blind peers accept it. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. An error code a blind peer answers with, such as `DECODE_ERROR`, except `RATE_LIMITED` and a request timeout, which the client retries with a backoff of 1 to 60 seconds.
 
 If a blind peer is unreachable, the client keeps reconnecting with a backoff that grows from 0 to 60 seconds, and the promise stays pending until it connects, the core closes or the client closes. The client tracks the core through a weak session and drops the registration when the core closes. With Hypercore 11.41.0 or later it also drops it when your last session on the core closes, through the core's [`orphaned`](/p2p/reference/building-blocks/hypercore#coreonorphaned) event.
 
@@ -188,7 +188,7 @@ await blind.addCore(core, blindPeers, { priority: 1 })
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L137)
 
-Same as `addCore()`, but returns at once and doesn't report failures.
+Same as `addCore()`, but returns at once. A failure, such as a closed core or a key passed as a string, is dropped without a trace. A programming error is not: a `TypeError` or an assertion, for example from a 2.x-style call with no `blindPeers`, is rethrown as an uncaught exception and ends the process.
 
 - Returns: `void`
 
@@ -217,7 +217,7 @@ await blind.addAutobase(base, blindPeers)
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L163)
 
-Same as `addAutobase()`, but returns at once and doesn't report failures.
+Same as `addAutobase()`, but returns at once. Failures are dropped and programming errors are rethrown, as for [`addCoreBackground()`](#blindaddcorebackgroundcore-blindpeers-opts).
 
 - Returns: `void`
 
@@ -246,7 +246,7 @@ await blind.addAutobee(bee, blindPeers)
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L189)
 
-Same as `addAutobee()`, but returns at once and doesn't report failures. Added in 3.0.0.
+Same as `addAutobee()`, but returns at once. Failures are dropped and programming errors are rethrown, as for [`addCoreBackground()`](#blindaddcorebackgroundcore-blindpeers-opts). Added in 3.0.0.
 
 - Returns: `void`
 
@@ -265,7 +265,7 @@ Ask a blind peer to build a `blind-push` notification for a block of `core` and 
 | `opts` | [`SendNotificationOptions`](#sendnotificationoptions) | Notification options. |
 
 - Returns: [`Promise<{ length: number }>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once a blind peer has handled the request and answered. `length` is the blind peer's core length when it built the notification proof. That is the length the receiver's core has once it applies the notification. Save it and pass it as `upgrade: { start: 0, length }` on the next notification. `length` is `0` when no usable length is available: the blind peer has no push gateway, it is older than 3.20.0, or the client or the core closed during the call.
-- Throws: [`NOTIFICATION_RATE_LIMITED`](#errors) if the call can't get a rate-limit token within [`notificationRateLimit.timeout`](#blindpeeringoptions). [`NOTIFICATION_FAILED`](#errors) if none of the blind peers handled the request. Its `cause` is an `AggregateError` whose `errors` array holds each blind peer's failure, such as `CONNECT_TIMEOUT` or an error the blind peer reported, like [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors).
+- Throws: [`NOTIFICATION_RATE_LIMITED`](#errors) if the call can't get a rate-limit token within [`notificationRateLimit.timeout`](#blindpeeringoptions). `BUCKET_RATE_LIMITER_DESTROYED` if the client closes while the call waits for a token, or closed before the call. [`NOTIFICATION_FAILED`](#errors) if none of the blind peers handled the request. Its `cause` is an `AggregateError` whose `errors` array holds each blind peer's failure, such as `CONNECT_TIMEOUT` or an error the blind peer reported, like [`UNKNOWN_CORE`](/p2p/reference/helpers/blind-peer#errors).
 
 The client tries the blind peers one at a time until one handles the request: the connected ones first, then the others, each group in random order. It waits up to 5 seconds for each connection and moves on to the next blind peer when one fails. A blind peer the call had to connect to is disconnected again once it has been idle for a few [`gcWait`](#blindpeeringoptions) checks. The call is rate limited by [`notificationRateLimit`](#blindpeeringoptions).
 
@@ -280,7 +280,7 @@ if (length > 0) upgrade = { start: 0, length } // for the next notification
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.2.0/index.js#L260)
 
-Same as `sendNotification()`, but returns at once and doesn't report failures or the `length`.
+Same as `sendNotification()`, but returns at once and doesn't report the `length`. Failures are dropped and programming errors are rethrown, as for [`addCoreBackground()`](#blindaddcorebackgroundcore-blindpeers-opts).
 
 - Returns: `void`
 
@@ -294,7 +294,7 @@ An optional helper for spreading registrations over a pool of blind peers. It pi
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `target` | `Buffer` | The key to measure XOR distance to, such as `core.key`. Using each core's own key spreads cores over the pool. |
+| `target` | `Buffer` | The 32-byte key to measure XOR distance to, such as `core.key`. Using each core's own key spreads cores over the pool. Any other length throws. |
 | `blindPeers` | `Array<{ key, group }>` | The pool. `key` is a [blind peer address](#blind-peer-addresses). `group` is optional and says where the blind peer is hosted. |
 | `n` | `number` | How many blind peers to pick. |
 
@@ -322,7 +322,7 @@ Options for the [`BlindPeering`](#new-blindpeeringdht-store-opts) constructor.
 | `notificationRateLimit` | `{ capacity, interval, timeout }` | `{ capacity: 10, interval: 1000, timeout: 10000 }` | Limit on `sendNotification()`: bursts of up to `capacity` calls, then one more call every `interval` milliseconds. A call waits at most `timeout` milliseconds for its turn. Pass `null` to turn the limit off. |
 | `gcWait` | `number` | `2000` | Milliseconds between checks for idle blind-peer connections. A connection closes once nothing registered through it is still open, no notification is pending on it, and uploads to it have been quiet for 3 checks. |
 | `maxBatchMin` | `number` | `3` | How many writer cores an autobase request includes before the client starts sampling. Static cores, and cores whose first block no peer has acknowledged, are always included. |
-| `maxBatchMax` | `number` | `9` | The most writer cores the client adds by sampling to an autobase request. It samples at random, and prefers cores that no peer has fully acknowledged. |
+| `maxBatchMax` | `number` | `9` | Sampling stops once an autobase's writer request holds this many cores, counting the cores already included. So with the defaults the request holds at most 9 writer cores, unless more than 9 are always included. It samples at random, and prefers cores that no peer has fully acknowledged. |
 | `batchIdleWait` | `number` | `2000` | Milliseconds after the last newly found writer before the follow-up autobase request goes out. For an Autobee, the wait before it lists its cores again after a static writer or an anchor appears. |
 | `batchMaxWait` | `number` | `10000` | Most milliseconds the follow-up autobase request waits. |
 | `backoffResetWait` | `number` | `10000` | Milliseconds a connection has to stay up before its reconnect backoff resets. The backoff grows from 0 to 60 seconds. |
@@ -372,17 +372,22 @@ The client's own errors are `BlindPeeringError` instances. `err.code` holds the 
 | `CONNECT_TIMEOUT` | A blind peer wasn't connected within 5 seconds during `sendNotification()`. It appears in the `NOTIFICATION_FAILED` cause. |
 | `NOT_CONNECTED` | A blind peer couldn't be connected during `sendNotification()`. It appears in the `NOTIFICATION_FAILED` cause. |
 
+A `sendNotification()` that waits for its rate-limit turn while the client closes, or that runs after `close()`, rejects with `BUCKET_RATE_LIMITER_DESTROYED`. That error comes from the `bucket-rate-limit` module, not `BlindPeeringError`, but it also carries the code in `err.code`.
+
 ## Upgrading from 2.x
 
 blind-peering 3.0.0 moves the choice of blind peers from the client to each call. To move an app from 2.x:
 
 - Drop the `blindPeers` and `keys` constructor options, and the `setBlindPeers()`, `setKeys()` and `bump()` calls. Keep the blind peer keys in your app and pass them as the second argument of `addCore()`, `addAutobase()`, `addAutobee()` and `sendNotification()`.
 - Pass the keys as buffers. 2.x also took hex and z32 strings; decode those with `hypercore-id-encoding`.
-- Replace the `target` and `pick` options with [`BlindPeering.pick(target, pool, n)`](#blindpeeringpicktarget-blindpeers-n), which picks the same way and keeps the `group` spreading. The `announce` option is gone.
+- Keep 2.x's choice of blind peers. 2.x didn't register with every configured blind peer: each call picked the `pick` closest to a target, 2 by default, measured against `core.key` for a core or a notification and against `wakeupCapability.key` for an autobase. 3.x registers with every blind peer you pass. To keep each core on the same blind peers, pass [`BlindPeering.pick(target, pool, n)`](#blindpeeringpicktarget-blindpeers-n) with those targets and `n = 2`, or your old `pick`, as in the example below. It picks the same way and keeps the `group` spreading. An autobase moved to other blind peers has to be downloaded by them again.
+- Drop the `target`, `pick` and `announce` options. A 3.x client can't ask a blind peer to announce a core.
+- Update every call. A 2.x-style call that leaves out `blindPeers`, or passes the options object in its place, throws a `TypeError`. Through the `…Background()` variants that error is rethrown as an uncaught exception and ends the process. `addAutobase()` with an Autobee throws as well.
 - Register an Autobee with [`addAutobee()`](#await-blindaddautobeebee-blindpeers-opts) instead of `addAutobase()`.
 - Handle rejections. In 2.x, `addCore()` and `addAutobase()` resolved without registering when the core or the client closed, and resolved at once while the client was suspended. In 3.x they reject with [`CORE_CLOSED`](#errors), `AUTOBASE_CLOSED` or `BLIND_PEERING_CLOSED`, and stay pending while suspended. They resolve once the blind peers accept the registration, not when the connection opens.
 - Catch `NOTIFICATION_FAILED` from `sendNotification()` instead of an `AggregateError` with the message `No peers available`, and `NOTIFICATION_RATE_LIMITED` instead of `Timed out`.
 - The `blind.keys` property is gone. Use [`blind.getBlindPeer(address)`](#blindgetblindpeeraddress) to check a connection.
+- Check dashboards that use [`registerMetrics()`](#blindregistermetricspromclient). It isn't in 3.0.0 or 3.1.0, so move from 2.16.0 straight to 3.2.0 or later. `blind_peering_add_core` and `blind_peering_notifications_tx` keep their names but count differently. 2.x counted `addCore` again each time a registered core grew, and counted a notification once its blind peer answered. 3.x counts one registration per core per blind peer, and counts a notification when it is sent.
 
 ```js
 // 2.x
@@ -392,6 +397,11 @@ await blind.addCore(core)
 // 3.x
 const blind = new BlindPeering(swarm.dht, store)
 await blind.addCore(core, [IdEnc.decode(z32Key)])
+
+// 3.x, keeping 2.x's choice from a larger pool
+const pool = z32Keys.map((key) => ({ key: IdEnc.decode(key) }))
+await blind.addCore(core, BlindPeering.pick(core.key, pool, 2))
+await blind.addAutobase(base, BlindPeering.pick(base.wakeupCapability.key, pool, 2))
 ```
 
 ## See also
