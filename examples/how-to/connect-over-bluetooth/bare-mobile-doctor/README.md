@@ -29,8 +29,8 @@ until upstream moves to `bare-link` 5:
   `android` presets.
 - `package.json` depends on `bare-link` `^5.0.0` instead of `^4.0.1`. Its `dev:*`, `build:*` and
   `native:*` scripts are upstream's: they call `bark` for the native app under `native/`, which
-  this snapshot does not vendor, so they were not tried here. Its `imports` map (`#modules`) also
-  points into `native/`.
+  this snapshot does not vendor, so they were not tried here. Its `imports` map (`#modules`) is also
+  upstream's and points into `native/`.
 
 This is a partial, documentation-only snapshot, so it is not runnable on its own: the rest of the
 app (other screens, assets, native projects) stays upstream. It needs two physical phones and a
