@@ -13,7 +13,7 @@ import { Steps, Step } from 'fumadocs-ui/components/steps'
 Under the hood, `pear make` runs [`pear-make`](https://github.com/holepunchto/pear-make), a separate Pear CLI app that calls [`bare-build`](/bare/how-to/run-on-native/bundle-a-bare-app#standalone-executable-with-bare-build) in standalone mode (see the [`pear-make` reference](/pear/reference/pear/pear-make) for its flags and output). It builds the executable and nothing else. To ship it over the air, you still assemble a deployment directory and stage it (see [Where to go next](#where-to-go-next)). For an Electron desktop app, follow [Build desktop distributables](/pear/how-to/operate-an-app/build-and-package/build-desktop-distributables) instead.
 
 <Callout type="info">
-Requires **Pear 3.7.0 or newer**—run [`pear versions`](/pear/reference/pear/cli#pear-versions) to check what you're on. Not available on 3.6.x or earlier. The output paths in this guide are the ones from **Pear 3.8.0**, which writes each executable into a `by-arch/<host>/app/` folder under `--path`. On 3.7.0 the file lands directly in `--path`; see [On Pear 3.7.0](#on-pear-370).
+Requires **Pear 3.7.0 or newer**—run [`pear versions`](/pear/reference/pear/cli#pear-versions) to check what you're on. Not available on 3.6.x or earlier. The output paths in this guide are the ones from **Pear 3.8.0**, which writes each executable into a `by-arch/<host>/app/` folder under `--path`. On 3.7.0 the file lands directly in `--path`; see [On Pear 3.7.0](#on-pear-370). Pear 3.9.0, which is not released yet, changes how `pear make` works; see [On Pear 3.9.0](#on-pear-390).
 </Callout>
 
 <include>../../../../_snippets/_install-pear-cli-callout.mdx</include>
@@ -180,6 +180,26 @@ Native addons cross-build too. `bare-build` bundles the prebuild for the target 
 ## On Pear 3.7.0
 
 Pear 3.7.0 passes `--path` to `pear-make` unchanged, so the executable is written straight into that folder, and `--path out/make` gives `out/make/hello-cli`. To keep several hosts apart, give each its own `--path`, such as `out/make/linux-x64`, because the macOS and Linux builds share a filename and overwrite each other in one directory. Update to 3.8.0 for the `by-arch/` layout and the copied `package.json`, or move the files into `by-arch/<host>/app/` yourself before [`pear build`](/pear/reference/pear/cli#pear-build). Paths elsewhere in this guide, such as `./out/make/by-arch/darwin-arm64/app/hello-cli`, drop that part on 3.7.0.
+
+## On Pear 3.9.0
+
+{/* TODO(when 3.9.0 is tagged): written from the pear 3.9.0-rc.0 and pear-make v2.0.0 sources, not run. Run these steps on the tag, capture the output, then make this the main path of the guide and move the 3.8 steps into an "On Pear 3.8" section. */}
+
+Pear 3.9.0, which is not released yet, hands `pear make` to `pear-make` 2.0.0, a rewrite, and passes your arguments to it unchanged. The steps above change like this:
+
+- **Install.** The first `pear make` shows the `pear install` command for `pear://m897mcrjujjk9hbcs18qf8yz993wkyhguttoxu8fre1qtd9dy3uo` and asks `Confirm [y/N]`. Pass `-y` to install without asking. A `pear-make` 1.1.0 from an earlier Pear is replaced without asking. `--install` and `--no-install` are gone.
+- **Build.** Run `pear make` with no arguments. `pear-make` derives one executable from the `bin` field, named after `name` in `package.json`, and writes it to `out/make/<host>/hello-cli`, such as `out/make/darwin-arm64/hello-cli`. There is no entry argument, `--name`, or `--path`. To build another file or give the output another name, declare the build in `pear.json`, as `{"make": {"builds": [{"name": "hello-cli", "entry": "src/cli.js", "format": "executable"}]}}` (a declared build without `format` is an app, which needs an `identifier`), and set `make.out` to write somewhere other than `out`.
+- **Other hosts.** Pass `--host` once per host in a single run, such as `pear make --host linux-x64 --host win32-x64`. Each host gets its own folder under `out/make/`, so nothing collides.
+- **Deployment folder.** Run `pear make release` to copy the builds into `out/release/by-arch/<host>/app/`, with the project's `package.json` beside them (and its `pear.json`, if it has one), then stage that folder with `pear stage <link> out/release`. There is no need for [`pear build`](/pear/reference/pear/cli#pear-build).
+- **CI.** Run `pear make -y`. Without a terminal and without `-y`, a missing `pear-make` fails the run with `The pear-make CLI was not found. Install it with: pear install <link>`. Under `--json` each object is on a line of its own and the run ends with a `final` object, after any `install` objects from installing `pear-make`. Check the exit status.
+
+```sh skip="needs-pear-3.9"
+pear make -y --host linux-x64 --host darwin-arm64
+pear make release --host linux-x64 --host darwin-arm64
+pear stage pear://<key> out/release
+```
+
+See [`pear make`](/pear/reference/pear/cli#pear-make) and [pear-make 2.0.0](/pear/reference/pear/pear-make#pear-make-200) for the configuration and the output.
 
 ## Run it in CI or a script
 
