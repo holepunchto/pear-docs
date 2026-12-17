@@ -7,7 +7,7 @@
 //   tsx scripts/ref-verify/inventory.ts --init   # add missing entries, drop stale ones
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { CONTENT_DIR, getFiles } from '../helpers';
 import { frontmatter } from './documented';
 import type { Level } from './findings';
@@ -85,7 +85,9 @@ const P2P_UPSTREAM: Record<string, { package: string; repo: string }> = {
 };
 
 function newEntry(page: string): PageEntry {
-  const slug = basename(page, '.mdx');
+  const file = basename(page, '.mdx');
+  // a frozen major page, <name>/v<N>.mdx, documents <name>
+  const slug = /^v\d+$/.test(file) ? basename(dirname(page)) : file;
   const cls = classify(page, isPinned(page));
   const entry: PageEntry = { page, class: cls, kind: kindOf(page) };
   if (cls === 'A' || cls === 'C') Object.assign(entry, { package: slug, repo: `holepunchto/${slug}` });

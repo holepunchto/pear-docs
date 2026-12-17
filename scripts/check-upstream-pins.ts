@@ -165,6 +165,36 @@ async function npmLatest(pkg: string): Promise<string | null> {
   return out;
 }
 
+/**
+ * A page at `<name>/v<N>.mdx` freezes an older major (design doc §4): it is
+ * graded against the newest N.x release, so it never reports the major that
+ * replaced it.
+ */
+function frozenMajor(page: string): number | null {
+  const m = page.match(/\/v(\d+)\.mdx?$/);
+  return m ? Number(m[1]) : null;
+}
+
+async function npmLatestInMajor(pkg: string, major: number): Promise<string | null> {
+  const cacheKey = `${pkg}@${major}`;
+  if (semverCache.has(cacheKey)) return semverCache.get(cacheKey)!;
+  let out: string | null = null;
+  try {
+    const { stdout } = await exec(
+      'npm',
+      ['view', `${pkg}@>=${major}.0.0 <${major + 1}.0.0`, 'version', '--json'],
+      { timeout: 60_000 },
+    );
+    const parsed: string | string[] = JSON.parse(stdout);
+    const versions = (Array.isArray(parsed) ? parsed : [parsed]).filter((v) => !v.includes('-'));
+    out = versions.sort(compare).at(-1) ?? null;
+  } catch {
+    out = null;
+  }
+  semverCache.set(cacheKey, out);
+  return out;
+}
+
 function parts(v: string): [number, number, number] {
   const core = v.split('-')[0];
   const [a = '0', b = '0', c = '0'] = core.split('.');
@@ -275,7 +305,16 @@ async function main() {
       continue;
     }
 
-    const latest = await npmLatest(pkg);
+    const major = frozenMajor(page);
+    if (major !== null && parts(pinned)[0] !== major) {
+      rows.push({
+        page, pkg, pinned, latest: null, source,
+        severity: 'action',
+        note: `frozen ${major}.x page pins ${pinned}: pin the ${major}.x release it documents`,
+      });
+      continue;
+    }
+    const latest = major === null ? await npmLatest(pkg) : await npmLatestInMajor(pkg, major);
     if (!latest) {
       rows.push({
         page, pkg, pinned, latest: null, source,
@@ -285,7 +324,9 @@ async function main() {
       continue;
     }
 
-    const { severity, note } = grade(pinned, latest);
+    const graded = grade(pinned, latest);
+    const severity = graded.severity;
+    const note = major === null ? graded.note : [`frozen ${major}.x page`, graded.note].filter(Boolean).join(': ');
     rows.push({ page, pkg, pinned, latest, source, severity, note });
   }
 

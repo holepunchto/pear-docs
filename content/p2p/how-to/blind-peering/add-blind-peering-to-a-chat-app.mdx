@@ -10,7 +10,7 @@ schemaType: TechArticle
 
 import { Steps, Step } from 'fumadocs-ui/components/steps'
 
-This guide shows you how to **layer [blind peering](/p2p/explanation/blind-peering) on top of [`pear-chat`](https://github.com/holepunchto/pear-docs/tree/preview/examples/getting-started/pear-chat)** so the room stays reachable even when none of its writers are connected. The reference implementation is [`pear-chat-blind-peering`](https://github.com/holepunchto/pear-docs/tree/preview/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app).
+This guide shows you how to **layer [blind peering](/p2p/explanation/blind-peering) on top of [`pear-chat`](https://github.com/holepunchto/pear-docs/tree/published/examples/getting-started/pear-chat)** so the room stays reachable even when none of its writers are connected. The reference implementation is [`pear-chat-blind-peering`](https://github.com/holepunchto/pear-docs/tree/published/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app).
 
 <include>../../../_snippets/_pear-end-portability-callout.mdx</include>
 
@@ -27,9 +27,9 @@ This guide shows you how to **layer [blind peering](/p2p/explanation/blind-peeri
 
 | Layer | Change |
 | --- | --- |
-| Dependencies | Add [`blind-peering`](https://www.npmjs.com/package/blind-peering). |
+| Dependencies | Add [`blind-peering`](https://www.npmjs.com/package/blind-peering) and [`hypercore-id-encoding`](https://www.npmjs.com/package/hypercore-id-encoding). |
 | Worker entrypoint | Declare a `--blind-peer-key` flag in `workers/index.js` so the keys reach the worker. |
-| Worker | Instantiate a `BlindPeering` client against the swarm, point it at one or more blind-peer public keys, register the room's [Autobase](/p2p/reference/building-blocks/autobase), and tear it down before the room. |
+| Worker | Decode the blind-peer keys, instantiate a `BlindPeering` client against the swarm, register the room's [Autobase](/p2p/reference/building-blocks/autobase) with those blind peers, and tear the client down before the room. |
 | Renderer | Optional: surface the configured blind-peer keys, or let users supply their own. |
 
 Everything else—`electron/`, `spec/`, the vanilla `renderer/`, the forge config, the build assets—stays as in the getting-started chat app.
@@ -40,11 +40,13 @@ Everything else—`electron/`, `spec/`, the vanilla `renderer/`, the forge confi
 
 <Step>
 
-### Add the dependency
+### Add the dependencies
 
 ```bash skip="desktop-gui"
-npm install blind-peering
+npm install blind-peering hypercore-id-encoding
 ```
+
+The example uses blind-peering 3.x, which takes the blind peers with each call. For an app still on 2.x, see [Upgrading from 2.x](/p2p/reference/helpers/blind-peering#upgrading-from-2x).
 
 </Step>
 
@@ -71,11 +73,13 @@ The worker only sees the flags `workers/index.js` declares with [`paparam`](http
 
 ### Wire a `BlindPeering` into `WorkerTask`
 
-In `workers/worker-task.js`, instantiate [`BlindPeering`](https://www.npmjs.com/package/blind-peering) against the swarm and a [Corestore](/p2p/reference/helpers/corestore) namespace, pointing it at the public keys of the blind peers you want to mirror to (L23–L25, reading the keys collected from `opts.blindPeerKey` at L15). Register the room's Autobase once it is open (L36). Close it **before** the room so its connections release cleanly (L55):
+In `workers/worker-task.js`, decode the keys collected from `opts.blindPeerKey` into buffers with `hypercore-id-encoding` (L16), because the client takes blind peer keys as buffers and the command line gives z32 or hex strings. A malformed key throws `Invalid Hypercore key` here, before the worker opens anything. Instantiate [`BlindPeering`](/p2p/reference/helpers/blind-peering) against the swarm and a [Corestore](/p2p/reference/helpers/corestore) namespace (L24). Once the room is open, register its Autobase with those blind peers (L35). Close the client **before** the room so its connections release cleanly (L54):
 
-```js file=<rootDir>/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app/workers/worker-task.js title="workers/worker-task.js" lineNumbers {1,15,23-25,36,55} skip="example-import"
+```js file=<rootDir>/examples/how-to/blind-peering/add-blind-peering-to-a-chat-app/workers/worker-task.js title="workers/worker-task.js" lineNumbers {1,5,16,24,35,54} skip="example-import"
 ```
 The blind peers replicate and seed the room's encrypted [Autobase](/p2p/reference/building-blocks/autobase) without holding its read key. Point the client at blind-peer keys you run yourself (the [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) server prints `Listening at <key>` on startup) or shared ones.
+
+The worker registers with [`addAutobaseBackground()`](/p2p/reference/helpers/blind-peering#blindaddautobasebackgroundbase-blindpeers-opts) rather than awaiting `addAutobase()`. The awaited call resolves only once every blind peer has accepted the room, and stays pending while one is unreachable, which would hold back the room and its invite. With no `--blind-peer-key`, the list is empty and nothing is registered.
 
 <Callout type="info">
 See [Blind peering](/p2p/explanation/blind-peering) for the threat model (a blind peer replicates encrypted data but never holds the room encryption key).
@@ -86,7 +90,7 @@ See [Blind peering](/p2p/explanation/blind-peering) for the threat model (a blin
 
 ### Confirm the teardown order
 
-The order in `_close` matters (L54–L58): the room holds [`blind-pairing`](https://www.npmjs.com/package/blind-pairing) handles that depend on the swarm, and the blind-peering client holds its own connections to the blind peers. Always close the client first (L55), then the room, then the swarm, then the store (L56–L58).
+The order in `_close` matters (L53–L58): the room holds [`blind-pairing`](https://www.npmjs.com/package/blind-pairing) handles that depend on the swarm, and the blind-peering client holds its own connections to the blind peers. Always close the client first (L54), then the room, then the swarm, then the store (L55–L57). Closing the client also ends a registration that is still pending, so shutdown doesn't wait for an unreachable blind peer.
 
 </Step>
 
@@ -100,7 +104,7 @@ You need three processes:
 
 ### 1. Start a blind peer
 
-Run one with [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) (or point at a shared one you trust). On startup it logs a `Listening at <key>` line—copy that key, you pass it to both users as `--blind-peer-key`.
+Run one with [`blind-peer-cli`](https://github.com/holepunchto/blind-peer-cli) (or point at a shared one you trust). On startup it logs a `Listening at <key>` line—copy that key, you pass it to both users as `--blind-peer-key`. The worker accepts it in z32, as printed, or in hex.
 
 ```bash skip="blind-peer"
 npm install -g blind-peer-cli
@@ -116,6 +120,10 @@ Pass the blind-peer key so the room's [Autobase](/p2p/reference/building-blocks/
 npm run build
 npm start -- --storage /tmp/bp-user1 --name user1 --blind-peer-key <BLIND_PEER_KEY>
 ```
+
+<Callout type="warn">
+Use new `--storage` folders if you ran an earlier copy of this example. It now uses `hypercore-storage` 3.x, which upgrades a storage folder's format the first time it writes to it, and the earlier copy, on `hypercore-storage` 2.x, then refuses that folder with `Unsupported version: 2`.
+</Callout>
 
 ### 3. Start `user2` (joins the room)
 
