@@ -1,8 +1,8 @@
 # bare-bluetooth examples (documentation snapshot)
 
 `example/` is vendored from [holepunchto/bare-bluetooth](https://github.com/holepunchto/bare-bluetooth),
-branch **`main`**, at commit `face14d`
-([tree](https://github.com/holepunchto/bare-bluetooth/tree/face14d724877cdab86602e1a866ed52612814e6/example)).
+branch **`main`**, at commit `5825f3d`
+([tree](https://github.com/holepunchto/bare-bluetooth/tree/5825f3dcb1b2e258300b997616be7881ce6aba92/example)).
 The repository has no `LICENSE` file; its `package.json` declares Apache-2.0.
 
 `example/scan.js`, `example/l2cappong.js` and `example/gattpong.js` back the code imports in

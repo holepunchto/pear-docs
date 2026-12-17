@@ -15,22 +15,82 @@ A curated record of changes across Pear and its modules, newest first. Entries a
 
 Pear 3.9.0 is not released yet. So far its one documented change is [`pear seed --tail`](/pear/reference/pear/cli#pear-seed), an opt-in flag that seeds less than the full history. Nothing about [`pear seed`](/pear/reference/pear/cli#pear-seed) without the flag changes.
 
-{/* TODO(when 3.9.0 is tagged): this entry covers holepunchto/pear main at 3.9.0-rc.0 (#1284), written from source and not run against a 3.9.0 build. Upstream had no v3.9.0 tag and no CHANGELOG entry for it when this was drafted. Re-diff v3.8.0..v3.9.0, re-read the CHANGELOG, make 3.9 the stable doc-state in src/lib/docs-versions.ts, and replace "Unreleased" with the ship date once the production channel serves pear@3.9.0. */}
+{/* TODO(when 3.9.0 is tagged): this entry covers holepunchto/pear main at 3.9.0-rc.0 (#1284), written from source and not run against a 3.9.0 build. Upstream had no v3.9.0 tag and no CHANGELOG entry for it when this was drafted. Re-diff v3.8.0..v3.9.0, re-read the CHANGELOG, make 3.9 the stable doc-state in src/lib/docs-versions.ts, and replace "Unreleased" with the ship date once the production channel serves pear@3.9.0. Also on main and not documented yet, as of 2026-12-14: #1272 (`pear seed` exits with status 1 when its swarm announcement stops), #1286 (`pear provision` mirrors with dedup), and pear-install 2.2.0 in the lockfile (`pear install --to` creates the folder). */}
 
 ### pear (CLI) — v3.9.0
 
 - Added: [`pear seed --tail`](/pear/reference/pear/cli#pear-seed) seeds only what the link names: `pear://<key>` the latest version, following updates, `pear://<key>/some/path` only that path, and a verlink exactly that version. It is refused together with `--until-sync` or `--blind-peer`, which need the full history.
 
+## 2026-12-16 — pear-install v2.3.2
+
+### pear-install — v2.3.2, v2.3.1, v2.3.0
+
+{/* Source: v2.3.0 (5f16f6b, 2026-12-15, holepunchto/pear-install#53), v2.3.1 (39b9bf6, 2026-12-16, #56), and v2.3.2 (92a7e2c, 2026-12-16, #54: notice.js, cmd.js, index.js). The GitHub releases have no notes. Pear 3.8.0 and 3.8.1 lock 2.1.0, and Pear main at 3.9.0-rc.0 (f68bc7a) locks 2.3.2. On 2026-12-17 v2.3.2 was run from source on Node (macOS arm64, local hyperdht testnet, through the paparam runner in the repo's test/helper.js): `--force` and `-f` parse and the install still fails with ERR_EXISTS and leaves the file, because cmd.js runner() never reads the flag; `force: true` on `Install` overwrites; the notice text and its place after `Installing...`; a prompt without a terminal (exit code 1, nothing written); a confirmed prompt with InstallCmd.confirm stubbed to yes (installs, exit code stays 1, because the first pass's `final` set it and nothing resets it); `--yes`; and ERR_INVALID_MANIFEST for a prompt with no text. After a yes, runner() installs from the same link again, not from a verlink. The Windows move-aside of v2.3.1 was read from source and its test and not run. The v2.3.2 README lists a `confirm` option and a `confirmation` event, which the v2.3.2 code doesn't have. */}
+
+`npx pear-install` has these changes, except that its `--force` flag has no effect yet. Pear 3.8.0 and 3.8.1 ship `pear-install` v2.1.0, so [`pear install`](/pear/reference/pear/cli#pear-install) has none of them. Pear 3.9.0, not released yet, bundles v2.3.2.
+
+- Added (v2.3.0): the `Install` class takes a `force` option. With `force: true` it installs over an existing copy, which an install otherwise refuses with `ERR_EXISTS` and `Refusing to overwrite existing:` (`Already installed:` on Windows). The message now ends `To reinstall: --force, or manually remove then rerun command`. `npx pear-install` lists `--force|-f` in its help and accepts it, but through v2.3.2 it doesn't pass the flag on, so `npx pear-install --force` still refuses and exits with code 1. Remove the old copy first, or call `Install` with `force: true`.
+- Fixed (v2.3.1): on Windows, a forced install replaces an executable that is running. Windows won't rename a file over a running executable, so the install first renames the old file next to itself, to `<name>.onto.<fork>.<length>.<id>.<random><ext>`, moves the new one in, and then deletes the old one. If the old file is still locked, it stays behind under that name. If the move fails, the old file is put back. MSIX packages go through Windows' package manager and are not affected.
+- Added (v2.3.2): before it writes anything, an install shows a notice built from the app's `package.json`: the `productName` or `name`, then `Publisher:` from `author`, `License:` from `license` (`not declared` when there is none), `Docs:` from `homepage`, `Terms:` from `pear.terms.url`, and, after a blank line, `pear.disclaimer.text`. When `pear.terms.url` is set and `pear.terms.inApp` is `true`, it adds `You will be asked to accept the Terms of Service when you first open the app.` An app that sets none of `author`, `license`, `homepage`, `pear.terms.url`, or `pear.disclaimer.text` gets the link alone. The `Install` class emits the notice as a `notice` event, `{ text, prompt }`. `npx pear-install` prints it after `Installing... <link>`, and under `--json` it is a `notice` object.
+- Added (v2.3.2): an app can ask for consent before it installs. When `pear.disclaimer.prompt` is `true`, an install without the `yes` option stops after the notice and writes nothing. Its `final` is `{ success: false, confirmationRequired: true, message: 'Install requires confirmation. Pass --yes to continue.' }`. `npx pear-install --yes` installs without asking and still prints the notice. Without `--yes`, in a terminal, it prints that message, asks `Continue to install? (y/N)`, and installs on `y` or `yes`, but the exit code stays 1 even when that install succeeds. With `--json`, or when stdin or stdout is not a terminal, the run ends at the message with exit code 1. A `pear.disclaimer.prompt` that is not a boolean, or that is `true` without `pear.disclaimer.text`, fails the install with `ERR_INVALID_MANIFEST`. The README also lists a `confirm` option and a `confirmation` event, which v2.3.2 does not have. The prompt is `InstallCmd.confirm()` in `pear-install/cmd`, which only the command-line runner calls.
+- Changed (v2.3.2): a successful install ends with `Installed.`, where it printed `Installed`. A failed install prints its error and no longer a `Failed` line after it.
+
+## 2026-12-14 — Pear 3.8.1
+
+Pear 3.8.1 is a patch release on top of Pear 3.8.0. Its one change is a newer Hypercore, v11.42.0, up from v11.40.5. No command, flag, or output changes, so upgrading from 3.8.0 needs no migration, and everything documented for 3.8.0 applies to 3.8.1.
+
+{/* This entry covers the v3.8.1 tag (3030dbb), which has 4 commits over v3.8.0: the hypercore bump (26715bf), its CHANGELOG entry, and the 3.8.1-rc.1 and 3.8.1 version bumps. The diff touches only CHANGELOG.md, package.json, and package-lock.json, and the lockfile changes no module but hypercore. The tag branches from v3.8.0, not from main, so none of main's commits after v3.8.0, such as holepunchto/pear#1272, #1273, #1283, #1284 and #1286, are in it. There is no v3.8.1 GitHub release. On 2026-12-16 the production channel served pear@3.8.1 (verlink length 108), and `pear versions` on it printed bare 1.37.1. */}
+
+### pear (CLI) — v3.8.1
+
+- Changed: Pear bundles Hypercore v11.42.0, up from v11.40.5, so the sidecar replicates drives with it for commands such as [`pear seed`](/pear/reference/pear/cli#pear-seed) and [`pear install`](/pear/reference/pear/cli#pear-install). It brings Hypercore's fix for a request leak, and hotswapping now swaps high-priority blocks eagerly. It also handles proofs signed at a later length and always requests blocks in small want batches. The CHANGELOG lists it as an internal dependency bump. See [P2P's release overview](/p2p/release-overview) for the Hypercore releases in between.
+
+<Callout type="info">
+Pear 3.8.1 changes no other bundled module, and its executable embeds the same Bare release as 3.8.0, v1.37.1. An application pins its own Hypercore in its `package.json`, so upgrading Pear does not change it in your app—upgrade that dependency directly to pick the changes up.
+</Callout>
+
+## 2026-12-14 — pear-mobile v4.4.1
+
+### pear-mobile — v4.4.1
+
+{/* Source: v4.4.1 (2853d27), holepunchto/pear-mobile#19. The GitHub release has no notes. */}
+
+- Fixed: the [minimum version check](/pear/reference/pear/mobile#the-minver-gate) runs once, in `pear-runtime-updater`, and `pear-mobile` relays its `minver-required` event on the instance. v4.4.0 ran its own check first, so a gated payload that landed between the two checks emitted the event on `pear.updater` only, and a `minver` that was not valid SemVer made `pear.updater` emit `error` and blocked the update. `pear-mobile` now requires `pear-runtime-updater` `^3.5.0` and always turns the check on, so `checkMinVersion` has no effect on mobile.
+
+## 2026-12-04 — pear-runtime-updater v3.5.0
+
+### pear-runtime-updater — v3.5.0
+
+{/* Source: v3.5.0 (0073ae0), holepunchto/pear-runtime-updater#45 and #46. The GitHub release has no notes. */}
+
+- **Breaking:** desktop apps get the check without a code change. `pear-runtime` v1.0.1 and later accept any `pear-runtime-updater` 3.x, so a fresh install or a lockfile update picks up v3.5.0. A desktop payload is gated only when it carries a `pear.json` with `updates.minver`, which [`pear build --config`](/pear/reference/pear/cli#pear-build) adds, including a build that also has mobile targets. A desktop install below the floor stops updating, and `pear-runtime` does not re-emit the event on `pear`, so an app that listens there hears nothing. Pass `checkMinVersion: false` to a desktop `PearRuntime`, or listen on `pear.updater`. See [Minimum version](/pear/reference/pear/runtime#minimum-version). On mobile, `pear-mobile` v4.4.0 ran its own check as well; v4.4.1 relays the updater's event instead.
+- Added: a [minimum version check](/pear/reference/pear/runtime#minimum-version) before each update. The updater reads `updates.minver` from the `/pear.json` of the drive version it is about to fetch. When the running `version` is lower, it skips that update without downloading the payload and emits `minver-required` with `{ minver, version }` on `pear.updater`. An update without a valid `minver` is not gated. Pass `version`: with the default `0.0.0-0`, a `minver` gates every update. The check is on by default. Set the new [`checkMinVersion`](/pear/reference/pear/runtime#options) option to `false` to turn it off.
+
+## 2026-12-03 — pear-install v2.2.0
+
+### pear-install — v2.2.0
+
+{/* Source: v2.2.0 (5f2b34b), holepunchto/pear-install#51. The GitHub release has no notes. Pear 3.8.0 and 3.8.1 lock 2.1.0. */}
+
+- Fixed: an install creates its destination folder and any missing parents, both `--to <dir>` and a default such as `~/Applications`. Earlier versions needed it to exist, except a binary's default folder. Otherwise a binary or Linux application install failed with `ENOENT`, and a macOS application install reported success but wrote nothing. `npx pear-install` has the fix from v2.2.0. Pear 3.8.0 and 3.8.1 ship v2.1.0, so [`pear install`](/pear/reference/pear/cli#pear-install) still needs an existing folder there.
+- Fixed: `msix-manager`, which a Windows application install loads, is a declared dependency. Earlier releases loaded it without declaring it, so a fresh `npx pear-install` did not have it. v2.2.0 also declares `ready-resource` and `which-runtime`, which earlier releases loaded through other dependencies.
+
+## 2026-12-02 — pear-mobile v4.4.0
+
+### pear-mobile — v4.4.0
+
+- Added: `pear.clearUpgradeDrive()` drops the cached blocks of past updates, as `pear-runtime` v1.4.0 does on desktop. See [Clearing cached updates](/pear/reference/pear/runtime#clearing-cached-updates).
+
 ## 2026-12-01 — Pear 3.8.0
 
-Pear 3.8.0 is a small release on top of Pear 3.7.0. [`pear make`](/pear/reference/pear/cli#pear-make) writes its executable into a `by-arch/<host>/app/` folder and a `package.json` beside it, the layout of a deployment directory, [`pear install`](/pear/reference/pear/cli#pear-install) runs in the sidecar, and Windows keeps a new install's data in `%LOCALAPPDATA%\pear`. Two changes can break a script. A script that reads the executable at `--path/<name>` finds it a few folders deeper, and `pear install --dht-bootstrap` is accepted but no longer changes how the install finds peers. `pear install` also gains `--arch`. The Linux `libatomic` check at start-up is gone, and the executable embeds Bare v1.37.1.
+Pear 3.8.0 is a small release on top of Pear 3.7.0. [`pear make`](/pear/reference/pear/cli#pear-make) writes its executable into a `by-arch/<host>/app/` folder and a `package.json` beside it, the layout of a deployment directory, [`pear install`](/pear/reference/pear/cli#pear-install) runs in the sidecar, and Windows keeps a new install's data in `%LOCALAPPDATA%\pear`. Two changes can break a script. A script that reads the executable at `--path/<name>` finds it a few folders deeper, and `pear install --dht-bootstrap` no longer changes how the install finds peers when a sidecar is already running. `pear install` also gains `--arch`. The Linux `libatomic` check at start-up is gone, and the executable embeds Bare v1.37.1.
 
-{/* This entry covers the v3.8.0 tag (95bd98d), which has 18 commits over v3.7.0, including holepunchto/pear#1264 to #1271 and #1274 to #1278. The v3.8.0 GitHub release was published 2026-12-01, and the production channel served pear@3.8.0 (verlink length 100) on 2026-12-03. The `pear make` layout, the copied `package.json`, a build with no `--path`, a second host under one `--path`, the unchanged `--json` stream, `pear stage --dry-run` on the output folder, and `pear dump --list` were run on 3.8.0 (macOS arm64) on 2026-12-03. The `pear install` changes, `--dht-bootstrap`, `pear make --install`, and the Windows data directory were read from the tag's source and not run. */}
+{/* This entry covers the v3.8.0 tag (95bd98d), which has 18 commits over v3.7.0, including holepunchto/pear#1264 to #1271 and #1274 to #1278. The v3.8.0 GitHub release was published 2026-12-01, and the production channel served pear@3.8.0 (verlink length 100) on 2026-12-03. The `pear make` layout, the copied `package.json`, a build with no `--path`, a second host under one `--path`, the unchanged `--json` stream, `pear stage --dry-run` on the output folder, and `pear dump --list` were run on 3.8.0 (macOS arm64) on 2026-12-03. The `pear install` changes, `--dht-bootstrap`, `pear make --install`, and the Windows data directory were read from the tag's source and not run. On 2026-12-16, `pear install --dht-bootstrap` was run on 3.8.1 (macOS arm64, local testnet, outbound network limited to loopback): with no sidecar running, the install started the sidecar on the testnet and installed, and with a sidecar already running on another bootstrap, the flag had no effect and the install timed out. cli.js tryboot() passes --dht-bootstrap to the sidecar it spawns, for any command. It matches the exact argument `--dht-bootstrap`, so the `--dht-bootstrap=<nodes>` form, which paparam 1.15.0 parses, does not reach the sidecar (read from the v3.8.1 source, not run). */}
 
 ### pear (CLI) — v3.8.0
 
 - **Breaking:** [`pear make`](/pear/reference/pear/cli#pear-make) writes the executable to `<path>/by-arch/<host>/app/<name>`, where it wrote `<path>/<name>`. `<host>` is the `--host` value or the platform and architecture of the machine, and `<path>` is `--path`, or the current directory when `--path` is left out. Pear passes the full path to `pear-make`, so the path `pear-make` prints is the new one. A script or CI step that reads `out/make/hello-cli` has to read `out/make/by-arch/<host>/app/hello-cli`. Unless `--path` is the project directory itself, Pear also writes the project's `package.json` to `<path>/package.json`, rewriting it on every run, so `<path>` holds a `package.json` and a `by-arch/` tree, and [`pear stage`](/pear/reference/pear/cli#pear-stage) takes it as it is. Several hosts can share one `--path`, one `by-arch/` folder each. See [Build a CLI executable with pear make](/pear/how-to/operate-an-app/build-and-package/build-a-cli-executable).
-- Changed: [`pear install`](/pear/reference/pear/cli#pear-install) runs in the sidecar, on its corestore and swarm, instead of starting a swarm and a temporary corestore of its own. The command no longer passes `--dht-bootstrap` on, so the flag is accepted without an error and has no effect on how the install finds peers. Pear 3.8.0 bundles [`pear-install` v2.1.0](#pear-install--v210-v200), which also installs the version a versioned link names.
+- Changed: [`pear install`](/pear/reference/pear/cli#pear-install) runs in the sidecar, on its corestore and swarm, instead of starting a swarm and a temporary corestore of its own. The install finds peers with the sidecar's DHT settings. `--dht-bootstrap` reaches the sidecar only when `pear install` is the command that starts it, so with a sidecar already running the flag is accepted without an error and has no effect on how the install finds peers. Pear 3.8.0 bundles [`pear-install` v2.1.0](#pear-install--v210-v200), which also installs the version a versioned link names.
 - Added: [`pear install --arch <arch>`](/pear/reference/pear/cli#pear-install) installs the build for another architecture on this operating system, such as `x64` or `arm64`. It comes with `pear-install` v1.6.0, which 3.7.0 did not ship.
 - Changed: the `<dir> is required` check of [`pear dump`](/pear/reference/pear/cli#pear-dump) accepts `--list` itself, where an earlier step set `<dir>` to `-` first. The CHANGELOG lists it as a fix for `<dir> is required` when `--list` is passed without `<dir>`. On 3.8.0 `pear dump --list <link>` prints the list with no `<dir>`.
 - Fixed: `pear make --install` honors `--json`, so the install's progress arrives as `{"cmd":"install","tag":…}` objects, one per line. In 3.7.0 it was plain text in the JSON stream.
@@ -53,7 +113,7 @@ Pear 3.8.0 also bundles newer Hypercore (v11.40.5), HyperDHT (v6.37.0), Corestor
 
 {/* pear-install v2.0.0 and v2.1.0. Pear 3.8.0 bundles 2.1.0 (package-lock.json at the v3.8.0 tag), and production served 3.8.0 on 2026-12-03. */}
 
-Pear 3.8.0 ships pear-install v2.1.0, and Pear 3.7.0 ships v1.5.0. From 3.8.0, [`pear install`](/pear/reference/pear/cli#pear-install) runs the install inside the sidecar and takes the sidecar's Corestore and Hyperswarm. `npx pear-install` runs v2.1.0 with its own.
+Pear 3.8.0 ships pear-install v2.1.0, and Pear 3.7.0 ships v1.5.0. From 3.8.0, [`pear install`](/pear/reference/pear/cli#pear-install) runs the install inside the sidecar and takes the sidecar's Corestore and Hyperswarm. `npx pear-install` v2.1.0 builds its own.
 
 - **Breaking:** the `Install` class no longer creates its own Corestore or Hyperswarm. `corestore` and `swarm` are required options, and the constructor throws `corestore is required` or `swarm is required` without them. The `bootstrap` option is now ignored, so configure DHT bootstrap nodes on the Hyperswarm you pass in. Wire the connections yourself with `swarm.on('connection', (c) => corestore.replicate(c))`, and before `install.ready()` join the link's discovery topic with `swarm.join(crypto.discoveryKey(drive.key), { server: false, client: true })`, where `crypto` is `hypercore-crypto` and `drive` comes from `plink.parse(link)` in `pear-link`. Without both, the install times out. Destroy the discovery session after the install. `install.close()` leaves the injected swarm and Corestore open. See the "Reusing a corestore and swarm" example in the [pear-install README](https://github.com/holepunchto/pear-install#reusing-a-corestore-and-swarm).
 - Changed: `npx pear-install` takes the same flags as before, including `--dht-bootstrap`, because it now builds the Corestore and Hyperswarm itself. With an invalid link, such as `pear://notakey`, it prints the error but no longer exits.
@@ -65,7 +125,7 @@ Pear 3.8.0 ships pear-install v2.1.0, and Pear 3.7.0 ships v1.5.0. From 3.8.0, [
 
 ### pear-runtime (Pear OTA) — v1.4.0
 
-- Added: `pear.clearUpgradeDrive()` clears cached upgrade content that accumulates across OTA updates. Desktop only for now: not in `pear-mobile` 4.3.0. See [Clearing cached updates](/pear/reference/pear/runtime#clearing-cached-updates).
+- Added: `pear.clearUpgradeDrive()` clears cached upgrade content that accumulates across OTA updates. Desktop only for now: not in `pear-mobile` 4.3.0 (`pear-mobile` 4.4.0 adds it). See [Clearing cached updates](/pear/reference/pear/runtime#clearing-cached-updates).
 
 ## 2026-11-12 — pear-install v1.6.0
 
