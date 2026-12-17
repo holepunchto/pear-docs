@@ -280,7 +280,7 @@ Wait until the core has at least one peer, then update. Rejects with `Timeout wa
 
 #### `await toDisk(opts)`
 
-Import from `gip-remote/git`. Write Git objects, refs, and `HEAD` into a repository's `.git` directory. Each file is written under a temporary name and renamed into place. Fewer than 100 objects are written loose, and 100 or more as one pack with no deltas, written as the objects arrive.
+Import from `gip-remote/git`. Write Git objects, refs, and `HEAD` into a repository's `.git` directory. Each file is written under a temporary name and renamed into place. Objects are written loose until there are 100 of them, until they would hold more than 4 MiB together, or until one arrives in chunks, as an object larger than 8 MiB does. From then on, all of them go into one pack with no deltas, written as the objects arrive.
 
 - `gitDir`: the git directory itself. It can be `repo/.git`, a bare repository, a linked worktree's git directory, or a `.git` file that points at one. Required.
 - `objects`: a non-empty array, iterable, or async iterable of `{ type, id, size, data }`, such as the result of [`getRefObjects()`](#await-remotegetrefobjectsoid-onload-opts) or the stream from [`refObjects()`](#for-await-const-obj-of-remoterefobjectsoid-opts). `oid` is read when there is no `id`, and an object can have `chunks` in place of `data`. An array can hold an object twice, but a stream must not repeat one. Required. An object whose hash isn't `id` throws `OID mismatch`.
@@ -306,7 +306,7 @@ On Node.js, an object with `chunks` is written into a pack that Git can't read: 
 Parse and serialize `git+pear://` URLs. A link that doesn't start with `git+pear:` is handled as a plain `pear://` link.
 
 - `GitPearLink.parse(link)` returns `{ protocol, origin, pathname, drive: { key, length, fork } }`, with `drive.key` a 32-byte buffer. For `git+pear://0.5.<key>/my-repo`, `drive.fork` is `0`, `drive.length` is `5`, and `pathname` is `/my-repo`. Without a `<fork>.<length>.` prefix, `drive.length` is `-1` and `drive.fork` is `null`.
-- `GitPearLink.serialize(parsed)` turns a parsed link back into a string.
+- `GitPearLink.serialize(parsed)` turns a parsed link back into a string. A parsed link without a prefix keeps `drive.length` as `-1`, which serializes as `git+pear://-1.<key>/my-repo`, so set `drive.length` to `null` first to get the unversioned link back.
 
 ### Git object helpers
 
