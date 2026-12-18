@@ -1,6 +1,6 @@
 ---
 title: "Troubleshoot multisig"
-description: "Fix multisig release problems: refused requests, interrupted commits, INCOMPATIBLE_SOURCE_AND_TARGET, TARGET_NOT_EMPTY, a link closed by a conflict, installs stuck on the old link, and lost write access."
+description: "Fix multisig release problems: refused requests, interrupted commits, INCOMPATIBLE_SOURCE_AND_TARGET, TARGET_CORE_TOO_BIG, TARGET_NOT_EMPTY, a link closed by a conflict, installs stuck on the old link, and lost write access."
 docType: how-to
 product: pear
 schemaType: TechArticle
@@ -36,9 +36,17 @@ If a rerun of a first commit fails with `TARGET_NOT_EMPTY`, check what the first
 pear info <multisig-link>
 ```
 
-If `App:` shows the release you are committing, the first run committed it. A machine with no copy of the multisig link treats the rerun as the first commit, and fails with `TARGET_NOT_EMPTY` once a peer that holds the link connects, as in [`TARGET_NOT_EMPTY` after the first commit](#target_not_empty-after-the-first-commit). `pear info` has now fetched a copy: run the commit again on that machine.
+If `App:` shows the release you are committing, the first run committed it. A machine with no copy of the multisig link treats the rerun as the first commit, and fails with `TARGET_NOT_EMPTY` once a peer that holds the link connects, as in [`TARGET_NOT_EMPTY` after the first commit](#target_not_empty-after-the-first-commit). `pear info` has now fetched a copy, so run the commit again on that machine once at least two other machines seed the multisig link and hold all of it. With a copy, the commit runs every check on the link, and with fewer than two remote peers on it, it fails with `TARGET_CORE_INSUFFICIENT_PEERS`.
 
-If `pear info` prints `[ Empty ]` on the machine that ran the first commit, the first run committed the blobs core but not the db core. On any other machine, `[ Empty ]` can also mean that `pear info` found no peer that holds the link, so check on the machine that ran the first commit. Running the commit again doesn't help, because Pear treats a commit as the first while the db core is empty, and a first commit refuses a target that already holds data. Don't look for a flag that forces it. What to do depends on whether any binary that carries this multisig link has shipped:
+If `pear info` prints `[ Empty ]` on the machine that ran the first commit, the first run committed the blobs core but not the db core. On any other machine, `[ Empty ]` can also mean that `pear info` found no peer that holds the link, so check on the machine that ran the first commit. Running the commit again there doesn't help, and neither does running it on a machine that connects to a peer that holds this partial link: Pear treats a commit as the first while the db core is empty, and a first commit refuses a target that already holds data. Don't look for a flag that forces it. Instead, finish the commit on a machine that has never held the multisig link:
+
+1. Stop every machine that holds the partial link: its seeders, the machine that ran the first commit, and any machine where a rerun failed with `TARGET_NOT_EMPTY`. On a Pear machine, run [`pear sidecar shutdown`](/pear/reference/pear/cli#pear-sidecar). Stopping `pear seed` isn't enough: a sidecar that holds the link can pass it to a peer it connects to for another link, such as the provision link. The commit still needs the provision link seeded, so if the machines you stop seed it, seed it first on two machines that don't hold the multisig link. Installed apps don't announce the multisig link, so the commit can't find them.
+2. On a machine that has never run `pear info`, `pear seed` or a commit on the multisig link, run the interrupted `pear multisig commit` again, with the same source link, request and responses. Don't commit a different release here: if its blobs core differs from the partial one, the two conflict and the link closes (see [Link closed by a conflicting commit](#link-closed-by-a-conflicting-commit)).
+3. When the commit prints `Committed` and waits at `Waiting for remote seeders`, start the multisig link's seeders again. The commit finishes once they hold the link. Machines that hold the partial link then take the rest of the release without a conflict, because the commit wrote the same blobs core.
+
+If the commit fails with `TARGET_NOT_EMPTY`, a machine that holds the partial link was still online, and this machine now holds it too. Stop it as in step 1, and run the commit on another machine that has never held the link.
+
+If the commit still can't finish, what to do depends on whether any binary that carries this multisig link has shipped:
 
 - **Nothing that carries it has shipped**, such as a [bridge release](/pear/how-to/operate-an-app/multisig/migrate-to-multisig) not yet published on the old link: move to a new multisig link.
   1. Change `namespace` in `pear.json`, and have every signer check it as in [Create the multisig config](/pear/how-to/operate-an-app/multisig/set-up-multisig#create-the-multisig-config). `pear multisig link` gives the new link.
@@ -46,7 +54,7 @@ If `pear info` prints `[ Empty ]` on the machine that ran the first commit, the 
   3. Seed the new multisig link in place of the abandoned one, then request, sign and commit as before. The commit waits at `Waiting for remote seeders` until remote peers hold the new link.
 - **Shipped binaries carry it:** don't change the config, because those installs follow this link. Stop and ask the Pear maintainers in [holepunchto/pear](https://github.com/holepunchto/pear/issues) before you try anything else.
 
-From the second commit onwards, a misuse can corrupt the production build. If `pear multisig commit` errors with `INCOMPATIBLE_SOURCE_AND_TARGET`, do not work around it—see below.
+From the second commit onwards, a misuse can corrupt the production build. If `pear multisig commit` errors with `INCOMPATIBLE_SOURCE_AND_TARGET` or `TARGET_CORE_TOO_BIG`, do not work around it—see below.
 
 ## `INCOMPATIBLE_SOURCE_AND_TARGET`
 
@@ -68,6 +76,16 @@ pear provision <source-verlink> <touched-link> <production-multisig-link>
 pear multisig commit <touched-link> <signing request> [...responses]
 ```
 
+## `TARGET_CORE_TOO_BIG`
+
+`pear multisig verify` or `pear multisig commit` fails with:
+
+```text skip="sample-output"
+TARGET_CORE_TOO_BIG: The target core already has higher length than the source core. Committing this signing request will most likely corrupt your core
+```
+
+The multisig link, as this machine holds it, is already longer than the release you are committing, so the release was provisioned against an earlier state of the link. For example, a release provisioned against `pear://0.0.<key>` on a machine with no copy of the multisig link builds on the empty link, and once the link is longer than that release, a machine with a copy refuses it with this error. Treat it like `INCOMPATIBLE_SOURCE_AND_TARGET`: **never try to work around it.** Provision the release again onto a fresh link, on a machine whose copy of the multisig link is current, then prepare a new request against it, as in [`INCOMPATIBLE_SOURCE_AND_TARGET`](#incompatible_source_and_target).
+
 ## `TARGET_NOT_EMPTY` after the first commit
 
 On Pear 3.8.1 and earlier, a machine that has never committed to the multisig link and holds no copy of it treats every commit as the link's first. `pear multisig verify` and `pear multisig commit` then skip their checks on the multisig link. A first commit still refuses a target that already holds data, so when a peer that holds the link connects in time, they fail:
@@ -82,21 +100,25 @@ Nothing was committed. Don't look for a flag that forces it. Run `pear info` on 
 pear info <multisig-link>
 ```
 
-Then run `verify` again. With a copy of the link, it runs every check, including `INCOMPATIBLE_SOURCE_AND_TARGET`. If it passes, check the length on its `verlink:` line as in [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) before you sign or commit. If `pear info` prints `[ Empty ]`, that doesn't show the link has no release: on a machine that has never held the link, it also prints `[ Empty ]` when it finds no peer that holds it. Confirm that [the link is seeded](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#seed-the-link) and run it again before you run `verify`. If it still prints `[ Empty ]`, a first commit may have stopped partway: see [Interrupted or aborted commit](#interrupted-or-aborted-commit).
+Then run `verify` again. With a copy of the link, it runs every check, including `INCOMPATIBLE_SOURCE_AND_TARGET` and `TARGET_CORE_TOO_BIG`. If it passes, check the length on its `verlink:` line as in [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) before you sign or commit. If `pear info` prints `[ Empty ]`, that doesn't show the link has no release: on a machine that has never held the link, it also prints `[ Empty ]` when it finds no peer that holds it. Confirm that [the link is seeded](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#seed-the-link) and run it again before you run `verify`. If it still prints `[ Empty ]`, a first commit may have stopped partway: see [Interrupted or aborted commit](#interrupted-or-aborted-commit).
 
-If no peer that holds the link connects in time, `verify` prints `Request verified` even for a release that conflicts with the link, and `commit` writes it (see the next section). Run `pear info` first on every machine, every time, after the first commit.
+If no peer that holds the link connects in time, `verify` passes even for a release that conflicts with the link, and `commit` writes it (see the next section). Run `pear info` first on every machine, every time, after the first commit.
 
 ## Link closed by a conflicting commit
 
-If a commit wrote a release that conflicts with the multisig link, the link now has two histories, both signed by a quorum. Every peer that holds the earlier history, seeders and installed apps included, detects the conflict when it meets the other one and closes the link, so it stops taking releases from it. Hypercore logs a line like `[hypercore] conflict detected in <id>` and closes the link with this error:
+If a commit wrote a release that conflicts with the multisig link, the link now has two histories, both signed by a quorum. When peers that hold the two histories meet, each one detects the conflict and closes the link, whichever history it holds: seeders on both sides, and installed apps at their next peer lookup. A peer that has closed the link takes no more releases from it.
+
+Each process that closes the link prints a line like this on its standard output:
 
 ```text skip="sample-output"
-Two conflicting signatures exist for length N
+[hypercore] conflict detected in <id> (writable=false,quorum=<quorum>)
 ```
+
+`<id>` is the discovery key, in hex, of the link's db core or blobs core, not the link's key. A Pear sidecar shows the line only when it runs in a terminal with [`pear sidecar`](/pear/reference/pear/cli#pear-sidecar), and never writes it to `pear.log`. On a Pear machine, `pear seed <multisig-link>` shows the closed link instead: for a link that has releases, `Verlink:` reads `pear://0.0.<key>`, `Drive Length:` reads `0 [100%]` and `Network:` shows `[ Peers 0 ]`, while `App:` still shows the last release it read. `pear info <multisig-link>` on a machine with the earlier history shows that release and exits with `0`, so it can't show that the link is closed.
 
 This can't be repaired: both histories carry a valid quorum signature. Don't commit to the link again, and ask the Pear maintainers in [holepunchto/pear](https://github.com/holepunchto/pear/issues) before you try anything else.
 
-The cause is a `verify` and `commit` run on a machine with no copy of the multisig link, or a release provisioned against an out-of-date copy of it. To prevent it, follow [Prepare the request](/pear/how-to/operate-an-app/multisig/sign-with-multisig#prepare-the-request) and [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) for every release after the first.
+The cause is a `verify` and `commit` run on a machine with no copy of the multisig link while no peer that holds the link was reachable. That commit skips the checks that compare the release with the link, so it lets through a release provisioned against an out-of-date copy of the link, or against the empty `pear://0.0.<key>` link. On a machine with a current copy, `verify` refuses such a release with `INCOMPATIBLE_SOURCE_AND_TARGET` or `TARGET_CORE_TOO_BIG`. To prevent it, follow [Prepare the request](/pear/how-to/operate-an-app/multisig/sign-with-multisig#prepare-the-request) and [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) for every release after the first.
 
 ## Installed apps still follow the old link
 
