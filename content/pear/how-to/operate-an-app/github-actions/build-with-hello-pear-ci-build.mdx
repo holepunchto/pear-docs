@@ -12,7 +12,7 @@ schemaType: TechArticle
 
 [`hello-pear-ci-build`](https://github.com/holepunchto/hello-pear-ci-build) is a template repository of GitHub Actions builders for apps based on the [Hello Pear templates](/p2p/getting-started/from-a-template). Each builder checks out the app repository you name, resolves the branch, tag, or commit you give it to one commit, and builds every platform from that commit. You start a build from the **Actions** tab, or call a builder from a workflow in your app's repository.
 
-Use it when you want downloadable builds of a template-shaped app without writing a workflow per platform. For signed and notarized desktop builds, write your own workflow with [`make-pear-app`](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci) instead: the Electron builder doesn't sign. To stage a build to a `pear://` link on every push, use [`pear-ci`](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions).
+Use it when you want downloadable builds of a template-shaped app without writing a workflow per platform. The Bare and Electron builds are unsigned. For signed and notarized desktop builds, use a workflow built on [`make-pear-app`](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci) instead. To stage a build to a `pear://` link on every push, use [`pear-ci`](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions).
 
 <include>../../../../_snippets/_install-pear-cli-callout.mdx</include>
 
@@ -25,7 +25,7 @@ You need:
 3. A public `pear://` link for the app to update from. Create one with [`pear touch`](/pear/reference/pear/cli#pear-touch-flags) as in [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment#0-touch-and-seed).
 
 <Callout type="warn">
-The Electron and Mobile builders upload the app's checkout, `.git` directory included, as a run artifact named `<name>-source-<commit>-<attempt>`, so anyone who can read the builder's workflow runs can download that source. Build private app source only from a private copy of the builder.
+The Electron and Mobile builders upload the app's checkout, `.git` directory included, as a run artifact named `<name>-source-<commit>-<attempt>`, so anyone who can read the run can download that source. A build started from **Run workflow** runs in the builder repository: build private app source that way only from a private copy of the builder. A build your app [calls as a reusable workflow](#call-a-builder-from-your-app) runs in your app's repository, so its artifacts are as private as that repository.
 </Callout>
 
 ## Pick a builder
@@ -55,6 +55,8 @@ The builders check out the app with read-only access and build it against the re
 
 Each `<name>-<host>` artifact holds the standalone binary for one host. A raw Linux or macOS binary downloaded on its own loses its executable bit, so run `chmod +x` on it before you launch it.
 
+The binaries are unsigned: the builder runs each `make:<host>` script as it is, and `bare-build` signs only for iOS unless told to. For a release that other people install, build signed and notarized binaries instead. `hello-pear-bare` and `hello-pear-bare-tui` ship their own `Build` workflow ([`.github/workflows/build.yaml`](https://github.com/holepunchto/hello-pear-bare/blob/main/.github/workflows/build.yaml)). It builds the same binaries, has `make-pear-app` sign and notarize them, then packs them into a `by-arch.tar.gz`.
+
 `<name>-by-arch` holds `by-arch.tar.gz`, a [deployment directory](/pear/how-to/operate-an-app/manual-deployment/deployment#4-build-the-deployment-directory) for all six hosts that the builder assembles with `pear-build`. The archive keeps the executable permissions. Extract it and [stage](/pear/how-to/operate-an-app/manual-deployment/deployment#5-stage) it to the app's link:
 
 ```sh skip="release-flow"
@@ -66,7 +68,7 @@ pear stage <link> deployment
 
 ### Electron
 
-The Electron builds are unsigned. Run `chmod +x` on a Linux AppImage downloaded on its own before you launch it. The builder produces a `.dmg` on macOS and a portable folder on Windows, not the `.app` bundle and `.msix` that [`pear build`](/pear/how-to/operate-an-app/build-and-package/build-desktop-distributables#build-the-deployment-directory) takes, so to stage a desktop release, build it with [Build and sign desktop apps with GitHub Actions](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci).
+The Electron builds are unsigned. Run `chmod +x` on a Linux AppImage downloaded on its own before you launch it. The Windows portable build never updates over the air: the template turns its updater on for Windows only in an MSIX install. The builder produces a `.dmg` on macOS and a portable folder on Windows, not the `.app` bundle and `.msix` that [`pear build`](/pear/how-to/operate-an-app/build-and-package/build-desktop-distributables#build-the-deployment-directory) takes, so to stage a desktop release, build it with [Build and sign desktop apps with GitHub Actions](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci).
 
 ### Mobile
 
@@ -148,7 +150,7 @@ jobs:
 
 If you use your own copy of the builder, put its owner and name in `uses`. To pin the builder, replace `@main` with a commit SHA. The builders reference their own `resolve-source` action with GitHub's [`$/` self-repository syntax](https://github.blog/changelog/2026-07-21-reference-same-repository-actions-with-self-repository-syntax/), so a pinned builder runs that action from the same commit.
 
-A called workflow can't get more token permissions than its caller grants. **Build Mobile** requests `actions: read` for the jobs that look up earlier runs and their artifacts, so a caller of it needs `actions: read` as well as `contents: read`, or the run fails at its first job:
+A called workflow can't get more token permissions than its caller grants. **Build Mobile** requests `actions: read` for the jobs that look up earlier runs and their artifacts, so a caller of it needs `actions: read` as well as `contents: read`, or the run fails before any job starts:
 
 ```yaml skip="ci-config"
 permissions:
