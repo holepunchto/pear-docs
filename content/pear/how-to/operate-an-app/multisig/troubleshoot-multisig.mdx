@@ -1,6 +1,6 @@
 ---
 title: "Troubleshoot multisig"
-description: "Fix multisig release problems: requests refused for unhealthy seeding, interrupted commits, INCOMPATIBLE_SOURCE_AND_TARGET, and recovering lost write access."
+description: "Fix multisig release problems: refused requests, interrupted commits, INCOMPATIBLE_SOURCE_AND_TARGET, installs stuck on the old link, and lost write access."
 docType: how-to
 product: pear
 schemaType: TechArticle
@@ -12,7 +12,7 @@ Use this guide when the [multisig signing flow](/pear/how-to/operate-an-app/mult
 
 ## Request refused: source not healthily seeded
 
-`pear multisig request` refuses to issue a signing request if the source provision drive is not healthily seeded. Reseed the provision drive on more peers, then retry:
+`pear multisig request` refuses to issue a signing request if the source provision drive is not healthily seeded. With fewer than two remote peers connected to the drive, the error is `SOURCE_CORE_INSUFFICIENT_PEERS`. Your own machine doesn't count. With two or more remote peers that don't yet hold all of it, the error is `SOURCE_CORE_NOT_FULLY_SEEDED`: wait for the seeders to finish downloading. `pear multisig verify` and `pear multisig commit` run the same check from the machine that runs them. Reseed the provision drive on more peers, then retry:
 
 ```sh skip="release-flow"
 pear seed <provision-link>
@@ -30,6 +30,8 @@ The request and responses are enough to finish the commit, and the commit does n
 pear multisig commit <source-link> <signing request> [...responses]
 ```
 
+If a rerun of a first commit fails with `TARGET_NOT_EMPTY`, the first run committed the blobs core but not the db core.
+
 From the second commit onwards, a misuse can corrupt the production build. If `pear multisig commit` errors with `INCOMPATIBLE_SOURCE_AND_TARGET`, do not work around it—see below.
 
 ## `INCOMPATIBLE_SOURCE_AND_TARGET`
@@ -46,11 +48,22 @@ pear touch
 pear provision <source-verlink> <touched-link> <production-multisig-link>
 ```
 
-`<source-verlink>` is the versioned link originally used as the source of the provisioned drive. Then commit against the new link:
+`<source-verlink>` is the versioned link originally used as the source of the provisioned drive. Then prepare a new request against the new link, collect new responses, and commit against it:
 
 ```sh skip="release-flow"
 pear multisig commit <touched-link> <signing request> [...responses]
 ```
+
+## Installed apps still follow the old link
+
+Installed copies follow the link built into them. If you set `upgrade` to the multisig link and released only through multisig, copies built with an earlier provision or stage link never see the release. Publish a bridge release on the old link, as in [Migrate a live app to multisig](/pear/how-to/operate-an-app/multisig/migrate-to-multisig).
+
+If some copies moved and others didn't:
+
+- **A platform was missing from the bridge.** Its copies log `update not found` and stay on the old version. Make a new bridge with a higher version that includes every platform, commit it to the multisig link, then publish it on the old link.
+- **`upgrade` was changed after making distributables, or a CI `upgrade_key` replaced it.** The binaries still carry the old link, even though `pear info` shows the new one. Make again, with `upgrade_key` set to the multisig link or empty, and ship a new bridge with a higher version.
+- **Copies were already at the bridge's version or higher.** They never take it. Make a new bridge with a higher version, commit it to the multisig link, then publish it on the old link.
+- **The copies were offline.** They move when they reconnect, as long as the old link is still seeded at the bridge release.
 
 ## Recovering lost write access
 
@@ -79,5 +92,6 @@ To automate this in CI, the [`pear-provision-recover`](/pear/reference/ci-and-re
 
 - [Set up multisig](/pear/how-to/operate-an-app/multisig/set-up-multisig)—generate keys, configure `pear.json`, and point `upgrade` at the multisig link.
 - [Sign with multisig](/pear/how-to/operate-an-app/multisig/sign-with-multisig)—the prepare → sign → verify → commit flow.
+- [Migrate a live app to multisig](/pear/how-to/operate-an-app/multisig/migrate-to-multisig)—move an app that already ships on a provision or stage link, with one bridge release.
 - [Troubleshoot desktop releases](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases)—OTA, seeding, and staging problems.
 - [Release pipeline](/pear/explanation/deployment-releasing-apps-p2p)—conceptual diagrams for stage, provision, and multisig.
