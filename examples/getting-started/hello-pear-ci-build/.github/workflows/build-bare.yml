@@ -1,0 +1,128 @@
+name: Build Bare
+
+on:
+  workflow_dispatch:
+    inputs: &inputs
+      repository:
+        description: Application repository (owner/name)
+        type: string
+        default: holepunchto/hello-pear-bare
+      ref:
+        description: Application branch, tag, or commit
+        type: string
+        default: main
+      upgrade-key:
+        description: Public pear:// link (leave blank to use package.json)
+        type: string
+  workflow_call:
+    inputs: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.source.outputs.name }}
+      upgrade-key: ${{ steps.source.outputs.upgrade-key }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: $/.github/actions/resolve-source
+        id: source
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          upgrade-key: ${{ inputs.upgrade-key }}
+
+  build:
+    needs: source
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            runner: ubuntu-latest
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+          - host: darwin-x64
+            runner: macos-26-intel
+          - host: darwin-arm64
+            runner: macos-latest
+          - host: win32-x64
+            runner: windows-latest
+          - host: win32-arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - name: Install dependencies
+        uses: holepunchto/actions/node-base-extended@v1
+        with:
+          clean-install: true
+          version: 24
+      - name: Configure update link
+        shell: bash
+        env:
+          UPGRADE_KEY: ${{ needs.source.outputs.upgrade-key }}
+        run: npm pkg set "upgrade=$UPGRADE_KEY"
+      - name: Build Bare app
+        uses: holepunchto/actions/run-npm-script@v1
+        with:
+          script: make:${{ matrix.host }}
+          sfw: ${{ matrix.host != 'win32-arm64' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.source.outputs.name }}-${{ matrix.host }}
+          path: out/${{ matrix.host }}/*
+          if-no-files-found: error
+
+  package:
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ARTIFACT_PREFIX: ${{ needs.source.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ needs.source.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: holepunchto/actions/setup-node@v1
+        with:
+          version: 24
+      - uses: holepunchto/actions/setup-socket@v1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.ARTIFACT_PREFIX }}-*
+          path: apps
+      - name: Package by architecture
+        env:
+          UPGRADE_KEY: ${{ needs.source.outputs.upgrade-key }}
+        run: |
+          npm --prefix source pkg set "upgrade=$UPGRADE_KEY"
+          name=$(jq -r '.productName // .name' source/package.json)
+          args=(--package source/package.json --target deployment)
+          if [[ -f source/pear.json ]]; then args+=(--config source/pear.json); fi
+          for host in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64; do
+            bin="apps/$ARTIFACT_PREFIX-$host/$name"
+            if [[ $host == win32-* ]]; then bin+=.exe; fi
+            chmod +x "$bin"
+            args+=("--$host-app" "$bin")
+          done
+          sfw npx --yes pear-build@1.3.2 "${args[@]}"
+          tar -C deployment -czf by-arch.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-by-arch
+          path: by-arch.tar.gz
+          if-no-files-found: error
