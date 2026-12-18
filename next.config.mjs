@@ -13,6 +13,8 @@ const config = {
   },
   distDir: 'out',
   poweredByHeader: false,
+  // 2 static-generation workers (the build script caps Turbopack too): one per CPU overran Sevalla's 8 GB.
+  experimental: { cpus: 2 },
   // Diátaxis IA legacy paths -> new paths. NOTE: with `output: 'export'`
   // set above, Next.js ignores this list at build time (no runtime to
   // honor it on; you'll see a build-time warning to that effect, which
