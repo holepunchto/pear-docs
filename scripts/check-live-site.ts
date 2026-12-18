@@ -3,21 +3,30 @@
  * only network: it fetches the live site and asserts what an AI client would
  * rely on.
  *
- *   tsx scripts/check-live-site.ts [--wait <minutes>]
+ *   tsx scripts/check-live-site.ts [--wait <minutes>] [--since <sha>]
  *
  * With --wait it re-runs every minute until everything passes or the time is
  * up, because a push to `published` is deployed some minutes after CI starts.
+ * With --since it also requires every page added between <sha> and HEAD to
+ * return 200 and be listed in sitemap.xml. The other checks only compare the
+ * site with itself, so they pass while a stale deploy is being served.
  * Env: SMOKE_SITE (default https://docs.pears.com), SMOKE_MCP_URL (default
  * https://mcp.pears.com/mcp).
  */
+import { execFileSync } from 'node:child_process';
+import { basename } from 'node:path';
+import { getSlugs } from 'fumadocs-core/source';
+
 const SITE = (process.env.SMOKE_SITE ?? 'https://docs.pears.com').replace(/\/+$/, '');
 const MCP_URL = process.env.SMOKE_MCP_URL ?? 'https://mcp.pears.com/mcp';
 const PRODUCTS = ['pear', 'p2p', 'bare'];
 const SAMPLES = 12;
 
 type Result = { failures: string[]; warnings: string[] };
+type AddedPage = { url: string; indexed: boolean };
 
 const mdPath = (pageUrl: string) => (pageUrl === '/' ? '/index.md' : `${pageUrl.replace(/\/+$/, '')}.md`);
+const locPaths = (sitemap: string) => [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
 
 async function get(path: string, init?: RequestInit) {
   return fetch(path.startsWith('http') ? path : `${SITE}${path}`, init);
@@ -48,8 +57,7 @@ function pickSamples(pages: string[]): string[] {
 }
 
 async function checkSite({ failures, warnings }: Result): Promise<void> {
-  const sitemap = await text('/sitemap.xml', failures);
-  const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname).sort();
+  const pages = locPaths(await text('/sitemap.xml', failures)).sort();
   if (pages.length === 0) {
     failures.push('sitemap.xml lists no pages');
     return;
@@ -112,6 +120,30 @@ async function checkSite({ failures, warnings }: Result): Promise<void> {
   else if ((await card.json()).transport?.endpoint !== MCP_URL) failures.push('server-card.json endpoint is not the MCP URL');
 }
 
+// Partials (`_*.mdx`) are not pages: see `files` in source.config.ts.
+function addedPages(since: string): AddedPage[] {
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
+  return git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', since, 'HEAD', '--', 'content')
+    .split('\0')
+    .filter((file) => /\.mdx?$/.test(file) && !basename(file).startsWith('_'))
+    .map((file) => ({
+      url: `/${getSlugs(file.slice('content/'.length)).map((slug) => `${slug}/`).join('')}`,
+      // The sitemap leaves out noIndex pages.
+      indexed: !/^noIndex:\s*true\s*$/m.test(git('show', `HEAD:${file}`).split(/^---$/m)[1] ?? ''),
+    }));
+}
+
+async function checkAddedPages(added: AddedPage[], { failures }: Result): Promise<void> {
+  if (added.length === 0) return;
+  const sitemap = await get('/sitemap.xml');
+  const listed = new Set(sitemap.ok ? locPaths(await sitemap.text()) : []);
+  for (const { url, indexed } of added) {
+    const res = await get(url, { method: 'HEAD', redirect: 'manual' });
+    if (res.status !== 200) failures.push(`added page ${url}: HTTP ${res.status}`);
+    else if (indexed && !listed.has(url)) failures.push(`added page ${url}: not in sitemap.xml`);
+  }
+}
+
 async function rpc(method: string, id: number, params: object = {}): Promise<any> {
   const res = await fetch(MCP_URL, {
     method: 'POST',
@@ -140,23 +172,31 @@ async function checkMcp({ failures }: Result): Promise<void> {
   }
 }
 
-async function runOnce(): Promise<Result> {
+async function runOnce(added: AddedPage[]): Promise<Result> {
   const result: Result = { failures: [], warnings: [] };
   await Promise.all([
     checkSite(result).catch((e) => result.failures.push(`site check crashed: ${e.message}`)),
+    checkAddedPages(added, result).catch((e) => result.failures.push(`added-pages check crashed: ${e.message}`)),
     checkMcp(result),
   ]);
   return result;
 }
 
+function arg(name: string): string | undefined {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] : undefined;
+}
+
 async function main(): Promise<void> {
-  const wait = process.argv.indexOf('--wait');
-  const deadline = Date.now() + (wait > 0 ? Number(process.argv[wait + 1]) : 0) * 60_000;
-  let result = await runOnce();
+  const deadline = Date.now() + Number(arg('--wait') ?? 0) * 60_000;
+  const since = arg('--since');
+  const added = since === undefined ? [] : addedPages(since);
+  if (since !== undefined) console.log(`pages added since ${since}: ${added.length}${added.map((p) => `\n  ${p.url}`).join('')}`);
+  let result = await runOnce(added);
   while (result.failures.length && Date.now() < deadline) {
     console.log(`${result.failures.length} failure(s), retrying in 60s…`);
     await new Promise((r) => setTimeout(r, 60_000));
-    result = await runOnce();
+    result = await runOnce(added);
   }
   for (const w of result.warnings) console.warn(`warning: ${w}`);
   if (result.failures.length) {
