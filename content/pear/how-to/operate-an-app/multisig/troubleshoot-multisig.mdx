@@ -30,7 +30,15 @@ The request and responses are enough to finish the commit, and the commit does n
 pear multisig commit <source-link> <signing request> [...responses]
 ```
 
-If a rerun of a first commit fails with `TARGET_NOT_EMPTY`, the first run committed the blobs core but not the db core. Running it again doesn't help, because Pear treats a commit as the first while the db core is empty, and a first commit refuses a target that already holds data. Don't look for a flag that forces it. What to do depends on whether any binary that carries this multisig link has shipped:
+If a rerun of a first commit fails with `TARGET_NOT_EMPTY`, check what the first run committed before you do anything else. Run `pear info` on the multisig link on the machine where the rerun failed:
+
+```sh skip="release-flow"
+pear info <multisig-link>
+```
+
+If `App:` shows the release you are committing, the first run committed it. A machine with no copy of the multisig link treats the rerun as the first commit, and fails with `TARGET_NOT_EMPTY` once a peer that holds the link connects, as in [`TARGET_NOT_EMPTY` after the first commit](#target_not_empty-after-the-first-commit). `pear info` has now fetched a copy: run the commit again on that machine.
+
+If `pear info` prints `[ Empty ]` on the machine that ran the first commit, the first run committed the blobs core but not the db core. On any other machine, `[ Empty ]` can also mean that `pear info` found no peer that holds the link, so check on the machine that ran the first commit. Running the commit again doesn't help, because Pear treats a commit as the first while the db core is empty, and a first commit refuses a target that already holds data. Don't look for a flag that forces it. What to do depends on whether any binary that carries this multisig link has shipped:
 
 - **Nothing that carries it has shipped**, such as a [bridge release](/pear/how-to/operate-an-app/multisig/migrate-to-multisig) not yet published on the old link: move to a new multisig link.
   1. Change `namespace` in `pear.json`, and have every signer check it as in [Create the multisig config](/pear/how-to/operate-an-app/multisig/set-up-multisig#create-the-multisig-config). `pear multisig link` gives the new link.
@@ -74,7 +82,7 @@ Nothing was committed. Don't look for a flag that forces it. Run `pear info` on 
 pear info <multisig-link>
 ```
 
-Then run `verify` again. With a copy of the link, it runs every check, including `INCOMPATIBLE_SOURCE_AND_TARGET`. If it passes, check the length on its `verlink:` line as in [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) before you sign or commit. If `pear info` prints `[ Empty ]`, the link has no release yet: see [Interrupted or aborted commit](#interrupted-or-aborted-commit) for a first commit that fails this way.
+Then run `verify` again. With a copy of the link, it runs every check, including `INCOMPATIBLE_SOURCE_AND_TARGET`. If it passes, check the length on its `verlink:` line as in [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) before you sign or commit. If `pear info` prints `[ Empty ]`, that doesn't show the link has no release: on a machine that has never held the link, it also prints `[ Empty ]` when it finds no peer that holds it. Confirm that [the link is seeded](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#seed-the-link) and run it again before you run `verify`. If it still prints `[ Empty ]`, a first commit may have stopped partway: see [Interrupted or aborted commit](#interrupted-or-aborted-commit).
 
 If no peer that holds the link connects in time, `verify` prints `Request verified` even for a release that conflicts with the link, and `commit` writes it (see the next section). Run `pear info` first on every machine, every time, after the first commit.
 
