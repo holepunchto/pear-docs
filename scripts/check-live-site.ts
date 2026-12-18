@@ -7,13 +7,14 @@
  *
  * With --wait it re-runs every minute until everything passes or the time is
  * up, because a push to `published` is deployed some minutes after CI starts.
- * With --since it also requires every page added between <sha> and HEAD to
- * return 200 and be listed in sitemap.xml. The other checks only compare the
- * site with itself, so they pass while a stale deploy is being served.
+ * With --since it also requires the live build (/build-info.json) to be HEAD or
+ * a later commit, and every page added between <sha> and HEAD to return 200
+ * and be listed in sitemap.xml. The other checks only compare the site with
+ * itself, so they pass while a stale deploy is being served.
  * Env: SMOKE_SITE (default https://docs.pears.com), SMOKE_MCP_URL (default
  * https://mcp.pears.com/mcp).
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { basename } from 'node:path';
 import { getSlugs } from 'fumadocs-core/source';
 
@@ -120,9 +121,11 @@ async function checkSite({ failures, warnings }: Result): Promise<void> {
   else if ((await card.json()).transport?.endpoint !== MCP_URL) failures.push('server-card.json endpoint is not the MCP URL');
 }
 
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
+const gitOk = (...args: string[]) => spawnSync('git', args, { stdio: 'ignore' }).status === 0;
+
 // Partials (`_*.mdx`) are not pages: see `files` in source.config.ts.
 function addedPages(since: string): AddedPage[] {
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
   return git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', since, 'HEAD', '--', 'content')
     .split('\0')
     .filter((file) => /\.mdx?$/.test(file) && !basename(file).startsWith('_'))
@@ -142,6 +145,22 @@ async function checkAddedPages(added: AddedPage[], { failures }: Result): Promis
     if (res.status !== 200) failures.push(`added page ${url}: HTTP ${res.status}`);
     else if (indexed && !listed.has(url)) failures.push(`added page ${url}: not in sitemap.xml`);
   }
+}
+
+// A later push may deploy first, so a descendant of HEAD passes too.
+function includesCommit(live: string, head: string): boolean {
+  if (live === head) return true;
+  if (!gitOk('cat-file', '-e', `${live}^{commit}`)) gitOk('fetch', '--quiet', 'origin', live);
+  return gitOk('merge-base', '--is-ancestor', head, live);
+}
+
+async function checkBuildCommit(head: string | undefined, { failures }: Result): Promise<void> {
+  if (!head) return;
+  const res = await get('/build-info.json');
+  const commit = res.ok ? ((await res.json()) as { commit?: unknown }).commit : undefined;
+  if (!res.ok) failures.push(`/build-info.json: HTTP ${res.status}`);
+  else if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) failures.push('/build-info.json has no commit');
+  else if (!includesCommit(commit, head)) failures.push(`live build is ${commit.slice(0, 8)}, want ${head.slice(0, 8)} or later`);
 }
 
 async function rpc(method: string, id: number, params: object = {}): Promise<any> {
@@ -172,11 +191,12 @@ async function checkMcp({ failures }: Result): Promise<void> {
   }
 }
 
-async function runOnce(added: AddedPage[]): Promise<Result> {
+async function runOnce(added: AddedPage[], head: string | undefined): Promise<Result> {
   const result: Result = { failures: [], warnings: [] };
   await Promise.all([
     checkSite(result).catch((e) => result.failures.push(`site check crashed: ${e.message}`)),
     checkAddedPages(added, result).catch((e) => result.failures.push(`added-pages check crashed: ${e.message}`)),
+    checkBuildCommit(head, result).catch((e) => result.failures.push(`build-commit check crashed: ${e.message}`)),
     checkMcp(result),
   ]);
   return result;
@@ -191,12 +211,14 @@ async function main(): Promise<void> {
   const deadline = Date.now() + Number(arg('--wait') ?? 0) * 60_000;
   const since = arg('--since');
   const added = since === undefined ? [] : addedPages(since);
+  const head = since === undefined ? undefined : git('rev-parse', 'HEAD').trim();
+  if (head) console.log(`want the build of ${head.slice(0, 8)} or later`);
   if (since !== undefined) console.log(`pages added since ${since}: ${added.length}${added.map((p) => `\n  ${p.url}`).join('')}`);
-  let result = await runOnce(added);
+  let result = await runOnce(added, head);
   while (result.failures.length && Date.now() < deadline) {
     console.log(`${result.failures.length} failure(s), retrying in 60s…`);
     await new Promise((r) => setTimeout(r, 60_000));
-    result = await runOnce(added);
+    result = await runOnce(added, head);
   }
   for (const w of result.warnings) console.warn(`warning: ${w}`);
   if (result.failures.length) {
