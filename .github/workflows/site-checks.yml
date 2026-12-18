@@ -10,7 +10,9 @@ name: Site checks
 #                  nothing built the site in CI, and llms.txt, the .md twins
 #                  and the 303 rules all shipped broken unnoticed.
 #   - live-smoke:  after a push to `published`, fetch the deployed site and
-#                  check it (scripts/check-live-site.ts). The deploy lands some
+#                  check it (scripts/check-live-site.ts), including that every
+#                  page the push added is served and in the sitemap, which
+#                  fails when the deploy is stale. The deploy lands some
 #                  minutes after the push, so the script retries for 20.
 #
 # live-smoke runs on push rather than on a schedule: scheduled workflows only
@@ -68,10 +70,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          # --since diffs against the push's `before` commit.
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - name: Check the deployed site
-        run: npx tsx scripts/check-live-site.ts --wait 20
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: npx tsx scripts/check-live-site.ts --wait 20 --since "$BEFORE"
