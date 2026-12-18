@@ -97,6 +97,11 @@ export const bareTree: Node[] = [
           },
           {
             type: 'page',
+            name: 'Add custom peer-to-peer logic to a React Native app',
+            url: '/bare/how-to/run-on-native/add-custom-p2p-logic-to-a-react-native-app',
+          },
+          {
+            type: 'page',
             name: 'Type a native RPC bridge',
             url: '/bare/how-to/run-on-native/type-a-native-rpc-bridge',
           },
