@@ -1,0 +1,273 @@
+---
+title: "Migrate a live app to multisig"
+description: "Move a shipping desktop app's OTA updates from a single-key provision or stage link to a multisig link, with one bridge release."
+docType: how-to
+product: pear
+schemaType: TechArticle
+---
+
+An installed Pear app takes over-the-air (OTA) updates from exactly one link: the `upgrade` link that was built into its binary. A multisig link has a different key, so moving a shipping app to multisig is a **key rotation**. The only way to tell installed copies about the new key is an OTA update published under the old one, so the old key has to sign its own successor.
+
+This guide does that with one **bridge release**: a normal release whose binaries carry the multisig link. You commit it to the multisig link first, then publish the same build on the old link. Installed copies update from the old link, restart, and follow the multisig link from then on.
+
+<Callout type="info">
+For why there is no shortcut, such as redirecting the old link or re-keying it in place, see [OTA update keys and multisig](/pear/explanation/ota-update-keys-and-multisig). Starting a new app? You don't need a bridge: [set up multisig](/pear/how-to/operate-an-app/multisig/set-up-multisig) before your first release.
+</Callout>
+
+This guide covers desktop apps built on the [`hello-pear-electron`](https://github.com/holepunchto/hello-pear-electron) release flow. Mobile apps are not covered yet.
+
+<include>../../../../_snippets/_install-pear-cli-callout.mdx</include>
+
+## Before you start
+
+The examples use these links. Replace them with your own:
+
+| Placeholder | What it is |
+| --- | --- |
+| `pear://19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby` | The **old link**: the single-key provision or stage link your installed apps follow today |
+| `pear://qxenz5wmspmryjc13m9yzsqj1conqotn8fb4ocbufwtz9mtbqq5o` | A stage link for the bridge. It must not be the old link |
+| `pear://q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o` | A fresh provision link, the source for the bridge and every later multisig release |
+| `pear://69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo` | The **multisig link** you create below |
+
+<Callout type="warning">
+**On Pear 3.8.1 and earlier, a check can stop a link being seeded.** On a machine that runs `pear seed` for a link, `pear info`, `pear dump` or `pear provision` of that link stops the seeder announcing it, with no warning. Peers already connected keep syncing, but nothing new can find that machine. Run `pear info` and `pear dump` on a machine that doesn't seed the link. Where you can't (the `Writable:` check, and provisioning the bridge onto the old link), restart `pear seed` on that machine afterwards for every link the command named. Stop the old `pear seed` before you start the new one: stopping one ends the announcement for every `pear seed` of that link on the machine. See [Keep a seeder online](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions#keep-a-seeder-online).
+</Callout>
+
+Check that:
+
+- Every machine you use for this guide, signers' included, runs Pear 3.8.0 or later. Earlier versions don't print the `Targets:` row, or can't run `pear dump --list` without a folder.
+- You can still write the old link. `pear info` on the machine you publish from must show `Writable: true` (see [Preflight a release](/pear/how-to/operate-an-app/manual-deployment/preflight-a-release#2-check-that-this-machine-can-write)). If you publish with the [GitHub Action](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions), the `PEAR_PRIMARY_KEY` secret is the write key. If nothing you have can write the old link, installed copies can only move by reinstalling.
+- The old link's key stays safe until the migration is over. Pear has no command to export it: it lives in the Pear storage of the machine that ran `pear touch`, or it is derived from your `PEAR_PRIMARY_KEY` secret and the workflow's `namespace`. Don't reset that machine's Pear storage, delete that secret or change that namespace. If you still have the hex value of `PEAR_PRIMARY_KEY`, keep a copy offline: GitHub never shows it again. If the key is lost before the bridge ships, nothing can move your installed copies.
+- The old link is seeded, and you know its current version and every platform it serves. The `App:` and `Targets:` rows of `pear info` show both.
+- You can build for every one of those platforms.
+- If installed copies follow more than one link that users rely on, such as production and a public beta, each one whose copies should move to multisig needs its own bridge, carrying the multisig link that line should follow from then on. A line that should stay separate needs its own multisig config.
+- You keep an installer of the current release, or a machine running it, on each platform you can, to test the bridge.
+- Every future signer is available to create a key and to sign the bridge.
+
+```sh skip="release-flow"
+pear info pear://19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby
+```
+
+<Callout type="warning">
+**If a workflow publishes the old link on every push**, such as `pear-ci`, disable it before you change anything for the bridge, and keep the bridge off the branch it publishes from until the commit has finished. After the commit, enable it for the one run that publishes the bridge, then disable it again: any later run publishes to the old link without the quorum. Keep the `PEAR_PRIMARY_KEY` secret: it is the old key. If CI also makes the binaries, set its `upgrade_key` as in [Build the bridge release](#build-the-bridge-release).
+</Callout>
+
+## Set up the multisig link
+
+The multisig link is the new update key. Choose the quorum first: a common rule is a majority, `1 + floor(signers / 2)`, with an odd number of signers. Production Pear apps use 2-of-3 or 3-of-5. Then create the link the same way as for a new app:
+
+1. Each signer [creates a signing key](/pear/how-to/operate-an-app/multisig/set-up-multisig#create-signing-keys).
+2. You [write the multisig config](/pear/how-to/operate-an-app/multisig/set-up-multisig#create-the-multisig-config) in `pear.json`.
+3. You run `pear multisig link`, as in [Set upgrade to the multisig link](/pear/how-to/operate-an-app/multisig/set-up-multisig#set-upgrade-to-the-multisig-link), to get the multisig link. Run only that command: this guide replaces the release steps that follow it there.
+4. Each signer checks `pear.json` and keeps the multisig link it gives, as in [Create the multisig config](/pear/how-to/operate-an-app/multisig/set-up-multisig#create-the-multisig-config). Every check below compares against that link.
+
+<Callout type="warning">
+**Back up every signing key now, before anything ships.** Each signer runs `pear multisig keys paths` to see their two key files, then stores a copy of both files and the password in separate places, away from the signing machine. A forgotten password is a lost key. You test the copy when you sign the bridge, in [Test your key backup](#test-your-key-backup). Report a lost key to the other signers at once. If more signers lose their keys than the quorum can spare, nobody can publish to the multisig link again, and installed copies can only move by reinstalling.
+</Callout>
+
+<Callout type="warning">
+**Treat the multisig config as fixed once you ship.** The link is derived from `publicKeys` (including their order), `namespace` and `quorum`. Changing any of them, including with `pear multisig link --vanity`, which rewrites `namespace` in `pear.json`, gives a different link that installed apps don't follow.
+</Callout>
+
+## Build the bridge release
+
+The bridge carries the new key into the field, so the multisig link must be inside every binary:
+
+1. [Set the upgrade link](/pear/how-to/operate-an-app/manual-deployment/deployment#1-set-the-upgrade-link) to the multisig link **before** you make distributables:
+
+   ```sh skip="release-flow"
+   npm pkg set upgrade=pear://69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   ```
+
+   If you make distributables in CI with `make-pear-app`, set its `upgrade_key` input (for example `vars.PEAR_UPGRADE_KEY`) to the multisig link, or leave it empty. The template applies it as `UPGRADE_KEY`, which replaces `upgrade` in `package.json` when the app is packaged.
+
+2. Commit the change, then [bump the version](/pear/how-to/operate-an-app/manual-deployment/deployment#2-version) to a plain `X.Y.Z` higher than every version an install of the old link can be running: the highest version ever published to it, and any installer, rc or beta build whose `upgrade` is the old link. An install already at the bridge's version or higher never takes it. Pick the lowest version that clears them all: every later multisig release has to be higher. The updater only moves forward, and `pear provision` refuses prereleases such as `1.4.0-rc.0`. Keep the bridge small: the current release with `upgrade` and `version` changed.
+3. [Make distributables](/pear/how-to/operate-an-app/manual-deployment/deployment#3-make-distributables) for **every** platform the old link serves, and [build the deployment directory](/pear/how-to/operate-an-app/manual-deployment/deployment#4-build-the-deployment-directory).
+4. [Stage](/pear/how-to/operate-an-app/manual-deployment/deployment#5-stage) it to a stage link that installed apps don't follow. If your apps follow your stage link, it is the old link: run `pear touch` for a new stage link and stage the bridge there. Note the versioned link (verlink) `pear stage` prints under `^Latest:`.
+
+<Callout type="warning">
+Each binary keeps the `package.json` it was packaged with. If you change `upgrade` after making distributables, `pear info` shows the new link, but the binaries still follow the old one. Make again. A platform left out of the bridge logs `update not found` and stays on the old version.
+</Callout>
+
+## Commit the bridge to the multisig link
+
+Publish to the new key first, so you know the quorum can commit and seed it before any install depends on it. This is the multisig link's first commit:
+
+1. Mint a fresh provision link:
+
+   ```sh skip="release-flow"
+   pear touch
+   # pear://q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o
+   ```
+
+   Share the new link with the signers over a channel you trust.
+
+2. Provision the bridge onto it, with the empty multisig link as production:
+
+   ```sh skip="release-flow"
+   pear provision pear://0.1090.qxenz5wmspmryjc13m9yzsqj1conqotn8fb4ocbufwtz9mtbqq5o pear://q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o pear://0.0.69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   ```
+
+   The empty `pear://0.0.<key>` production link is only for this first commit. For any later release, a corrected bridge included, provision as in [Prepare the request](/pear/how-to/operate-an-app/multisig/sign-with-multisig#prepare-the-request): on a machine whose copy of the multisig link is current, with that copy's verlink. `pear provision` copies the multisig link at the length the machine holds, so an out-of-date copy gives a release that conflicts with the link.
+
+   Note the `Verlink:` and `Hashlink:` it prints. Before you start any seeder in the next step, run checks 2 and 3 of [Check the bridge before signing](#check-the-bridge-before-signing) on this machine yourself: on Pear 3.8.1 and earlier, running them after `pear seed` starts here stops it announcing the link. If this machine seeds the old link, run check 2's `pear info <old link>` on another machine: here, it would stop this machine announcing the old link.
+
+3. Run `pear seed` on the new provision link on your machine, and on the provision link and the multisig link on at least two always-on machines other than yours. `pear multisig request` refuses with `SOURCE_CORE_INSUFFICIENT_PEERS` until it reaches two remote peers on the provision link, and with `SOURCE_CORE_NOT_FULLY_SEEDED` until both hold all of it. Don't use `--force` to get past either. Signers' `verify` and the `commit` run the same check from their own machine, so use seeders that aren't signers, or add one more. `pear multisig commit` waits at `Waiting for remote seeders` until remote peers hold the multisig link. See the seeding warning in [Before you start](#before-you-start).
+4. In the project folder, [prepare the request](/pear/how-to/operate-an-app/multisig/sign-with-multisig#prepare-the-request) against the provision verlink: `request`, `verify` and `commit` read `pear.json` there, or the file you pass with `--config`. A request is several hundred characters long, so send it to the signers as a file that holds only the request line. Save it with `jq`, or copy the line by hand:
+
+   ```sh skip="release-flow"
+   pear multisig request --json pear://0.212.q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o | jq -r 'select(.tag=="final") | .data.request' > request.txt
+   ```
+
+   A plain `> request.txt` also saves the progress lines, and `sign` then fails. If `request.txt` is empty, the request was refused: run it again without `--json` to see why. Send `request.txt` to the signers with the `Verlink:` and `Hashlink:` from step 2, over the channel you used in step 1: the checks below compare against them.
+
+5. Each signer checks the build (below), then [signs](/pear/how-to/operate-an-app/multisig/sign-with-multisig#sign) with `pear multisig sign "$(cat request.txt)"`. Run it directly in a terminal and copy the response it prints: it fails (`inappropriate ioctl for device` or `invalid argument`) if its output is piped or redirected. Then each signer [tests their key backup](#test-your-key-backup) on the same request.
+6. [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) and [commit](/pear/how-to/operate-an-app/multisig/sign-with-multisig#commit). The bridge is the multisig link's first commit, so `pear info <multisig link>` shows `[ Empty ]` and `verify` prints a `verlink:` length of `0`. That is expected here, and only here: from the next release on, the [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) checks apply on every machine that runs `verify` or `commit`. Wait for the commit to finish: it has finished when it prints `verlink:` and returns to the prompt. `Committed (key …)` appears before seeding is done. Keep the seeders running.
+
+### Check the bridge before signing
+
+`pear multisig` checks the request, not what the build points at, and `pear multisig sign` asks for the password without showing what it signs. Each signer runs these checks on the provision verlink first, on a machine that doesn't seed it (see the seeding warning in [Before you start](#before-you-start)). If a check fails, don't sign, and tell the other signers as well as the coordinator.
+
+1. Run `pear info <multisig link>` on this machine first. For the bridge, the multisig link's first commit, it prints `[ Empty ]`. For every later release, `App:` must show the release now in production: a machine with no copy of the multisig link skips the check that the release extends it, as [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify) explains, and `pear info` fetches a copy. Then, in the folder that holds the `pear.json` you checked (`verify` reads it there, or the file you pass with `--config`), run `pear multisig verify <verlink> <request>`. It prints a `db` and a `blobs` section, each with `srcCore` and `batch` entries. `batch` is what the commit writes, and `srcCore` is the provision link as it is now. Under `db`, `batch` must show the verlink's length (its middle number) and, as `treeHash`, the last part of the `Hashlink:`, and `srcCore` must show the same length. If it is longer, the provision link changed after the request: stop. The verlink's key must be the provision link the coordinator shared with you earlier, not one that arrived with the request. `verify` prints the source you pass and the target from your own `pear.json`, not the request's. Last, it prints the multisig link as this machine holds it, on its `verlink:` line. For the bridge, its length is `0`. For every later release, it must match the `Verlink:` row of `pear info <multisig link>`: `0` there means `verify` skipped the conflict check, so stop.
+
+   ```text skip="sample-output"
+   Verifying safe to commit (source q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o to multisig target 69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo)
+   ...
+   Dry-run: {
+     "db": {
+       ...
+       "srcCore": {
+         "key": "q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o",
+         ...
+         "length": 212,
+         "treeHash": "iku1dt3odresksxcimoz33ozkcchckjf3gaur7gf9ix5hccijtbo",
+         ...
+       },
+       "batch": {
+         "key": "69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo",
+         ...
+         "length": 212,
+         "treeHash": "iku1dt3odresksxcimoz33ozkcchckjf3gaur7gf9ix5hccijtbo",
+         ...
+       }
+     },
+     "blobs": { ... }
+   }
+   link: pear://69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   verlink: pear://0.0.69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   ```
+
+2. `pear info <verlink>` shows the version, the platforms and the link the release points at. It reads the link's latest release, whatever length you give it, so first check that its `Verlink:` row is the verlink you were sent. If it shows a later one, ask the coordinator before you go on. `App:` must show a plain version higher than the old link's, `Targets:` must list every platform that `pear info <old link>` lists, and `Upgrade:` must be the multisig link you derived yourself. If it prints `[ Empty ]`, run it again:
+
+   ```text skip="sample-output"
+     Verlink:       pear://0.212.q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o
+     App:           pear-chat@1.4.0
+     ...
+
+     Targets:
+       darwin-arm64 (412MB)
+       linux-x64 (391MB)
+       win32-x64 (402MB)
+
+     ...
+
+     Upgrade:       pear://69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   ```
+
+3. `pear info` reads only the release's root `package.json`. Read the one inside every platform's binary too, for every platform under `Targets:`. The coordinator runs this check right after provisioning the bridge, before starting `pear seed` on the provision link, or from a machine that doesn't seed it. List the files, find the app's `package.json` under `by-arch/<platform>/app/`, and print it:
+
+   ```sh skip="release-flow"
+   pear dump --list pear://0.212.q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o | grep package.json | grep -v node_modules
+   pear dump pear://0.212.q9sopzoqgas9usoiq7uzkkwngm5pzj4zo3n4esjwwbmw6offis8o/by-arch/darwin-arm64/app/PearChat.app/Contents/Resources/app/package.json -
+   ```
+
+   Its `upgrade` must be the multisig link you derived yourself, and its `version` must equal `App:`. The file under `by-arch/<platform>/app/` must have the same name as in the release your users run. On macOS the file sits inside the `.app`. Linux `.AppImage` and Windows `.msix` files are archives: dump the file into a new, empty folder and extract it to read `package.json` (an `.msix` is a zip file, and an `.AppImage` holds a SquashFS image). Don't run `--appimage-extract` on a machine that holds your signing key: it runs the file you are checking.
+
+4. To try the build, `pear dump <verlink> <new-empty-folder>` writes the whole release there. Don't add `--force`: it deletes files in the folder that the release doesn't have. Open the app for your platform on a machine that doesn't hold your signing key, with its own storage, for example on macOS `open -n <app> --args --storage <empty-folder>`. Without `--storage`, it shares the installed copy's storage, and it quits at once if that copy is running.
+
+### Test your key backup
+
+Each signer tests the copy of their key on the bridge request they have just signed. The response from the copy must match the first one byte for byte:
+
+1. Pick a name that `pear multisig keys list` doesn't show, such as `restore-test`, and run `pear multisig keys paths restore-test`.
+2. Copy your two backed-up key files to the two paths it prints, before you run any other `keys` command with that name.
+3. Run `pear multisig sign "$(cat request.txt)" restore-test`. Without the name, `sign` uses your original key and tests nothing. When it asks for the password, type the one from your backup, not from memory.
+4. Paste both responses into files and compare them, for example with `cmp`. Send only one.
+5. Run `pear multisig keys remove restore-test`, which deletes the copy without asking.
+
+`pear multisig keys add` doesn't restore these files: it expects key files in text form, such as those `hypercore-sign` makes, and rejects the files `pear multisig keys paths` points to with `Invalid character in base32 input`.
+
+## Publish the bridge to the old link
+
+Once the commit has finished and remote peers hold the multisig link, the old key announces its successor. Publish the same bridge build on the old link. First, on a machine that doesn't seed it, check that `pear info <multisig link>` (the `upgrade` in the bridge's binaries) shows `App:` at the bridge version. Don't publish until it does. Publish the bridge with whatever normally writes the old link, and nothing else.
+
+If the old link is a **provision** link, provision the bridge onto it, with its current verlink (the `Verlink:` row of `pear info <old link>`) as production, so provision only appends the bridge to the old link's own history. Don't pass the multisig verlink here. Dry-run first, and check that the diff replaces the old release's files with the bridge's. The dry run doesn't open the target, so also check that the second and third links have the same key:
+
+```sh skip="release-flow"
+pear provision --dry-run pear://0.1090.qxenz5wmspmryjc13m9yzsqj1conqotn8fb4ocbufwtz9mtbqq5o pear://19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby pear://0.856.19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby
+```
+
+Then run it for real:
+
+```sh skip="release-flow"
+pear provision pear://0.1090.qxenz5wmspmryjc13m9yzsqj1conqotn8fb4ocbufwtz9mtbqq5o pear://19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby pear://0.856.19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby
+```
+
+On Pear 3.8.1 and earlier, restart `pear seed` for the old link on this machine now.
+
+If the old link is a **stage** link, stage the bridge's deployment directory onto it. If a workflow publishes it, enable the workflow for the one run that publishes the bridge's deployment directory, then disable it again (see [Before you start](#before-you-start)), and check its binaries' `upgrade` as in [Check the bridge before signing](#check-the-bridge-before-signing).
+
+```sh skip="release-flow"
+pear stage pear://19iy9mbjp8d7pdx63d7ck4xgpnwexah9nfo1kpo7k4bmrbop9bby ./pear-chat-1.4.0
+```
+
+Then check the old link from a machine that doesn't seed it: run checks 2 and 3 of [Check the bridge before signing](#check-the-bridge-before-signing) on it, and note the `Verlink:` that `pear info` shows. Until you retire the link, watch the `Drive Length:` row of the `pear seed` that already seeds it (`... drive length` when its output isn't a terminal). If it grows past that verlink's length, someone published with the old key. Running `pear info` again on a machine that has opened the link before can show the copy it already has.
+
+Installed copies that are running find the bridge after the updater's delay (up to an hour in `hello-pear-electron`) and download it. Copies that start after the bridge check at launch. In `hello-pear-electron`, the update applies when the user clicks the update button, and the app restarts into it. Quitting and relaunching doesn't apply it: the app downloads it again at launch and waits for the click. From then on they poll the multisig link. Copies that are offline do the same when they reconnect.
+
+## Move everything else that pins the old link
+
+Anything still built with the old link starts new installs on the old key:
+
+- Replace every installer you distribute (website downloads, GitHub releases, app stores; Snap and Flatpak installs move only through their store) with the bridge or a later build.
+- Rebuild other release lines whose `upgrade` points at the old link. An `rc` line that tracks production is the usual one.
+- Update scripts, CI variables and docs that hard-code the old link. A `pear-ci` workflow derives the old link from `PEAR_PRIMARY_KEY` and its `namespace` instead, so nothing here changes it: keep it disabled (see [Before you start](#before-you-start)).
+
+## Retire the old link
+
+For a while the app has two live keys: the multisig link for every install that moved, and the old link for every install that hasn't yet. Close the old one without stranding anyone:
+
+- **Keep seeding it** at the bridge release, so installs that were offline can still move.
+- **Publish nothing more to it**, except a corrected bridge, already committed to the multisig link ([Troubleshoot multisig](/pear/how-to/operate-an-app/multisig/troubleshoot-multisig#installed-apps-still-follow-the-old-link)). Anything else published there reaches only the installs that haven't moved, and skips the quorum.
+- **Keep its key** until you're confident every install has moved. The old link's key still controls every install that hasn't moved.
+
+Don't reuse the old link as the provision source for later multisig releases. A commit from a machine that holds a copy of the multisig link refuses it (`INCOMPATIBLE_SOURCE_AND_TARGET`), one from a machine without a copy can fork the link (see [Verify](/pear/how-to/operate-an-app/multisig/sign-with-multisig#verify)), and anything you provision there reaches installs that haven't moved before the quorum signs.
+
+## Check the migration
+
+1. Confirm the multisig link and its signers, from a machine that doesn't seed it:
+
+   ```sh skip="release-flow"
+   pear info --multisig pear://69qwbihxj4c8te15wt3skj4j1g3ufmbo3mperedjqr1hb55mspoo
+   ```
+
+   ```text skip="sample-output"
+     Multisig Quorum: 2 / 3
+     Public Signing Keys:
+       ...
+   ```
+
+   `pear info --multisig` works once the first commit has landed: before that it prints `[ Empty ]`. It needs more than one signer: on a link with one signer it fails with `Link has no multisig signers`.
+
+2. On the test machines from [Before you start](#before-you-start), check that each moves to the bridge, and then that the next multisig release reaches it.
+3. Watch the peer count in the `Network:` row of the `pear seed` that already seeds the old link (`--- network N peers` when its output isn't a terminal). Don't start a second one on that machine: stopping it ends the first one's announcement. The count should fall over time as installs move, but it also falls if the seeder stopped announcing (see [Before you start](#before-you-start)). It is a rough signal, not a count of installs.
+
+From now on, every release follows [Sign with multisig](/pear/how-to/operate-an-app/multisig/sign-with-multisig), with the new provision link as the source. Never use the old link there. Commit the new `upgrade` to the branch every later release is built from, and check each release as you checked the bridge. Those releases are no longer first commits: provision each one on a machine whose copy of the multisig link is current, and run `pear info <multisig link>` before every `verify` and `commit`, as [Sign with multisig](/pear/how-to/operate-an-app/multisig/sign-with-multisig#prepare-the-request) describes. On Pear 3.8.1 and earlier, restart `pear seed` for the provision link and the multisig link after each `pear provision` on the machine that seeds them.
+
+## See also
+
+- [OTA update keys and multisig](/pear/explanation/ota-update-keys-and-multisig)—why moving to multisig is a key rotation, and what can break it.
+- [Set up multisig](/pear/how-to/operate-an-app/multisig/set-up-multisig)—keys, config and the multisig link.
+- [Sign with multisig](/pear/how-to/operate-an-app/multisig/sign-with-multisig)—the release flow after the migration.
+- [Troubleshoot multisig](/pear/how-to/operate-an-app/multisig/troubleshoot-multisig)—refused requests, interrupted commits and lost keys.
+- [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment)—the full desktop release flow.

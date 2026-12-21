@@ -1,0 +1,96 @@
+name: Resolve app source
+description: Check out one commit and resolve its public Pear update link
+
+inputs:
+  repository:
+    description: Source repository
+    required: true
+  ref:
+    description: Branch, tag or commit
+    required: true
+  upgrade-key:
+    description: Override the upgrade link in package.json
+  archive:
+    description: Share the checked-out source with build jobs
+    default: 'false'
+  ssh-key:
+    description: Read-only deploy key for the source repository
+
+outputs:
+  name:
+    description: App repository name without the owner
+    value: ${{ steps.app.outputs.name }}
+  commit:
+    description: Checked-out commit
+    value: ${{ steps.checkout.outputs.commit }}
+  upgrade-key:
+    description: Public Pear update link
+    value: ${{ steps.upgrade.outputs.link }}
+  artifact-id:
+    description: Source archive artifact ID
+    value: ${{ steps.archive.outputs.artifact-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check source inputs
+      id: app
+      shell: bash
+      env:
+        REPOSITORY: ${{ inputs.repository }}
+        REF: ${{ inputs.ref }}
+      run: |
+        if [[ ! "$REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || -z "$REF" ]]; then
+          echo '::error::Enter the app repository (owner/name) and a branch, tag or commit.'
+          exit 1
+        fi
+        echo "name=${REPOSITORY##*/}" >> "$GITHUB_OUTPUT"
+    - name: Check workflow token access
+      if: inputs.ssh-key != ''
+      id: access
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ inputs.repository }}
+      run: |
+        if ! gh api --silent "repos/$REPOSITORY/branches?per_page=1" 2>/dev/null; then
+          echo "use-ssh=true" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/checkout@v4
+      id: checkout
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        path: source
+        ssh-key: ${{ steps.access.outputs.use-ssh == 'true' && inputs.ssh-key || '' }}
+        persist-credentials: false
+
+    - name: Resolve update link
+      id: upgrade
+      env:
+        UPGRADE_KEY: ${{ inputs.upgrade-key }}
+      shell: bash
+      run: |
+        link=$UPGRADE_KEY
+        if [[ -z "$link" ]]; then
+          link=$(jq -r '.upgrade | if type == "object" then .dev else . end // empty' source/package.json)
+        fi
+        key='([0-9a-fA-F]{64}|[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo])'
+        if [[ ! "$link" =~ ^pear://([0-9]+\.[0-9]+\.)?$key/?$ ]]; then
+          echo '::error::Set a Pear drive link in package.json (upgrade or upgrade.dev), or supply the public link from pear touch as the upgrade-key input.'
+          exit 1
+        fi
+        echo "link=$link" >> "$GITHUB_OUTPUT"
+
+    - name: Archive source checkout
+      if: inputs.archive == 'true'
+      shell: bash
+      run: tar -cf "$RUNNER_TEMP/source.tar" -C source .
+    - name: Share source checkout
+      if: inputs.archive == 'true'
+      id: archive
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.app.outputs.name }}-source-${{ steps.checkout.outputs.commit }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/source.tar
+        if-no-files-found: error

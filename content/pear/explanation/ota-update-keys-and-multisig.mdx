@@ -1,0 +1,101 @@
+---
+title: "OTA update keys and multisig"
+description: "Why an installed Pear app trusts one update key, why moving to multisig rotates that key, and why the old key has to sign its own successor."
+docType: explanation
+product: pear
+schemaType: WebPage
+---
+
+An installed Pear desktop app trusts one key for its over-the-air (OTA) updates: the key behind the `upgrade` link built into its binary. Multisig replaces that key with a link that only a quorum of signers can write. Because the only channel to installed apps is the key being replaced, moving to multisig is a key rotation in which the old key has to announce its successor. This page explains why, and what that means for keeping an app's update line alive.
+
+For the steps, see [Migrate a live app to multisig](/pear/how-to/operate-an-app/multisig/migrate-to-multisig).
+
+## What an installed app trusts
+
+A Pear desktop app's [updater](/pear/reference/pear/runtime) takes its `upgrade` link once, when the app starts, from the `package.json` packaged inside the app. It polls the [Hyperdrive](/p2p/reference/building-blocks/hyperdrive) behind that link and compares the version in the drive's root `package.json` with its own. When the drive's version is higher, it downloads its own platform's build and swaps it in.
+
+Nothing on the drive can point a running app somewhere else. The drive's root `package.json` also has an `upgrade` field, which `pear info` shows, but the updater reads only its version. The link is fixed in the binary, so the only way to change it is to ship a new binary built with a different `upgrade` link. Whoever can publish to that drive decides what every install runs next. The drive's key is, in effect, the app's **update key**. That key is the hash of the drive's manifest, which names who may write to it: one key pair for a stage or provision link, a quorum of signers for a multisig link. For the other terms on this page, see the [Release pipeline glossary](/pear/explanation/deployment-releasing-apps-p2p#glossary).
+
+## Single-key and multisig links
+
+A stage or provision link is written by one key pair. It lives in the Pear storage of the machine that created the link, or is derived from a CI secret when a workflow publishes it. That has two consequences:
+
+- **A stolen key** can publish any build, and every install that follows the link runs it.
+- **A lost key** freezes the line. Nothing more can be published to it, and installed apps can only move by reinstalling.
+
+A multisig link is different. Its key is derived from the multisig config: the signers' public keys, a namespace and a quorum. A release goes out only when a quorum of signers has signed a request that pins one exact provisioned release by its length and tree hash. Anyone holding enough signatures can commit them, so the line isn't tied to any one machine, and losing a key no longer freezes it while a quorum remains. A signature can't be taken back: until the link moves past that release, anyone holding a quorum of responses can commit it, so signing is the release decision.
+
+Multisig doesn't check what the release contains. A quorum that signs a build pointing at the wrong link, or a build from a compromised machine, still ships it. That is why each signer checks what the build points at before signing (its link, version and platforms), and why one signer checking for everyone weakens the scheme. These checks won't catch tampered code, so the machine that builds and provisions releases needs the same care as a signing key. Multisig also doesn't keep a release available: peers still have to [seed it](/pear/explanation/availability-and-blind-peering).
+
+## Where OTA and multisig overlap
+
+Moving a shipping app to multisig runs into four facts at once:
+
+1. **OTA trusts exactly one key per binary.** Each install follows the link it was built with, and nothing else.
+2. **Multisig brings a new key.** The multisig link is derived from the config, so it can never be the old link's key.
+3. **The only channel to installed apps is the old key.** There is no registry, redirect or second channel. The one thing an installed app listens to is the drive it already follows.
+4. **A drive can't be re-keyed in place.** A [Hypercore](/p2p/reference/building-blocks/hypercore)'s key is the hash of its manifest, which names who may write to it. A manifest with new signers has a new hash, so it is a new key that apps would still have to learn about.
+
+Together these mean the move is a key rotation, and the rotation has to travel over OTA, signed by the key it retires. In practice that is a **bridge release**: an ordinary release, published under the old key, whose binaries carry the multisig link.
+
+```mermaid
+sequenceDiagram
+    participant App as Installed app
+    participant Old as Old link (single key)
+    participant MS as Multisig link (quorum)
+    MS->>MS: 1. quorum commits the bridge
+    Old->>Old: 2. old key publishes the same bridge
+    App->>Old: poll
+    Old-->>App: bridge release (upgrade = multisig link)
+    App->>App: apply update and restart
+    App->>MS: poll from now on
+    MS-->>App: every later release
+```
+
+## A chain of custody
+
+Each update key vouches for the next one. The old key's bridge release is the only thing that tells installed apps to trust the multisig link, and every later release is trusted because a quorum signed it.
+
+The chain breaks when a key can no longer sign:
+
+- If the old single key is lost before the bridge ships, nothing can announce the multisig link, and every install has to be reinstalled by hand.
+- If more signers lose their keys than the quorum can spare, the multisig link is frozen for good, with the same result.
+
+There is no recovery from either. Signing-key backups keep the multisig link alive. Pear has no command to export the old key, so the machine or CI secret that holds it has to stay safe until every install has moved.
+
+## The overlap window
+
+For a while after the bridge, an app has two live keys. Installs that have moved follow the multisig link. The rest still follow the old one. Even an install that is online doesn't move at once. One that is already running waits a random delay before it downloads, up to an hour in `hello-pear-electron`, so that a release doesn't reach every install at the same moment; one that starts after the bridge checks at launch. The update then applies when the app restarts into it, which in that template is when the user clicks to update. Quitting and relaunching doesn't apply it. Installs that were offline move when they reconnect. That window can't be closed by force, because nothing can reach an install that isn't online.
+
+This shapes the order of a migration:
+
+- **New key first.** The bridge is committed to the multisig link before it appears on the old link, so the quorum has shown it can sign, commit and seed the multisig link before any install depends on it. If the commit fails, nothing has moved yet.
+- **Both links stay seeded.** The old link keeps serving the bridge for as long as installs may still be on it.
+- **The old key keeps its power.** Anything published to the old link reaches every install that hasn't moved, without the quorum. So the old link is frozen at the bridge: nothing is published to it except a corrected bridge, already committed to the multisig link, and its key is kept safe until the window has closed.
+- **Every binary carries the new key.** A bridge missing a platform strands that platform's installs until a corrected bridge reaches them, and installers that still carry the old link start new installs on the old key.
+
+## Choosing and keeping the config
+
+The multisig link is derived from the config, so the config is effectively fixed once binaries carrying the link have shipped. Changing the signers, their order in `publicKeys`, the quorum or the namespace gives a different link that installed apps don't follow. The same applies to a vanity link, which is chosen by changing the namespace: decide on it before the first release.
+
+That makes the quorum worth choosing well up front. A common rule is a majority, `1 + floor(signers / 2)`, with an odd number of signers. Production Pear apps use 2-of-3 or 3-of-5: enough signers to survive a lost key or two, few enough to gather for every release.
+
+## Back up your signing keys
+
+A quorum tolerates some lost keys, but only some:
+
+| Quorum | Keys you can lose | Frozen after |
+| --- | --- | --- |
+| 2-of-3 | 1 | 2 lost keys |
+| 3-of-5 | 2 | 3 lost keys |
+
+A signing key is a pair of key files, the private one encrypted with a password. The private file and the password are both needed to sign. A forgotten password is a lost key. Each signer keeps a copy of both key files and the password in separate places, away from the signing machine, and reports a lost key to the other signers at once, so the margin is known before a second loss.
+
+A backup can be tested without risk. Signing is deterministic: the same key signing the same request gives the same response. Signing a request the key has signed before with the restored copy and comparing the two responses proves the backup works.
+
+## Where to go next
+
+- [Migrate a live app to multisig](/pear/how-to/operate-an-app/multisig/migrate-to-multisig)—the bridge release, step by step.
+- [Set up multisig](/pear/how-to/operate-an-app/multisig/set-up-multisig)—keys, config and the multisig link for a new app.
+- [Release pipeline](/pear/explanation/deployment-releasing-apps-p2p)—how stage, provision and multisig fit together.
+- [Pear desktop application architecture](/pear/explanation/pear-desktop-architecture)—the updater inside a running app.

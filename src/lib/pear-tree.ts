@@ -101,6 +101,11 @@ export const pearTree: Node[] = [
             name: 'Deployment - Releasing Apps P2P',
             url: '/pear/explanation/deployment-releasing-apps-p2p',
           },
+          {
+            type: 'page',
+            name: 'OTA update keys and multisig',
+            url: '/pear/explanation/ota-update-keys-and-multisig',
+          },
         ],
       },
       {
@@ -138,6 +143,11 @@ export const pearTree: Node[] = [
                 type: 'page',
                 name: 'Build and sign desktop apps with GitHub Actions',
                 url: '/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci',
+              },
+              {
+                type: 'page',
+                name: 'Build template apps with hello-pear-ci-build',
+                url: '/pear/how-to/operate-an-app/github-actions/build-with-hello-pear-ci-build',
               },
             ],
           },
@@ -209,6 +219,11 @@ export const pearTree: Node[] = [
                 type: 'page',
                 name: 'Sign with multisig',
                 url: '/pear/how-to/operate-an-app/multisig/sign-with-multisig',
+              },
+              {
+                type: 'page',
+                name: 'Migrate a live app to multisig',
+                url: '/pear/how-to/operate-an-app/multisig/migrate-to-multisig',
               },
               {
                 type: 'page',

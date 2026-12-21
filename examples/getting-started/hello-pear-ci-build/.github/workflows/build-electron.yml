@@ -1,0 +1,106 @@
+name: Build Electron
+
+on:
+  workflow_dispatch:
+    inputs: &inputs
+      repository:
+        description: Application repository (owner/name)
+        type: string
+        default: holepunchto/hello-pear-electron
+      ref:
+        description: Application branch, tag, or commit
+        type: string
+        default: main
+      upgrade-key:
+        description: Public pear:// link (leave blank to use package.json)
+        type: string
+  workflow_call:
+    inputs: *inputs
+    secrets:
+      PEAR_ELECTRON_SOURCE_SSH_KEY:
+        description: Read-only deploy key for the selected Electron repository
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.source.outputs.name }}
+      upgrade-key: ${{ steps.source.outputs.upgrade-key }}
+      artifact-id: ${{ steps.source.outputs.artifact-id }}
+    steps:
+      - uses: $/.github/actions/resolve-source
+        id: source
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          upgrade-key: ${{ inputs.upgrade-key }}
+          archive: true
+          ssh-key: ${{ secrets.PEAR_ELECTRON_SOURCE_SSH_KEY }}
+
+  build:
+    name: Electron / ${{ matrix.target }}
+    needs: source
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-26-intel
+          - target: win32-x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARTIFACT_NAME: ${{ needs.source.outputs.name }}-${{ matrix.target }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.source.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Extract app source
+        shell: bash
+        run: tar -xf - < "$RUNNER_TEMP/source.tar"
+      - uses: holepunchto/actions/node-base-extended@v1
+        with:
+          version: 24
+          clean-install: true
+          allow-git: root
+      - name: Install Electron and native packaging tools
+        run: npm run ${{ runner.os == 'macOS' && 'postinstall:mac' || 'postinstall:all' }}
+      - name: Build app
+        uses: holepunchto/actions/make-pear-app@v1
+        with:
+          script: ${{ runner.os == 'Windows' && 'package' || 'make' }}
+          # Snapcraft's LXD container cannot reach the runner's localhost proxy.
+          sfw: ${{ runner.os != 'Linux' }}
+          channel: manifest
+          upgrade_key: ${{ needs.source.outputs.upgrade-key }}
+          signed: false
+          linux_appimage: '*.AppImage'
+          linux_appimage_artifact_name: ${{ env.ARTIFACT_NAME }}-appimage
+          linux_snap: '*.snap'
+          linux_snap_artifact_name: ${{ env.ARTIFACT_NAME }}-snap
+          linux_flatpak: '*_flatpak.tar.gz'
+          linux_flatpak_artifact_name: ${{ env.ARTIFACT_NAME }}-flatpak
+          macos_dmg: '*.dmg'
+          macos_dmg_artifact_name: ${{ env.ARTIFACT_NAME }}-dmg
+      - name: Upload portable Windows app
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: out/*-win32-x64/
+          include-hidden-files: true
+          if-no-files-found: error

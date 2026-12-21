@@ -108,6 +108,7 @@ test('classification follows the page path and pin', () => {
   assert.equal(classify('content/bare/reference/bare/modules/bare-apk.mdx', false), 'C');
   assert.equal(classify('content/p2p/reference/helpers/corestore.mdx', true), 'B');
   assert.equal(classify('content/pear/reference/pear/cli.mdx', false), 'F');
+  assert.equal(classify('content/bare/reference/bare/cable.mdx', true), 'F');
   assert.throws(() => classify('content/pear/reference/new-area/thing.mdx', false), /no class rule/);
 });
 

@@ -1,0 +1,180 @@
+---
+title: "Build template apps with hello-pear-ci-build"
+description: >-
+  Build a hello-pear-* app for every platform from one commit with the
+  hello-pear-ci-build workflows: standalone Bare binaries and a deployment
+  archive, unsigned Electron packages, and a mobile OTA payload with optional
+  signed TestFlight and Google Play internal testing builds.
+docType: how-to
+product: pear
+schemaType: TechArticle
+---
+
+[`hello-pear-ci-build`](https://github.com/holepunchto/hello-pear-ci-build) is a template repository of GitHub Actions builders for apps based on the [Hello Pear templates](/p2p/getting-started/from-a-template). Each builder checks out the app repository you name, resolves the branch, tag, or commit you give it to one commit, and builds every platform from that commit. You start a build from the **Actions** tab, or call a builder from a workflow in your app's repository.
+
+Use it when you want downloadable builds of a template-shaped app without writing a workflow per platform. The Bare and Electron builds are unsigned. For signed and notarized desktop builds, use a workflow built on [`make-pear-app`](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci) instead. To stage a build to a `pear://` link on every push, use [`pear-ci`](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions).
+
+<include>../../../../_snippets/_install-pear-cli-callout.mdx</include>
+
+## Before you begin
+
+You need:
+
+1. A copy of the builder repository. Create one from the [`hello-pear-ci-build`](https://github.com/holepunchto/hello-pear-ci-build) template, or call the upstream workflows directly as in [Call a builder from your app](#call-a-builder-from-your-app).
+2. An app repository with the template's npm scripts. Every stock template has them: `make:<host>` for Bare and Daemon apps, `make`, `package`, `postinstall:all`, and `postinstall:mac` for Electron apps, and `update` and `check:upgrade` for React Native apps, plus `link:ios`, `link:android`, `bundle:bare`, and `prebuild` for native mobile builds.
+3. A public `pear://` link for the app to update from. Create one with [`pear touch`](/pear/reference/pear/cli#pear-touch-flags) as in [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment#0-touch-and-seed).
+
+<Callout type="warn">
+The Electron and Mobile builders upload the app's checkout, `.git` directory included, as a run artifact named `<name>-source-<commit>-<attempt>`, so anyone who can read the run can download that source. A build started from **Run workflow** runs in the builder repository: build private app source that way only from a private copy of the builder. A build your app [calls as a reusable workflow](#call-a-builder-from-your-app) runs in your app's repository, so its artifacts are as private as that repository.
+</Callout>
+
+## Pick a builder
+
+| Workflow | Default `repository` | Platforms | Artifacts |
+| --- | --- | --- | --- |
+| **Build Bare** (`build-bare.yml`) | `holepunchto/hello-pear-bare` | Linux, macOS, and Windows, x64 and arm64 | One standalone binary per host, plus a `<name>-by-arch` deployment archive |
+| **Build Electron** (`build-electron.yml`) | `holepunchto/hello-pear-electron` | Linux and macOS x64 and arm64, Windows x64 | Linux AppImage, Snap, and Flatpak tarball, macOS DMG, Windows portable ZIP |
+| **Build Mobile** (`build-react-native.yml`) | `holepunchto/hello-pear-react-native` | iOS and Android | A `<name>-stage` OTA payload and `<name>-source-metadata`, plus optional native builds |
+
+`<name>` is the app repository name without the owner: building `acme/my-app` with **Build Bare** produces `my-app-linux-x64` and `my-app-by-arch`.
+
+**Build Bare** also builds [hello-pear-daemon](/p2p/getting-started/from-a-template/start-from-hello-pear-daemon) and [hello-pear-bare-tui](/p2p/getting-started/from-a-template/start-from-hello-pear-bare-tui) apps. Set `repository` to the app. Another Bare app works if it has a `make:<host>` script for each of the six hosts, each script writes to `out/<host>/`, and the binary is named after the `productName` (or `name`) in `package.json`, with `.exe` on Windows.
+
+## Run a build
+
+1. In the builder repository, open **Actions**, select a builder, and choose **Run workflow**.
+2. Set `repository` to the app's `owner/name` and `ref` to a branch, tag, or commit. The form prefills the matching `holepunchto/hello-pear-*` template and `main`.
+3. Set `upgrade-key`, or leave it blank to use the link in the app's `package.json`: `upgrade` when it's a string, `upgrade.dev` when it's an object. The stock templates ship the placeholder `pear://<YOUR_KEY_HERE>`, so enter the link from `pear touch` for those. The run fails at once unless the link is a `pear://` key, optionally versioned as `pear://<fork>.<length>.<key>`.
+4. When the run finishes, download the results from **Artifacts** on the run's page.
+
+The builders check out the app with read-only access and build it against the resolved link. **Build Bare** and **Build Mobile** write the link into `package.json` as `upgrade`. **Build Electron** passes it to the build as the `UPGRADE_KEY` environment variable, which the template's `forge.config.js` reads, so an Electron app with its own Forge config must read it too.
+
+## Use the artifacts
+
+### Bare
+
+Each `<name>-<host>` artifact holds the standalone binary for one host. A raw Linux or macOS binary downloaded on its own loses its executable bit, so run `chmod +x` on it before you launch it.
+
+The binaries are unsigned: the builder runs each `make:<host>` script as it is, and `bare-build` signs only for iOS unless told to. For a release that other people install, build signed and notarized binaries instead. `hello-pear-bare` and `hello-pear-bare-tui` ship their own `Build` workflow ([`.github/workflows/build.yaml`](https://github.com/holepunchto/hello-pear-bare/blob/main/.github/workflows/build.yaml)). It builds the same binaries, has `make-pear-app` sign and notarize them, then packs them into a `by-arch.tar.gz`.
+
+`<name>-by-arch` holds `by-arch.tar.gz`, a [deployment directory](/pear/how-to/operate-an-app/manual-deployment/deployment#4-build-the-deployment-directory) for all six hosts that the builder assembles with `pear-build`. The archive keeps the executable permissions. Extract it and [stage](/pear/how-to/operate-an-app/manual-deployment/deployment#5-stage) it to the app's link:
+
+```sh skip="release-flow"
+mkdir deployment
+tar -xzf by-arch.tar.gz -C deployment
+pear stage --dry-run <link> deployment
+pear stage <link> deployment
+```
+
+### Electron
+
+The Electron builds are unsigned. Run `chmod +x` on a Linux AppImage downloaded on its own before you launch it. The Windows portable build never updates over the air: the template turns its updater on for Windows only in an MSIX install. The builder produces a `.dmg` on macOS and a portable folder on Windows, not the `.app` bundle and `.msix` that [`pear build`](/pear/how-to/operate-an-app/build-and-package/build-desktop-distributables#build-the-deployment-directory) takes, so to stage a desktop release, build it with [Build and sign desktop apps with GitHub Actions](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci).
+
+### Mobile
+
+`<name>-stage` holds `mobile-stage.tar.gz`, the `dist/` [OTA payload](/pear/how-to/operate-an-app/manual-deployment/mobile#build-the-ota-payload-steps-34) that `npm run update` builds. Extract it and stage it to the app's link:
+
+```sh skip="release-flow"
+mkdir dist
+tar -xzf mobile-stage.tar.gz -C dist
+pear stage --dry-run <link> dist
+pear stage <link> dist
+```
+
+`<name>-source-metadata` records which source the payload came from: `source.json` holds the app repository, ref, and commit, the repository the workflow ran in (`buildRepository`, which is the caller's repository when the builder runs as a reusable workflow), the run ID, the version, and the link, and `source-package.json` holds the app's `name`, `productName`, `version`, and `upgrade`.
+
+## Build native mobile apps
+
+**Build Mobile** builds only the OTA payload by default. Each option below adds a step and includes the ones before it:
+
+| Option | Adds |
+| --- | --- |
+| `native` | Unsigned builds: `<name>-ios-unsigned` (`Release.xcarchive.zip`) and `<name>-android-unsigned` (an arm64 `App.apk` and `App.aab`) |
+| `sign` | Signed builds: `<name>-ios` (IPA) and `<name>-android` (APK and AAB), each with a `build-metadata.json` |
+| `publish` | Submits the IPA to App Store Connect for TestFlight and the AAB to the Google Play `internal` track |
+
+Clear `build_ios` or `build_android` to build one platform. Neither store receives a public release. A `publish` run submits only when every platform it signed succeeded: if Android signing fails, the iOS build isn't submitted either.
+
+To review a build before you submit it, run with `sign` on and `publish` off and inspect the signed artifacts and their `build-metadata.json`. Then, within 14 days, run again with `publish` on and set `build_run_id` to the numeric ID from the first run's `actions/runs/<id>` URL. The second run submits the signed artifacts from the first without checking out, rebuilding, or re-signing the app, so it ignores `repository`, `ref`, and `upgrade-key` and produces no `<name>-stage`. The first run must be:
+
+- A manual (**Run workflow**) run of the same workflow. When the builder runs as a reusable workflow, that is the calling workflow, so only a caller with a `workflow_dispatch` trigger can be reused.
+- Successful as a whole. A run where one platform failed to sign can't be reused, even for the platform that signed.
+- The source of signed artifacts that haven't expired, for every platform you select.
+
+### Prepare the app
+
+`sign` and `publish` runs check the app before the native build. A `native`-only run skips these checks and keeps the IDs and build number in `app.json`.
+
+1. Register the app in App Store Connect and Play Console, and replace the `com.anonymous.*` defaults in `app.json` (`expo.ios.bundleIdentifier` and `expo.android.package`) for each platform you sign. Finish any initial upload Play Console requires.
+2. Set the `package.json` `version` to `major.minor.patch`, each component from 0 to 999 with no leading zeros. The template's prerelease suffix is rejected.
+3. Check that the next build number exceeds your last store upload. The builder sets the iOS build number and the Android version code to `run_number * 100 + run_attempt`, so run 42, attempt 2 produces 4202. The attempt number can't exceed 99. Start a new run for each new build.
+
+The run number counts runs of one workflow. When the builder runs as a reusable workflow, it's the caller's count. Start every release from the same workflow in the same repository: switching between the builder's **Run workflow** form and a workflow in your app restarts the count, and the stores reject a lower build number.
+
+### Add the release credentials
+
+In the repository where you start the workflow, create a protected [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) named `release`, restrict its deployment branches, and review the source a run selected before you approve it. The app build runs without these credentials: separate signing jobs check out the builder's own revision, and the submission jobs only download signed artifacts. Both the signing and the submission jobs use the environment, so with required reviewers a `publish` run asks for approval twice.
+
+Add environment secrets for the platforms and steps you use:
+
+| Step | Secrets |
+| --- | --- |
+| iOS signing | `IOS_CERTIFICATE_BASE64` (an Apple Distribution certificate and private key exported as a base64 `.p12`), `IOS_P12_PASSWORD`, `APPLE_TEAM_ID`, `IOS_PROVISIONING_PROFILE_BASE64` (a base64 App Store provisioning profile for the bundle ID, team, and certificate) |
+| TestFlight | `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, `APPLE_API_PRIVATE_KEY_BASE64` (an App Store Connect API key with upload access, as a base64 `.p8`) |
+| Android signing | `ANDROID_KEYSTORE_BASE64` (a base64 Play upload keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` |
+| Google Play | `GOOGLE_SERVICE_ACCOUNT_JSON` (raw service account JSON with Android Developer API access and permission to release the app to internal testing) |
+
+The iOS signing helper supports one app with one distribution profile, so an app with extensions needs its own signing setup. Manage TestFlight tester groups and invitations in App Store Connect.
+
+## Call a builder from your app
+
+Each builder is also a [reusable workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows). This workflow in the app repository builds every pushed tag that starts with `v`, with the app's own token and the link in `package.json`:
+
+```yaml skip="ci-config"
+name: Build tagged app
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: holepunchto/hello-pear-ci-build/.github/workflows/build-bare.yml@main
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+```
+
+If you use your own copy of the builder, put its owner and name in `uses`. To pin the builder, replace `@main` with a commit SHA. The builders reference their own `resolve-source` action with GitHub's [`$/` self-repository syntax](https://github.blog/changelog/2026-07-21-reference-same-repository-actions-with-self-repository-syntax/), so a pinned builder runs that action from the same commit.
+
+A called workflow can't get more token permissions than its caller grants. **Build Mobile** requests `actions: read` for the jobs that look up earlier runs and their artifacts, so a caller of it needs `actions: read` as well as `contents: read`, or the run fails before any job starts:
+
+```yaml skip="ci-config"
+permissions:
+  actions: read
+  contents: read
+```
+
+A **Build Mobile** caller that signs or publishes must also pass the release secrets: with `secrets: inherit` when the caller is in the same organization or enterprise as the builder, or by name otherwise. The `release` environment, its secrets, and its protection rules belong in the repository where the run starts.
+
+### Private app repositories
+
+The app and the builder can have different owners. When the workflow token can't read the app repository, the Electron and Mobile builders fall back to a deploy key:
+
+1. Add a read-only [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys#deploy-keys) to the app repository.
+2. Store its private key in the builder's Actions secrets as `PEAR_ELECTRON_SOURCE_SSH_KEY` or `PEAR_REACT_NATIVE_SOURCE_SSH_KEY`. A reusable-workflow caller passes the matching secret instead.
+
+Checkout fails if neither the token nor the key can read the app. **Build Bare** takes no deploy key, so it builds only repositories the workflow token can read.
+
+## See also
+
+- [Build and sign desktop apps with GitHub Actions](/pear/how-to/operate-an-app/github-actions/build-and-sign-in-ci)—signed and notarized Electron builds that `pear build` can assemble.
+- [Publish with GitHub Actions](/pear/how-to/operate-an-app/github-actions/publish-with-github-actions)—stage a build to a stable `pear://` link from CI.
+- [Deploy your application](/pear/how-to/operate-an-app/manual-deployment/deployment)—stage, provision, and multisig a release by hand.
+- [Deploy your mobile application](/pear/how-to/operate-an-app/manual-deployment/mobile)—the OTA payload the Mobile builder produces.
+- [Submit to app stores](/pear/how-to/operate-an-app/build-and-package/submit-to-app-stores)—store submissions beyond the test tracks.
+- [Holepunch GitHub Actions](/pear/reference/ci-and-release/github-actions)—the shared actions the builders run.
+- [Start from a template](/p2p/getting-started/from-a-template)—the apps these builders build.
