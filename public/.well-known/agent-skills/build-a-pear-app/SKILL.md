@@ -20,7 +20,11 @@ A Pear app is one of two shapes, both built around embedding the
   for short-lived CLI commands that shouldn't block on an update check, or
   `hello-pear-qvac-tui` for a terminal app that runs a language model on the
   user's machine. From Pear 3.7.0, `pear make --name <name>` builds the
-  binary for one host, not signed for distribution.
+  binary for one host, not signed for distribution. From Pear 3.9.0 (not
+  released yet), `pear make` runs pear-make 2.0.0: no `--name`, builds from
+  `pear.json#make` or `package.json` into `out/make/<host>/<name>`,
+  `--host` repeats in one run, signing through `bare-build` options, and
+  `pear make release` writes `out/release` for `pear stage`.
 
 In `package.json`, `pear-runtime` reads the top-level `version` field (bump
 it before every OTA update) and `upgrade` (a `pear://` link to the seeded

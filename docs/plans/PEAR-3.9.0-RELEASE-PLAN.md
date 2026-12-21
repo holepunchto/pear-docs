@@ -11,6 +11,8 @@ pear info pear://smw4thqaqed9iq6bae7a9cxd4fesruixgkafe38jny33ahs33igy   # produc
 pear info pear://ixhpogtfu9fd3drcbwqf7rebab8wsr1idwmmqchaxuoby4math9o   # stage: pear@3.8.1 (verlink 0.189)
 ```
 
+On 2026-12-21 `main` was at `dc7c1ed` (2026-12-18, #1292 "bump deps", lockfile only), 12 commits over `v3.8.1`, still `3.9.0-rc.0` with no tag. The stage channel served pear@3.9.0-rc.0 (length 205); production served 3.8.1 (length 108). A background poll on `git/ref/tags/v3.9.0` watches for the tag.
+
 Everything on this branch is read from source, not run. Do not merge until the production channel serves pear@3.9.0 (see the `pear-released-means-production-channel` rule: a tag is not a release).
 
 ## 1. Upstream delta (`v3.8.1...main`)
@@ -20,16 +22,16 @@ Everything on this branch is read from source, not run. Do not merge until the p
 | PR | Change | Docs |
 | --- | --- | --- |
 | #1288 | `pear make` becomes a plugin. `cmd/make.js` spawns `pear-make` from `PATH` with inherited stdio and `cmd.argv.slice(1)`, `sloppy` flags and args. `lib/plugin.js` reads the installed binary's `package.json` (via `bare-standalone-bundle-extract`), requires `minver` 2.0.0, installs from `PLUGINS.MAKE.link` with `force: true` after a `Confirm [y/N]` prompt (stderr), or fails under `--json`/non-TTY without `-y`. Help is declared from the plugin's `package.json#command`, locally or by `ipc.dump` of `<link>/package.json`. `sidecar/ops/make.js` deleted. | cli.mdx `pear make`, pear-make.mdx 2.0.0 section, how-to "On Pear 3.9.0", script-changes rows, RO, SKILL.md |
-| #1277, #1278 | Manifest copy into `--path` | Void: lived in `sidecar/ops/make.js`, deleted by #1288 |
+| #1277, #1278 | Manifest copy into `--path` | Not 3.9 changes: both shipped in 3.8.0 as cherry-picks (ec711e2, 69d0921), and #1288 removed them with `sidecar/ops/make.js` |
 | #1289 | `pear install` `--yes`/`--force` (flags come from `pear-install/package.json#command`), notice + disclaimer confirm, re-install pinned to the shown verlink | cli.mdx `pear install`, configuration.mdx `pear.disclaimer`/`pear.terms`, RO, SKILL.md |
 | #1272 | `pear seed` exits 1, `Swarm announcement stopped for <link>` (`ERR_OPERATION_FAILED`), 500 ms monitor; `announced` only once announcing | cli.mdx `pear seed`, RO, script-changes row |
 | #1273 | Replicator holds its own discovery session; provision uses it. Fixes info/install/dump/provision on the seeding machine stopping the seed's announcement | cli.mdx `pear seed` callout, RO, publish-with-github-actions caveat |
 | #1284 | `pear seed --tail` | Already on `published` (#482) |
 | #1286 | `pear provision` mirrors with `dedup: true` (issue #1285: 982 MiB vs 95 MiB per release) | cli.mdx `pear provision`, RO |
 | #1287 | `Appended (<size>)` line after stage/provision diffs; `byteLengthDiff` in stage `summary` and provision `staged` | cli.mdx stage/provision, RO, script-changes row |
-| #1280, #1283 | Version bump, deps | See dependencies |
+| #1280, #1283, #1292 | Version bump, deps | See dependencies |
 
-Dependencies (`v3.8.1` → `main` lockfile): `pear-install` 2.1.0 → 2.3.2, `bare-runtime` 1.39.0 → 1.40.0, new `bare-bundle`, `bare-semver`, `bare-standalone-bundle-extract`. **`hypercore` 11.42.0 → 11.41.1**: main never got the 3.8.1 bump, so the tag may ship an older Hypercore than 3.8.1. Check on the tag and say so in the RO if it holds. `pear versions` on the tag gives the embedded Bare.
+Dependencies (`v3.8.1` → `main` lockfile): `pear-install` 2.1.0 → 2.3.2, `bare-runtime` 1.39.0 → 1.40.0, `bare-standalone-bundle-extract` 0.1.0 new (`bare-bundle` and `bare-semver` were already in 3.8.1's tree and are now direct dependencies). `hypercore` 11.42.0 → 11.42.3 after #1292 (package.json range `^11.33.5`, so only the lockfile keeps it at or above 11.42.0); the RO and the script table say 11.42.3, re-check on the tag. #1292 also moved `pear-runtime-updater` 3.4.0 → 3.5.0, `hypercore-storage` 3.4.0 → 3.5.0, `blind-peer` 3.21.0 → 3.22.0, `blind-peering` 2.15.0 → 2.16.0, `paparam` 1.15.0 → 1.16.0. `hyper-multisig` 2.5.0 → 2.5.1 adds a 5 s peer timeout only in `verifyCore`/`verifyDrive`, which Pear doesn't call (it uses `requestDrive` and `commitDrive`), so Pear's multisig behavior doesn't change; the `TARGET_CORE_INSUFFICIENT_PEERS` item in the multisig follow-up list is wrong. `pear versions` on the tag gives the embedded Bare.
 
 ### Open upstream PRs to re-check
 
@@ -67,11 +69,17 @@ Recipe: `project-verify-cli-output-with-throwaway-links` memory. Run the tag fro
 7. `pear seed` announcement loss: does `Swarm announcement stopped` appear, and how under `--no-tty` and `--json`.
 8. `pear info` / `pear install` of a seeded link on the seeding machine no longer stops the seed (rerun the 3.8 repro).
 9. `pear -v` and `pear versions` sample output.
+10. A forced reinstall: `pear install --force` over an installed binary, a Linux AppImage, and a macOS `.app`. From pear-install `index.js` (`_place` renames the new bundle onto the old one, and only Windows moves the old copy aside), the macOS `.app` case should fail with `ENOTEMPTY`; the docs say so in four places with a TODO. Confirm, and report it upstream if the user wants.
+11. `pear make` through the interactive menu (`pear` with no command): `make` is `sloppy` with no declared fields, so the menu probably runs a bare `pear make`.
+12. The size of the installed pear-make 2.0.0 binary (a "200 MB" claim was dropped as unsourced) and whether the m897 install also writes an app target.
+13. A fresh Windows runner: `pear make -y` after a first install, with and without `%LOCALAPPDATA%\Programs\pear-make` on the job's `PATH` (`pear-make was not installed from <link>` expected without it).
+14. `pear make --json` on a project that needs `npm install`: one `final` for the resolve and one for the build; a configuration error (no `package.json`) prints only `error`.
+15. `pear make release` with a build whose name isn't `productName`/`name`/a `bin` key: `expected … but got … for <host>`.
 
 ## 5. Release day
 
 1. Re-diff `v3.8.1..v3.9.0` and read the CHANGELOG. Grep `m897`, check `PLUGINS.MAKE`, the Hypercore version, and the pear-install version.
-2. Confirm production serves pear@3.9.0 (`pear info` on the production link). Date the RO heading with that day, drop "Unreleased" and "not released yet" from every page touched here (`grep -rn "not released yet" content public`).
+2. Confirm production serves pear@3.9.0 (`pear info` on the production link). Date the RO heading with that day, drop "Unreleased" and "not released yet" from every page touched here (`grep -rn "not released yet" content public`), including the multisig pages, where "Through Pear 3.9.0, which is not released yet," becomes "Through Pear 3.9.0" (first-commit detection and the provision length are unchanged in 3.9.0's source).
 3. `src/lib/docs-versions.ts`: 3.9 `stable`, drop `prerelease`; 3.8 loses `stable`.
 4. `cli.mdx`: "This page tracks **Pear 3.9.0**"; rename the `pear make` heading to the 3.9 usage if wanted (the `<a name="pear-make">` anchor keeps old links working); update the `pear -v` sample.
 5. `pear-make.mdx`: make 2.x the body, move 1.1.0 to a frozen section or `pear-make/v1` (see the per-major pages pattern).
