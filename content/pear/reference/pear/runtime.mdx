@@ -43,7 +43,7 @@ Example:
 
 ## Instantiate
 
-In an applications entrypoint create an instance of [`PearRuntime`](https://github.com/holepunchto/pear-runtime/blob/v1.4.0/index.js#L8):
+In an applications entrypoint create an instance of [`PearRuntime`](https://github.com/holepunchto/pear-runtime/blob/v1.5.0/index.js#L8):
 
 ```js
 const path = require('path')
@@ -176,7 +176,7 @@ const pear = new PearRuntime({ dir, version, upgrade, name, app, updates: !NO_UP
 
 The `dir` option defines where peer-to-peer storage should be kept.
 
-The [`pear.storage`](https://github.com/holepunchto/pear-runtime/blob/v1.4.0/index.js#L24) property holds a path to application storage, this value should be passed as [`Corestore`](/p2p/reference/helpers/corestore) storage argument.
+The [`pear.storage`](https://github.com/holepunchto/pear-runtime/blob/v1.5.0/index.js#L24) property holds a path to application storage, this value should be passed as [`Corestore`](/p2p/reference/helpers/corestore) storage argument.
 
 For local development, specifying different `dir` values for different running instances allows for local end-to-end flow.
 
@@ -216,7 +216,7 @@ await pear.clearUpgradeDrive()
 
 ## Running Workers
 
-To run a Bare worker, [`PearRuntime.run`](https://github.com/holepunchto/pear-runtime/blob/v1.4.0/index.js#L9) takes its entrypoint with any args, plus an optional third `opts` object passed straight through to the underlying worker constructor (see below). It is a **static** method (so it can be called directly, for example from an Electron main process); the instance exposes [`pear.run`](https://github.com/holepunchto/pear-runtime/blob/v1.4.0/index.js#L55) as an alias for it:
+To run a Bare worker, [`PearRuntime.run`](https://github.com/holepunchto/pear-runtime/blob/v1.5.0/index.js#L9) takes its entrypoint with any args, plus an optional third `opts` object passed on to the underlying worker constructor (see below). It is a **static** method (so it can be called directly, for example from an Electron main process); the instance exposes [`pear.run`](https://github.com/holepunchto/pear-runtime/blob/v1.5.0/index.js#L55) as an alias for it:
 
 ```js
 const IPC = PearRuntime.run('./path/to/js/file.js', ['some', 'args'])
@@ -226,7 +226,7 @@ const IPC = PearRuntime.run('./path/to/js/file.js', ['some', 'args'])
 
 `run()` resolves to one of two implementations depending on where it's called from, which changes what `IPC` exposes:
 
-- From a Node.js or Electron process, the worker runs as a full child process via [`bare-sidecar`](https://github.com/holepunchto/bare-sidecar), and `opts` is passed to its constructor. Worker stdio is available at `IPC.stdin`, `IPC.stdout`, and `IPC.stderr`.
+- From a Node.js or Electron process, the worker runs as a full child process via [`bare-sidecar`](https://github.com/holepunchto/bare-sidecar), and `opts` is passed to its constructor. `pear-runtime` pipes the worker's stdio by default, so it is available at `IPC.stdin`, `IPC.stdout`, and `IPC.stderr`. Read the piped output, or the worker blocks once the pipe buffer fills. Pass a `stdio` option, such as `{ stdio: 'inherit' }`, to change that: a stream that is not piped is `null` on `IPC`. From v1.5.0, `pear-runtime` sets the `'pipe'` default itself, because `bare-sidecar` 1.0 defaults to `'inherit'`. When the IPC channel closes, the worker exits; see [Worker lifetime](#worker-lifetime).
 - From inside a Bare process (for example, calling `run()` from within another worker), it instead starts a [`bare-worker`](https://github.com/holepunchto/bare-worker) **thread**, with `opts` merged in as that worker's options. Bare threads don't expose process-level stdio, so `IPC.stdin`, `IPC.stdout`, and `IPC.stderr` are `undefined` in that environment.
 
 The idea is to put all application peer-to-peer code into a main worker that then acts as a local backend for the application view layer.
@@ -260,6 +260,19 @@ const corestore = new Corestore(storage)
 <Callout type="info">
 `IPC` and `Bare.IPC` are a raw duplex stream—bytes in, bytes out. For anything beyond a one-off signal, layer [HRPC](/p2p/reference/helpers/hrpc) on top for typed, schema-generated request/response methods instead of hand-framing messages. See [Structured RPC over IPC](/bare/explanation/rpc-and-schemas#structured-rpc-over-ipc).
 </Callout>
+
+### Worker lifetime
+
+From `pear-runtime` v1.5.0, a worker started from Node.js or Electron exits on its own once its IPC channel closes. The channel closes when the app calls `IPC.end()`, when the worker calls `Bare.IPC.end()`, or when the app process exits without closing it. The worker exits even with timers or connections still open, and `IPC` emits `exit` with code `0`. The exit is immediate, so async cleanup in the worker, such as a `graceful-goodbye` handler that closes a Corestore, does not run.
+
+To let the worker clean up before it exits, do one of these:
+
+- Call `IPC.destroy()` while the channel is still open. It sends the worker `SIGTERM`, so signal handlers such as `graceful-goodbye` run.
+- Send the worker your own shutdown message over `IPC`, and have it close its resources and then call `Bare.IPC.end()`.
+
+On v1.4.0 and earlier, `IPC.end()` does not stop the worker, and a worker with open timers or connections keeps running after its app exits. See [Worker did not exit cleanly](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#worker-did-not-exit-cleanly).
+
+This applies only to workers that run as child processes. A worker started from inside a Bare process is a `bare-worker` thread.
 
 ## See also
 
