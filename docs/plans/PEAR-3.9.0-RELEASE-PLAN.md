@@ -78,6 +78,8 @@ Recipe: `project-verify-cli-output-with-throwaway-links` memory. Run the tag fro
 
 ## 5. Release day
 
+**2026-12-21: marked released at the user's request** before production served pear@3.9.0: steps 2 (wording; the date may need correcting) and 3 (3.9 stable) and the "tracks" line of step 4 are done. A background check reads the production channel's `package.json` every 30 minutes. When it reports 3.9.x, run §4 and the examples, fix what they contradict, then do the rest of §5 (the `pear -v` sample, steps 5 to 7).
+
 1. Re-diff `v3.8.1..v3.9.0` and read the CHANGELOG. Grep `m897`, check `PLUGINS.MAKE`, the Hypercore version, and the pear-install version.
 2. Confirm production serves pear@3.9.0 (`pear info` on the production link). Date the RO heading with that day, drop "Unreleased" and "not released yet" from every page touched here (`grep -rn "not released yet" content public`), including the multisig pages, where "Through Pear 3.9.0, which is not released yet," becomes "Through Pear 3.9.0" (first-commit detection and the provision length are unchanged in 3.9.0's source).
 3. `src/lib/docs-versions.ts`: 3.9 `stable`, drop `prerelease`; 3.8 loses `stable`.
