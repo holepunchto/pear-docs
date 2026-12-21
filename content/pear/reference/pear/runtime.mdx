@@ -226,7 +226,7 @@ const IPC = PearRuntime.run('./path/to/js/file.js', ['some', 'args'])
 
 `run()` resolves to one of two implementations depending on where it's called from, which changes what `IPC` exposes:
 
-- From a Node.js or Electron process, the worker runs as a full child process via [`bare-sidecar`](https://github.com/holepunchto/bare-sidecar), and `opts` is passed to its constructor. `pear-runtime` pipes the worker's stdio by default, so it is available at `IPC.stdin`, `IPC.stdout`, and `IPC.stderr`. Read the piped output, or the worker blocks once the pipe buffer fills. Pass a `stdio` option, such as `{ stdio: 'inherit' }`, to change that: a stream that is not piped is `null` on `IPC`. From v1.5.0, `pear-runtime` sets the `'pipe'` default itself, because `bare-sidecar` 1.0 defaults to `'inherit'`. When the IPC channel closes, the worker exits; see [Worker lifetime](#worker-lifetime).
+- From a Node.js or Electron process, the worker runs as a full child process via [`bare-sidecar`](https://github.com/holepunchto/bare-sidecar), and `opts` is passed to its constructor. `pear-runtime` pipes the worker's stdio by default, so it is available at `IPC.stdin`, `IPC.stdout`, and `IPC.stderr`. Read the piped output, or the worker blocks once the pipe buffer fills. Pass a `stdio` option, such as `{ stdio: 'inherit' }`, to change that. Any `stdio` key in `opts` replaces the default, even one set to `undefined`, and a stream that is not piped is `null` on `IPC`. From v1.5.0, `pear-runtime` sets the `'pipe'` default itself, because `bare-sidecar` 1.0 defaults to `'inherit'`. When the IPC channel closes, the worker exits; see [Worker lifetime](#worker-lifetime).
 - From inside a Bare process (for example, calling `run()` from within another worker), it instead starts a [`bare-worker`](https://github.com/holepunchto/bare-worker) **thread**, with `opts` merged in as that worker's options. Bare threads don't expose process-level stdio, so `IPC.stdin`, `IPC.stdout`, and `IPC.stderr` are `undefined` in that environment.
 
 The idea is to put all application peer-to-peer code into a main worker that then acts as a local backend for the application view layer.
@@ -263,12 +263,14 @@ const corestore = new Corestore(storage)
 
 ### Worker lifetime
 
-From `pear-runtime` v1.5.0, a worker started from Node.js or Electron exits on its own once its IPC channel closes. The channel closes when the app calls `IPC.end()`, when the worker calls `Bare.IPC.end()`, or when the app process exits without closing it. The worker exits even with timers or connections still open, and `IPC` emits `exit` with code `0`. The exit is immediate, so async cleanup in the worker, such as a `graceful-goodbye` handler that closes a Corestore, does not run.
+From `pear-runtime` v1.5.0, a worker started from Node.js or Electron exits on its own once its IPC channel closes. The channel closes when the app calls `IPC.end()`, when the worker calls `Bare.IPC.end()`, or when the app process exits without closing it. The worker exits even with timers or connections still open, and `IPC` emits `exit` with code `0`. The exit is immediate, so async cleanup in the worker, such as a `graceful-goodbye` handler that closes a Corestore, does not run, and neither do `close` listeners on `Bare.IPC`.
 
 To let the worker clean up before it exits, do one of these:
 
-- Call `IPC.destroy()` while the channel is still open. It sends the worker `SIGTERM`, so signal handlers such as `graceful-goodbye` run.
+- Call `IPC.destroy()` while the channel is still open. On macOS and Linux it sends the worker `SIGTERM`, so signal handlers such as `graceful-goodbye` run. On Windows, Node.js ends a child process forcibly on `SIGTERM`, so no handler runs; send a shutdown message there instead.
 - Send the worker your own shutdown message over `IPC`, and have it close its resources and then call `Bare.IPC.end()`.
+
+Either way, keep the app process running until `IPC` emits `exit`. If the app exits first, the IPC channel closes and the worker exits in the middle of its cleanup. In Electron, call `event.preventDefault()` in `before-quit` until every worker has exited, then quit again.
 
 On v1.4.0 and earlier, `IPC.end()` does not stop the worker, and a worker with open timers or connections keeps running after its app exits. See [Worker did not exit cleanly](/pear/how-to/operate-an-app/manual-deployment/troubleshoot-desktop-releases#worker-did-not-exit-cleanly).
 

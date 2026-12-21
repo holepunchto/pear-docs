@@ -63,7 +63,7 @@ Restarting the running app is a quick workaround without recompiling: a restart 
 
 Bare workers spawned through [`pear-runtime`](https://github.com/holepunchto/pear-runtime) (`PearRuntime.run(...)`, as in the `hello-pear-electron`-shaped `getWorker(...)` helper) are plain OS child processes. Electron does **not** signal them on exit, so any code path that quits without tearing the worker down leaves it running. The worker keeps an exclusive lock on its [Corestore](/p2p/reference/helpers/corestore) directory, and the next launch hangs forever on [`await store.ready()`](/p2p/reference/helpers/corestore#await-storeready).
 
-This leak needs `pear-runtime` v1.4.0 or earlier. From v1.5.0 a worker exits on its own when its app exits, because its IPC channel closes, but the exit skips the worker's async cleanup. Keep the `before-quit` teardown below on any version, so the worker gets `SIGTERM` and its `graceful-goodbye` handlers run. See [Worker lifetime](/pear/reference/pear/runtime#worker-lifetime).
+This leak needs `pear-runtime` v1.4.0 or earlier. From v1.5.0 a worker exits on its own when its app exits, because its IPC channel closes, but that exit cuts the worker's async cleanup short. Keep the `before-quit` teardown below on any version. On v1.5.0, also hold the quit until each worker has exited, so its `graceful-goodbye` handlers finish. See [Worker lifetime](/pear/reference/pear/runtime#worker-lifetime).
 
 Look for the symptom in `ps`:
 
@@ -80,7 +80,7 @@ kill <pid>
 Then fix the host so it can't recur:
 
 1. Register a `before-quit` listener per worker that destroys its IPC pipe (`pipe.destroy()`), so any quit tears every worker down. Remove the listener when the worker emits `exit`.
-2. Relaunch through `app.quit()`, not `app.exit()`. `app.quit()` runs `before-quit` and lets each worker shut down; `app.exit()` skips Electron's clean-shutdown path entirely, so the `before-quit` listeners never fire and the workers leak.
+2. Relaunch through `app.quit()`, not `app.exit()`. `app.quit()` runs `before-quit` and lets each worker shut down; `app.exit()` skips Electron's clean-shutdown path entirely, so the `before-quit` listeners never fire. The workers leak on `pear-runtime` v1.4.0 and earlier, and exit without their cleanup from v1.5.0.
 
 The reference wiring lives in [Read the Electron main process](/p2p/getting-started/build-a-peer-to-peer-chat/reshape-into-a-production-app#read-the-electron-main-process) (the per-worker `before-quit` listeners and the `app:afterUpdate` handler that calls `app.relaunch()` then `app.quit()`).
 
