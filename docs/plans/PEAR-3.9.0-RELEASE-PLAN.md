@@ -11,6 +11,8 @@ pear info pear://smw4thqaqed9iq6bae7a9cxd4fesruixgkafe38jny33ahs33igy   # produc
 pear info pear://ixhpogtfu9fd3drcbwqf7rebab8wsr1idwmmqchaxuoby4math9o   # stage: pear@3.8.1 (verlink 0.189)
 ```
 
+**2026-12-22: tagged.** `v3.9.0` (annotated, 02127a6, 2026-12-22) is 3 commits over `dc7c1ed`: the CHANGELOG entry (60d8761), "restore pear-make prod key" (0f39b5c), which sets `PLUGINS.MAKE.link` back to `pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy`, and the version bump. No GitHub release. Stage served pear@3.9.0 and production 3.8.1. u3d888 still served pear-make 1.1.0 (m897 served 2.0.0), so on the tag `pear make` force-reinstalls 1.1.0 and fails `pear-make 1.1.0 is below the required 2.0.0` (lib/plugin.js `#ensure`). The pages now name u3d888 and give `pear install --force <m897>` as the workaround until pear-make 2.0.0 is on its production link. The CHANGELOG matches the pages; it lists `--path` and `--name` among flags passed through, but pear-make 2.0.0 has neither.
+
 On 2026-12-21 `main` was at `dc7c1ed` (2026-12-18, #1292 "bump deps", lockfile only), 12 commits over `v3.8.1`, still `3.9.0-rc.0` with no tag. The stage channel served pear@3.9.0-rc.0 (length 205); production served 3.8.1 (length 108). A background poll on `git/ref/tags/v3.9.0` watches for the tag.
 
 Everything on this branch is read from source, not run. Do not merge until the production channel serves pear@3.9.0 (see the `pear-released-means-production-channel` rule: a tag is not a release).
@@ -44,7 +46,7 @@ Dependencies (`v3.8.1` → `main` lockfile): `pear-install` 2.1.0 → 2.3.2, `ba
 
 `PLUGINS.MAKE.link` on main is `pear://m897mcrjujjk9hbcs18qf8yz993wkyhguttoxu8fre1qtd9dy3uo`, pear-make's **stage** link (served pear-make@2.0.0, verlink 0.64, on 2026-12-17). Its production link, `pear://u3d888539k964t6omfzxdmf1a9c4jx4iiprm8jyt56x91izm78sy`, served 1.1.0, and pear-make `main` (#20, after `v2.0.0`) restored u3d888 as `upgrade.production` (at the `v2.0.0` tag it was `pear://khhsziry…`). So either Pear 3.9.0 ships pointing at the stage link, or the link changes before the tag, or pear-make 2.x is released onto u3d888. The last case would also change what Pear 3.8's `pear make` runs (it passes `--host/--path/--name/<entry>`, which 2.0.0 rejects): document that in the 3.8 section if it happens.
 
-The pages say m897 everywhere for 3.9.0. Grep `m897` and fix if the tag uses another link.
+Resolved on the tag: it uses u3d888. The pages say so, with the m897 workaround while u3d888 serves 1.1.0.
 
 ## 3. Done on this branch
 
@@ -78,7 +80,7 @@ Recipe: `project-verify-cli-output-with-throwaway-links` memory. Run the tag fro
 
 ## 5. Release day
 
-**2026-12-21: marked released at the user's request** before production served pear@3.9.0: steps 2 (wording; the date may need correcting) and 3 (3.9 stable) and the "tracks" line of step 4 are done. A background check reads the production channel's `package.json` every 30 minutes. When it reports 3.9.x, run §4 and the examples, fix what they contradict, then do the rest of §5 (the `pear -v` sample, steps 5 to 7).
+**2026-12-21: marked released at the user's request** before production served pear@3.9.0 (heading moved to the tag date, 2026-12-22): steps 2 (wording; the date may need correcting) and 3 (3.9 stable) and the "tracks" line of step 4 are done. A background check reads the production channel's `package.json` every 30 minutes. When it reports 3.9.x, run §4 and the examples, fix what they contradict, then do the rest of §5 (the `pear -v` sample, steps 5 to 7).
 
 1. Re-diff `v3.8.1..v3.9.0` and read the CHANGELOG. Grep `m897`, check `PLUGINS.MAKE`, the Hypercore version, and the pear-install version.
 2. Confirm production serves pear@3.9.0 (`pear info` on the production link). Date the RO heading with that day, drop "Unreleased" and "not released yet" from every page touched here (`grep -rn "not released yet" content public`), including the multisig pages, where "Through Pear 3.9.0, which is not released yet," becomes "Through Pear 3.9.0" (first-commit detection and the provision length are unchanged in 3.9.0's source).
