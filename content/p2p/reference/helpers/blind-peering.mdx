@@ -174,7 +174,7 @@ Ask blind peers to keep a Hypercore. Each blind peer replicates the core, stores
 | `opts` | [`AddCoreOptions`](#addcoreoptions) | Registration options. |
 
 - Returns: [`Promise<void>`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)—resolves once every blind peer in `blindPeers` has accepted the core.
-- Throws: [`CORE_CLOSED`](#errors) if the core is closing, or closes before the blind peers accept it. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. [`REQUEST_TIMEOUT`](#errors) if [`timeout`](#addcoreoptions) passes first. An error code a blind peer answers with, such as `DECODE_ERROR`, except `RATE_LIMITED` and a request timeout, which the client retries with a backoff of 1 to 60 seconds.
+- Throws: [`CORE_CLOSED`](#errors) if the core is closing, or closes before the blind peers accept it. [`BLIND_PEERING_CLOSED`](#errors) if the client closes first. [`REQUEST_TIMEOUT`](#errors) if [`timeout`](#addcoreoptions) passes first. An error code a blind peer answers with, such as `DECODE_ERROR`, except `RATE_LIMITED` and a blind peer's own request timeout, which the client retries with a backoff of 1 to 60 seconds.
 
 If a blind peer is unreachable, the client keeps reconnecting with a backoff that grows from 0 to 60 seconds, and the promise stays pending until it connects, the core closes, the client closes or `timeout` passes. When every call waiting on a blind peer has timed out, the client drops the core's registration with that blind peer. A timeout has no effect once the blind peer has accepted the core. The client tracks the core through a weak session and drops the registration when the core closes. With Hypercore 11.41.0 or later it also drops it when your last session on the core closes, through the core's [`orphaned`](/p2p/reference/building-blocks/hypercore#coreonorphaned) event.
 
@@ -188,7 +188,7 @@ await blind.addCore(core, blindPeers, { priority: 1 })
 
 [src](https://github.com/holepunchto/blind-peering/blob/v3.3.0/index.js#L139)
 
-Same as `addCore()`, but returns at once. A failure, such as a closed core or a key passed as a string, is dropped without a trace. A programming error is not: a `TypeError` or an assertion, for example from a 2.x-style call with no `blindPeers`, is rethrown as an uncaught exception and ends the process.
+Same as `addCore()`, but returns at once. A failure, such as a closed core or a key passed as a string, is dropped without a trace. That includes [`REQUEST_TIMEOUT`](#errors): with a constructor `timeout` set, a blind peer that stays unreachable for longer loses the registration, and nothing retries it. Pass `timeout: 0` to keep trying. A programming error is not: a `TypeError` or an assertion, for example from a 2.x-style call with no `blindPeers`, is rethrown as an uncaught exception and ends the process.
 
 - Returns: `void`
 
@@ -326,7 +326,7 @@ Options for the [`BlindPeering`](#new-blindpeeringdht-store-opts) constructor.
 | `batchIdleWait` | `number` | `2000` | Milliseconds after the last newly found writer before the follow-up autobase request goes out. For an Autobee, the wait before it lists its cores again after a static writer or an anchor appears. |
 | `batchMaxWait` | `number` | `10000` | Most milliseconds the follow-up autobase request waits. |
 | `backoffResetWait` | `number` | `10000` | Milliseconds a connection has to stay up before its reconnect backoff resets. The backoff grows from 0 to 60 seconds. |
-| `timeout` | `number` | `0` | Default [`timeout`](#addcoreoptions) for `addCore()`, `addAutobase()` and `addAutobee()`, in milliseconds. `0` means no timeout. Added in 3.3.0. |
+| `timeout` | `number` | `0` | Default [`timeout`](#addcoreoptions) for `addCore()`, `addAutobase()`, `addAutobee()` and their `*Background()` forms, in milliseconds. `0` means no timeout. Added in 3.3.0. |
 
 ### Blind peer addresses
 
